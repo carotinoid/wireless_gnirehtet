@@ -47,6 +47,14 @@
                         android:textColor="#9D3434"/>
                 </LinearLayout>
             </LinearLayout>
+            <LinearLayout android:id="@+id/dns_controls" android:visibility="gone"
+                android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="12dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView android:id="@+id/dns_summary" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_marginEnd="8dp"/>
+                <Button android:id="@+id/dns_edit" android:text="@string/dns_settings"
+                    style="@style/CodeButton" android:layout_width="wrap_content" android:layout_weight="0"/>
+            </LinearLayout>
             <Button android:id="@+id/toggle" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:minHeight="60dp" android:layout_marginTop="16dp"
                 android:textAllCaps="false" android:textColor="#FFFFFF" android:backgroundTint="#006C5D"/>

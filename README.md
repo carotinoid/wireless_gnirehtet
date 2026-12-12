@@ -1,4 +1,4 @@
-# WGNI Aware 0.3.0
+# WGNI Aware 0.4.1
 
 [한국어](#한국어) · [English](#english) · [소스 빌드 / Build from source](#build)
 
@@ -13,14 +13,16 @@ Share device A’s mobile internet with device B over Wi-Fi Aware.
 
 | 기기 | 설치할 파일 | 역할 |
 | --- | --- | --- |
-| **A · 인터넷 제공** | `WGNI-Aware-0.3.0-debug.apk`, [Termux](https://f-droid.org/packages/com.termux/), `wgni-aware-0.3.0.zip` | 모바일 데이터를 사용하고 Termux에서 릴레이 실행 |
-| **B · 인터넷 사용** | A와 같은 `WGNI-Aware-0.3.0-debug.apk` | WGNI의 로컬 VPN을 통해 A로 트래픽 전송 |
+| **A · 인터넷 제공** | WGNI Aware 0.4.1 APK, [Termux](https://f-droid.org/packages/com.termux/), `wgni-aware-0.4.1.zip` | 모바일 데이터를 사용하고 Termux에서 릴레이 실행 |
+| **B · 인터넷 사용** | A와 같은 WGNI Aware 0.4.1 APK | WGNI의 로컬 VPN을 통해 A로 트래픽 전송 |
 
 루팅, 무선 디버깅, 별도 Gnirehtet APK는 필요 없습니다. A의 릴레이는 **64비트 ARM**용입니다. A의 Termux에서 `uname -m`을 실행했을 때 `aarch64`가 표시돼야 합니다.
 
-### 0.3.0에서 달라진 점
+### 0.4.1에서 달라진 점
 
-**고정 코드**를 한 번 저장하면 A가 연결을 허용하는 동안 B에서 필요할 때마다 연결하고 끊을 수 있습니다. 처음 설치할 때는 일회용 코드가 선택됩니다. 이후 앱은 마지막으로 선택한 역할과 모드를 기억합니다.
+B의 [DNS 설정](#dns-설정)에서 사설망과 통신사 공유 주소 대역(CGNAT)의 DNS 서버도 지정할 수 있습니다. 이 기능을 쓰려면 **A와 B 모두 0.4.1로 업데이트**하세요. 기존 Termux 릴레이와 연결 코드는 그대로 사용하세요. DNS 기본값은 `8.8.8.8`입니다.
+
+0.3.0에서 추가된 **고정 코드**를 한 번 저장하면 A가 연결을 허용하는 동안 B에서 필요할 때마다 연결하고 끊을 수 있습니다. 처음 설치할 때는 일회용 코드가 선택됩니다. 이후 앱은 마지막으로 선택한 역할과 모드를 기억합니다.
 
 | 동작 | [일회용 코드](#일회용-코드) | [고정 코드](#고정-코드) |
 | --- | --- | --- |
@@ -29,14 +31,14 @@ Share device A’s mobile internet with device B over Wi-Fi Aware.
 | B에서 연결 | 매번 새 코드 입력 | 저장한 코드로 **연결하기** |
 | B가 연결을 종료하면 | 두 기기의 세션 종료 | A가 같은 코드로 다시 대기 |
 
-**0.2.1 사용자**는 두 기기에 같은 서명의 0.3.0 APK만 덮어 설치하면 됩니다. 기존 Termux 릴레이는 그대로 두고 [고정 코드 설정](#고정-코드)으로 이동하세요.
-
 ### 1. 설치
 
-[소스 빌드](#build)를 마치면 `dist/`에 APK와 ZIP이 생성됩니다. ZIP 안에도 동일한 APK가 들어 있습니다. GitHub의 **Code → Download ZIP**은 소스 코드만 담고 있습니다.
+[소스 빌드](#build) 시 `dist/`에 `WGNI-Aware-0.4.1-debug.apk`와 ZIP이 생성됩니다. 배포용 패키지를 받은 경우 `WGNI-Aware-0.4.1-release.apk`를 사용하세요. 각 ZIP에도 해당 APK가 들어 있습니다. GitHub의 **Code → Download ZIP**은 소스 코드만 담고 있습니다.
+
+**0.2.0, 0.2.1, 0.3.0, 0.4.0에서 업데이트**할 때는 같은 서명의 APK만 두 기기에 덮어 설치하세요. 기존 릴레이를 그대로 사용하고 [기기 설정과 연결](#2-기기-설정과-연결)로 이동하세요.
 
 1. A와 B에서 파일 관리자로 APK를 열어 **WGNI Aware**를 설치합니다. Android가 요청하면 해당 파일 관리자에만 외부 앱 설치 권한을 부여하고 설치 후 해제하세요.
-2. A에 Termux를 설치하고 다운로드 폴더에 `wgni-aware-0.3.0.zip`을 저장합니다. A의 Termux에서 아래 명령을 실행한 뒤 파일 접근 요청을 허용합니다.
+2. A에 Termux를 설치하고 다운로드 폴더에 `wgni-aware-0.4.1.zip`을 저장합니다. A의 Termux에서 아래 명령을 실행한 뒤 파일 접근 요청을 허용합니다.
 
 ```sh
 test -d "$HOME/storage/downloads" || termux-setup-storage
@@ -47,8 +49,8 @@ test -d "$HOME/storage/downloads" || termux-setup-storage
 ```sh
 pkg install unzip
 cd "$HOME"
-unzip -n "$HOME/storage/downloads/wgni-aware-0.3.0.zip"
-bash "$HOME/wgni-0.3.0/relay.sh"
+unzip -n "$HOME/storage/downloads/wgni-aware-0.4.1.zip"
+bash "$HOME/wgni-0.4.1/relay.sh"
 ```
 
 `gnirehtet: OK`와 **릴레이 시작**이 표시되면 Termux를 그대로 둡니다. 명령 프롬프트가 돌아오지 않는 상태가 정상입니다. 같은 릴레이를 두 번 실행하지 마세요.
@@ -58,6 +60,28 @@ bash "$HOME/wgni-0.3.0/relay.sh"
 1. 두 기기를 가까이 두고 **Wi-Fi 기능은 켠 상태**에서 기존 공유기 연결을 해제합니다. 모바일 핫스팟, Wi-Fi Direct 연결, 다른 VPN을 종료합니다.
 2. **A**에서 LTE 또는 5G로 웹 페이지가 열리는지 확인합니다. **B**에서는 첫 시험 동안 모바일 데이터를 꺼서 자체 인터넷 경로를 차단합니다.
 3. 두 기기에서 앱이 요청하는 권한을 허용합니다. Android 13 이상은 **주변 기기**, Android 11·12는 **정확한 위치** 권한이 필요합니다. 11·12에서는 위치 서비스도 켜세요.
+
+#### DNS 설정
+
+B의 VPN에서 사용할 DNS를 바꾸려는 경우에만 설정하세요. 일회용 코드와 고정 코드에 같은 설정을 사용합니다.
+
+1. 연결 전 B에서 **B · 인터넷 사용 → DNS 설정**을 누릅니다. 연결 중에는 변경할 수 없으므로 먼저 **연결 종료**를 누르세요.
+2. 아래 항목을 선택하거나 **사용자 지정**에서 **DNS 1**에 DNS 서버의 IPv4 주소를 입력하세요. **DNS 2**는 선택 사항입니다.
+3. **저장**을 누르고 원하는 코드 모드로 연결합니다. 다음 연결부터 저장한 값이 적용됩니다.
+
+| 선택 | DNS 1 | DNS 2 |
+| --- | --- | --- |
+| 기본값 | `8.8.8.8` | — |
+| Google | `8.8.8.8` | `8.8.4.4` |
+| Cloudflare | `1.1.1.1` | `1.0.0.1` |
+| Quad9 | `9.9.9.9` | `149.112.112.112` |
+| AdGuard | `94.140.14.14` | `94.140.15.15` |
+
+0부터 255까지의 십진수 네 개를 점으로 구분해 입력하세요. 각 숫자는 최대 세 자리입니다. `001.001.001.001`은 `1.1.1.1`로 저장하며, 두 칸의 주소가 같으면 한 번만 저장합니다. IPv6, 호스트 이름, 포트, URL은 지원하지 않습니다.
+
+사설망·CGNAT 서버를 쓰려면 **A의 네트워크에서 서버에 접속할 수 있어야 합니다.** A에서 DNS를 별도로 승인할 필요는 없습니다.
+
+WGNI는 선택한 주소만 VPN에 등록합니다. Android가 서버를 사용하는 순서는 보장되지 않습니다. Android의 비공개 DNS나 앱 자체 DNS over HTTPS(DoH) 설정에 따라 실제 질의 경로는 달라질 수 있습니다. [DNS 동작과 응답 지연 안내](docs/how-it-works.md#dns-서버-선택과-응답-확인)
 
 #### 일회용 코드
 
@@ -84,26 +108,27 @@ bash "$HOME/wgni-0.3.0/relay.sh"
 
 공유를 완전히 끝내려면 일회용 모드에서 **연결 종료**를 누르세요. 고정 모드에서는 A의 앱 또는 알림에서 **허용 종료**를 누르면 현재 연결과 대기가 모두 끝납니다. 두 경우 모두 A의 Termux에서 **Ctrl+C**로 릴레이를 중지하세요.
 
-B만 잠시 연결을 끊을 때는 고정 모드에서 A의 앱과 릴레이를 켜 두세요. A의 모바일 인터넷이나 Wi-Fi Aware가 중단되어 허용 상태가 끝났거나 기기를 재부팅했다면, A의 상태를 복구하고 **연결 허용**을 다시 누릅니다. 릴레이가 종료됐다면 설치한 폴더에서 먼저 재실행하세요. 0.3.0 ZIP으로 새로 설치한 경우 아래 명령을 사용합니다.
+B만 잠시 연결을 끊을 때는 고정 모드에서 A의 앱과 릴레이를 켜 두세요. A의 모바일 인터넷이나 Wi-Fi Aware가 중단되어 허용 상태가 끝났거나 기기를 재부팅했다면, A의 상태를 복구하고 **연결 허용**을 다시 누릅니다. 릴레이가 종료됐다면 설치한 폴더에서 먼저 재실행하세요. 0.4.1 ZIP으로 새로 설치한 경우 아래 명령을 사용합니다.
 
 ```sh
-bash "$HOME/wgni-0.3.0/relay.sh"
+bash "$HOME/wgni-0.4.1/relay.sh"
 ```
 
 ### 업데이트와 문제 해결
 
-- **0.2.0 또는 0.2.1에서 업데이트**할 때 서명이 같으면 두 기기에 APK만 덮어 설치하세요. 기존 릴레이는 그대로 쓸 수 있습니다. 중지했다면 원래 설치한 폴더에서 실행하세요. 예를 들어 0.2.1은 `bash ~/wgni-0.2.1/relay.sh`를 사용합니다.
+- **기존 릴레이가 멈췄다면** 원래 설치한 폴더에서 실행하세요. 예를 들어 0.3.0은 `bash ~/wgni-0.3.0/relay.sh`를 사용합니다.
 - **0.1.0에서 전환**할 때는 [구버전 정리 안내서](docs/clean-install.ko.md)를 따르세요. Termux 자체와 다른 프로젝트의 파일은 유지하세요.
 - **시작 버튼이 비활성화**되면 Wi-Fi Aware 지원 여부와 무선 설정을 확인하세요. 고정 모드에서는 현재 선택한 역할에 코드를 저장해야 버튼이 활성화됩니다.
 - **B에서 2분 후 시간이 만료**되면 A에 **연결 허용 중**이 표시되는지, 다른 기기가 이미 연결돼 있는지, 양쪽 모두 고정 모드이고 저장한 코드가 같은지 확인하세요. 일회용 모드와 고정 모드는 코드 문자열이 같아도 서로 연결되지 않습니다.
-
+- B에 **저장된 DNS 설정을 확인하세요** 또는 `DNS_CONFIG`가 표시되면 [DNS 설정](#dns-설정)을 열어 주소를 수정하거나 기본값을 선택하고 다시 저장하세요.
+- B에서 8초 동안 일반 UDP DNS 응답이 없어 **DNS 응답 지연**이 표시돼도 연결은 유지됩니다. 응답이 오면 안내가 사라집니다. 웹 페이지도 열리지 않으면 A의 모바일 인터넷을 확인한 뒤 B에서 연결을 종료하고 다른 DNS로 바꿔 다시 연결하세요.
 - **연결이 끊기면** 재시도 전에 양쪽의 [진단 문구](docs/aware-test.ko.md)를 확인하세요. `RELAY_CONNECT`이면 A의 릴레이를, `VPN_PROTECT` 또는 `VPN_START`이면 B의 VPN 상태를 점검하세요. `DATA_LOST`는 상대 기기의 오류로도 나타납니다. 16자리 코드를 타인에게 보내지 마세요.
 
 ### 연결 범위와 사용량
 
 WGNI는 암호화된 Wi-Fi Aware 경로를 사용합니다. 일반 핫스팟을 만들거나 SSID를 방송하지 않으며, 연결에 실패해도 핫스팟으로 전환하지 않습니다. Wi-Fi Aware 탐색 신호는 감지될 수 있습니다.
 
-B의 로컬 VPN은 IPv4 TCP·UDP를 전달합니다. 사설망, 루프백, 단편화된 IPv4 패킷과 ICMP는 지원하지 않으므로 `ping` 대신 HTTPS로 확인하세요. A의 Termux 릴레이가 외부 연결을 엽니다. **실제 모바일 데이터가 소모됩니다.** Android의 앱별 집계는 기기에 따라 달라질 수 있습니다. [실기기 시험표](docs/aware-test.ko.md)에 따라 A의 Termux와 모바일 핫스팟 및 테더링 사용량을 전송 전후로 비교하세요. 이 수치만으로 통신사 과금 방식을 판단할 수 없습니다.
+B의 로컬 VPN은 IPv4 TCP·UDP를 전달합니다. 사설망과 CGNAT 대역에서는 B가 선택한 DNS 서버의 UDP·TCP 53번 포트만 허용합니다. 루프백, 단편화된 IPv4 패킷과 ICMP는 지원하지 않으므로 `ping` 대신 HTTPS로 확인하세요. A의 Termux 릴레이가 외부 연결을 엽니다. **실제 모바일 데이터가 소모됩니다.** Android의 앱별 집계는 기기에 따라 달라질 수 있습니다. [실기기 시험표](docs/aware-test.ko.md)에 따라 A의 Termux와 모바일 핫스팟 및 테더링 사용량을 전송 전후로 비교하세요. 이 수치만으로 통신사 과금 방식을 판단할 수 없습니다.
 
 ## English
 
@@ -113,14 +138,16 @@ Both devices need **Android 11 or later** and **Wi-Fi Aware** support. Keep Wi-F
 
 | Device | Install | Role |
 | --- | --- | --- |
-| **A · Provider** | `WGNI-Aware-0.3.0-debug.apk`, [Termux](https://f-droid.org/packages/com.termux/), `wgni-aware-0.3.0.zip` | Supplies mobile data and runs the relay in Termux |
-| **B · Receiver** | The same `WGNI-Aware-0.3.0-debug.apk` | Routes traffic to A through WGNI’s local VPN |
+| **A · Provider** | WGNI Aware 0.4.1 APK, [Termux](https://f-droid.org/packages/com.termux/), `wgni-aware-0.4.1.zip` | Supplies mobile data and runs the relay in Termux |
+| **B · Receiver** | The same WGNI Aware 0.4.1 APK as A | Routes traffic to A through WGNI’s local VPN |
 
 No root, wireless debugging or separate Gnirehtet APK is required. A needs **64-bit ARM**. Run `uname -m` in Termux on A and check for `aarch64`.
 
-### What’s new in 0.3.0
+### What’s new in 0.4.1
 
-Save a **fixed code** once on each device. While A allows connections, B can connect and disconnect on demand. A fresh install defaults to one-time codes. The app remembers the last role and mode you selected.
+B’s [DNS settings](#dns-settings) now accept private and carrier-grade NAT (CGNAT) addresses. To use these servers, **update both A and B to 0.4.1**. Keep the existing Termux relay and pairing codes. The default DNS server remains `8.8.8.8`.
+
+Version 0.3.0 introduced **fixed codes**. Save one code on both devices. While A allows connections, B can connect and disconnect on demand. A fresh install defaults to one-time codes. The app remembers the last role and mode you selected.
 
 | Action | [One-time code](#one-time-code) | [Fixed code](#fixed-code) |
 | --- | --- | --- |
@@ -129,14 +156,14 @@ Save a **fixed code** once on each device. While A allows connections, B can con
 | Connect on B | Enter a new code each time | Tap **연결하기** (Connect) with the saved code |
 | B disconnects | Both sessions end | A returns to standby with the same code |
 
-**Upgrading from 0.2.1?** Install the 0.3.0 APK signed with the same key over the existing app on both devices. Keep the existing Termux relay and go to [Fixed code](#fixed-code).
-
 ### 1. Install
 
-[Build from source](#build) to generate the APK and ZIP in `dist/`. The ZIP also contains the same APK. GitHub’s **Code → Download ZIP** contains only the source tree.
+[Build from source](#build) to generate `WGNI-Aware-0.4.1-debug.apk` and the ZIP in `dist/`. If you have a release package, use `WGNI-Aware-0.4.1-release.apk`. Each ZIP includes the matching APK. GitHub’s **Code → Download ZIP** contains only the source tree.
+
+**Upgrading from 0.2.0, 0.2.1, 0.3.0 or 0.4.0?** Install the new APK signed with the same key over the existing app on both devices. Keep the existing relay and go to [Configure and connect](#2-configure-and-connect).
 
 1. Open the APK in the file manager on **both devices** and install **WGNI Aware**. If prompted, allow installs from that file manager and revoke the permission afterward.
-2. On A, install Termux and save `wgni-aware-0.3.0.zip` in Downloads. Run this command in Termux and grant file access when prompted.
+2. On A, install Termux and save `wgni-aware-0.4.1.zip` in Downloads. Run this command in Termux and grant file access when prompted.
 
 ```sh
 test -d "$HOME/storage/downloads" || termux-setup-storage
@@ -147,8 +174,8 @@ test -d "$HOME/storage/downloads" || termux-setup-storage
 ```sh
 pkg install unzip
 cd "$HOME"
-unzip -n "$HOME/storage/downloads/wgni-aware-0.3.0.zip"
-bash "$HOME/wgni-0.3.0/relay.sh"
+unzip -n "$HOME/storage/downloads/wgni-aware-0.4.1.zip"
+bash "$HOME/wgni-0.4.1/relay.sh"
 ```
 
 Leave Termux running after `gnirehtet: OK` and **릴레이 시작** (relay started) appear. The shell prompt stays hidden while the relay runs. Start only one instance.
@@ -158,6 +185,28 @@ Leave Termux running after `gnirehtet: OK` and **릴레이 시작** (relay start
 1. Keep the devices nearby. **Leave Wi-Fi enabled** on both and disconnect from any access point. Turn off mobile hotspots, Wi-Fi Direct connections and other VPNs.
 2. On **A**, open a web page over LTE or 5G. On **B**, disable mobile data during the first test to rule out a separate internet connection.
 3. Grant the requested permissions on both devices. Android 13 and later require **Nearby devices**. Android 11 and 12 require **Precise location** and Location services enabled.
+
+#### DNS settings
+
+This optional setting controls the DNS servers for B’s VPN in both one-time and fixed code modes.
+
+1. Before connecting, select **B · 인터넷 사용 → DNS 설정** (Receiver → DNS settings) on B. If connected, tap **연결 종료** (Disconnect) first.
+2. Choose a preset below or select **사용자 지정** (Custom). Enter the DNS server’s IPv4 address in **DNS 1**. **DNS 2** is optional.
+3. Tap **저장** (Save) and connect in either mode. The saved settings apply on the next connection.
+
+| Preset | DNS 1 | DNS 2 |
+| --- | --- | --- |
+| 기본값 (Default) | `8.8.8.8` | — |
+| Google | `8.8.8.8` | `8.8.4.4` |
+| Cloudflare | `1.1.1.1` | `1.0.0.1` |
+| Quad9 | `9.9.9.9` | `149.112.112.112` |
+| AdGuard | `94.140.14.14` | `94.140.15.15` |
+
+Enter four decimal numbers separated by dots, each with one to three digits (0–255). WGNI saves `001.001.001.001` as `1.1.1.1` and keeps only one copy if both fields contain the same address. IPv6, hostnames, ports and URLs are unsupported.
+
+Private and CGNAT servers **must be reachable from A’s network**. No separate DNS approval is needed on A.
+
+WGNI registers only your selected addresses with the VPN. Android may use the servers in either order. Android Private DNS and app-specific DNS over HTTPS (DoH) can affect which resolver handles a query. See [DNS behavior and delayed responses](docs/how-it-works.md#dns-server-selection-and-response-checks).
 
 #### One-time code
 
@@ -184,26 +233,27 @@ Leave Termux running after `gnirehtet: OK` and **릴레이 시작** (relay start
 
 To end sharing, tap **연결 종료** (Disconnect) in one-time mode. In fixed mode, tap **허용 종료** (Stop allowing) in A’s app or notification to end the session and stop listening. In either case, press **Ctrl+C** in Termux on A to stop the relay.
 
-If only B is leaving temporarily in fixed mode, keep the app and relay running on A. If A stops allowing connections after losing cellular internet or Wi-Fi Aware, or after rebooting, restore connectivity and tap **연결 허용** again. If the relay stopped, restart it first from the directory you installed. For a fresh 0.3.0 ZIP installation, use the following command.
+If only B is leaving temporarily in fixed mode, keep the app and relay running on A. If A stops allowing connections after losing cellular internet or Wi-Fi Aware, or after rebooting, restore connectivity and tap **연결 허용** again. If the relay stopped, restart it first from the directory you installed. For a fresh 0.4.1 ZIP installation, use the following command.
 
 ```sh
-bash "$HOME/wgni-0.3.0/relay.sh"
+bash "$HOME/wgni-0.4.1/relay.sh"
 ```
 
 ### Updates and troubleshooting
 
-- **From 0.2.0 or 0.2.1**, update only the APK on both devices if it has the same signing certificate. Keep the existing relay running or restart it from its original folder, e.g. `bash ~/wgni-0.2.1/relay.sh` for 0.2.1.
+- **If the existing relay stopped**, restart it from the original folder, e.g. `bash ~/wgni-0.3.0/relay.sh` for 0.3.0.
 - **From 0.1.0**, stop the old relay and local hotspot, disconnect the old Gnirehtet VPN and remove the old WGNI helper. Keep Termux and your other projects. The [migration guide in Korean](docs/clean-install.ko.md) covers optional cleanup.
 - **If Start is disabled**, check Wi-Fi Aware support and the wireless settings. Fixed mode also requires a saved code for the selected role.
 - **If B times out after two minutes**, check whether A shows **연결 허용 중**, whether another device is connected and whether both devices are in fixed mode with the same saved code. Different modes cannot connect even if the code text matches.
-
+- If B displays **저장된 DNS 설정을 확인하세요** (Check saved DNS settings) or `DNS_CONFIG`, open [DNS settings](#dns-settings), correct the addresses or select the default, then save again.
+- B displays **DNS 응답 지연** (Delayed DNS response) after eight seconds without a reply to a standard UDP DNS query. B stays connected and the notice clears when a reply arrives. If web pages also fail to load, check A’s mobile internet. On B, disconnect, select a different resolver and reconnect.
 - **If the connection drops**, record the diagnostic line on each screen before retrying. For `RELAY_CONNECT`, check Termux on A. For `VPN_PROTECT` or `VPN_START`, check VPN authorization on B. `DATA_LOST` can result from a failure on the other device. Keep the pairing code private.
 
 ### Connectivity and data usage
 
 WGNI uses an encrypted Wi-Fi Aware data path. It does not create a hotspot or broadcast an SSID, even if pairing fails. Wi-Fi Aware discovery signals can still be detected.
 
-The local VPN on B forwards IPv4 TCP and UDP. Private networks, loopback, fragmented IPv4 packets and ICMP are unsupported. Test with HTTPS instead of `ping`. The relay in Termux on A opens the outbound connections. **This consumes mobile data.** Android’s accounting varies by device. Compare the Termux and Mobile Hotspot and Tethering counters on A before and after a transfer. These counters do not establish how a carrier bills traffic.
+The local VPN on B forwards IPv4 TCP and UDP. For private and CGNAT destinations, B allows only UDP and TCP port 53 to the selected DNS servers. Loopback, fragmented IPv4 packets and ICMP remain unsupported. Test with HTTPS instead of `ping`. The relay in Termux on A opens the outbound connections. **This consumes mobile data.** Android’s accounting varies by device. Compare the Termux and Mobile Hotspot and Tethering counters on A before and after a transfer. These counters do not establish how a carrier bills traffic.
 
 ## Build
 
@@ -218,14 +268,14 @@ rustup toolchain install 1.85.1
 export RUSTUP_TOOLCHAIN=1.85.1
 rustup target add aarch64-linux-android
 bash scripts/package.sh
-(cd dist && sha256sum -c SHA256SUMS-0.3.0)
+(cd dist && sha256sum -c SHA256SUMS-0.4.1)
 ```
 
 | 파일 / Output | 용도 / Use |
 | --- | --- |
-| `dist/WGNI-Aware-0.3.0-debug.apk` | A와 B에 설치 / Install on both devices |
-| `dist/wgni-aware-0.3.0.zip` | A용 릴레이와 APK, 안내서, 라이선스 / Relay for A, APK, guides and licenses |
-| `dist/SHA256SUMS-0.3.0` | 두 파일의 SHA-256 검증값 / SHA-256 checksums for both files |
+| `dist/WGNI-Aware-0.4.1-debug.apk` | A와 B에 설치 / Install on both devices |
+| `dist/wgni-aware-0.4.1.zip` | A용 릴레이와 APK, 안내서, 라이선스 / Relay for A, APK, guides and licenses |
+| `dist/SHA256SUMS-0.4.1` | 두 파일의 SHA-256 검증값 / SHA-256 checksums for both files |
 
 이 빌드는 로컬 디버그 키로 서명합니다. 이미 설치된 앱을 업데이트하려면 같은 키를 사용하세요. 서명 키는 저장소에 포함되지 않습니다.
 

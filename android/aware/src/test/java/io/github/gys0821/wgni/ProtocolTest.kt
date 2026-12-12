@@ -20,6 +20,63 @@ class ProtocolTest {
         this[25] = 8
     }
 
+    private fun frame(ip: String, port: Int, tcp: Boolean): ByteArray {
+        val packet = datagram(ip).copyOf(40)
+        packet[3] = 40
+        packet[22] = (port ushr 8).toByte()
+        packet[23] = port.toByte()
+        if (tcp) {
+            packet[9] = 6
+            packet[32] = 0x50
+        } else {
+            packet[25] = 20
+        }
+        return packet
+    }
+
+    @Test fun privateAndSharedDestinationsAreLimitedToSelectedDnsOnBAndPort53OnA() {
+        for (ip in listOf("100.80.12.34", "100.64.0.1", "100.127.255.255",
+            "10.0.0.1", "172.16.1.1", "172.31.255.1", "192.168.1.1")) {
+            val other = listOf(InetAddress.getByName("8.8.8.8").address)
+            val selection = other + listOf(InetAddress.getByName(ip).address)
+            for (tcp in listOf(false, true)) {
+                val dns = frame(ip, 53, tcp)
+                assertTrue(ip, Frames.allowed(dns, dns.size, selection))
+                assertTrue(ip, Frames.allowed(dns, dns.size))
+                assertFalse(ip, Frames.allowed(dns, dns.size, other))
+                assertFalse(ip, Frames.allowed(dns, dns.size, emptyList()))
+                for (port in listOf(80, 443, 309, 853, 5353)) {
+                    val packet = frame(ip, port, tcp)
+                    assertFalse(ip, Frames.allowed(packet, packet.size, selection))
+                    assertFalse(ip, Frames.allowed(packet, packet.size))
+                }
+                dns[6] = 0x20
+                assertFalse(Frames.allowed(dns, dns.size, selection))
+                assertFalse(Frames.allowed(dns, dns.size))
+                dns[6] = 0
+                if (tcp) dns[32] = 0x40 else dns[25] = 19
+                assertFalse(Frames.allowed(dns, dns.size, selection))
+                assertFalse(Frames.allowed(dns, dns.size))
+            }
+        }
+    }
+
+    @Test fun port53CannotOverrideLocalExclusionsOrChangePublicTraffic() {
+        for (ip in listOf("0.0.0.0", "10.0.0.2", "10.0.2.2", "127.0.0.1", "169.254.1.1",
+            "224.0.0.1", "255.255.255.255")) {
+            for (tcp in listOf(false, true)) {
+                val packet = frame(ip, 53, tcp)
+                assertFalse(ip, Frames.allowed(packet, packet.size))
+                assertFalse(ip, Frames.allowed(packet, packet.size, listOf(InetAddress.getByName(ip).address)))
+            }
+        }
+        for (ip in listOf("100.63.255.255", "100.128.0.0", "172.15.1.1", "172.32.1.1", "1.1.1.1")) {
+            val packet = frame(ip, 443, true)
+            assertTrue(ip, Frames.allowed(packet, packet.size, emptyList()))
+            assertTrue(ip, Frames.allowed(packet, packet.size))
+        }
+    }
+
     @Test fun codeAndDiscoveryName() {
         val code = PairCode.generate()
         assertEquals(16, code.length)
@@ -91,14 +148,21 @@ class ProtocolTest {
                             val incoming = DataInputStream(client.getInputStream())
                             assertEquals(7, incoming.readInt())
                             val packet = datagram("8.8.4.4")
+                            val udpDns = frame("100.80.12.34", 53, false)
+                            val tcpDns = frame("192.168.1.1", 53, true)
                             client.getOutputStream().apply {
                                 write(datagram("10.0.2.2"))
+                                write(frame("10.0.2.2", 53, false))
+                                write(frame("100.80.12.34", 443, true))
+                                write(udpDns)
+                                write(tcpDns)
                                 write(packet, 0, 9)
                                 write(packet, 9, 19)
                             }
-                            val received = ByteArray(packet.size)
+                            val expected = udpDns + tcpDns + packet
+                            val received = ByteArray(expected.size)
                             DataInputStream(relay.getInputStream()).readFully(received)
-                            assertArrayEquals(packet, received)
+                            assertArrayEquals(expected, received)
                             relay.getOutputStream().write(packet + packet)
                             val buf = ByteArray(65535)
                             repeat(2) {

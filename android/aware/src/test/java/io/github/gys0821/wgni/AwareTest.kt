@@ -232,12 +232,59 @@ class AwareTest {
         controller.destroy()
     }
 
-    @Test fun fixedReceiverRediscoveryDoesNotExtendTimeoutOrLoseCode() {
+    private fun enableReceiver() {
         enableAware()
         val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
         shadowOf(manager).setDiscoverySessionToSubscribe(
             ShadowWifiAwareManager.newSubscribeDiscoverySession(manager, 1, 2).also { sessions.add(it) })
         ShadowVpnService.setPrepareResult(null)
+    }
+
+    @Test fun vpnUsesOnlySavedServersAndKeepsSelectionUntilReconnect() {
+        val options = app.getSharedPreferences("choices", 0)
+        val intent = start.putExtra("host", false)
+        val network = requireNotNull(app.getSystemService(ConnectivityManager::class.java)?.activeNetwork)
+        val choices = listOf(DnsSettings(), DnsSettings(DnsPreset.CUSTOM, "9.9.9.9"),
+            DnsSettings(DnsPreset.CUSTOM, "100.80.12.34", "192.168.1.1"),
+            DnsSettings(DnsPreset.CLOUDFLARE))
+        for ((index, choice) in choices.withIndex()) {
+            enableReceiver()
+            val controller = Robolectric.buildService(LinkService::class.java, intent).create().startCommand(0, 1)
+            main.idle()
+            assertEquals(false, Link.provider)
+            choices[(index + 1) % choices.size].save(options)
+            val service = controller.get()
+            val addresses = ReflectionHelpers.getField<List<InetAddress>>(service, "dnsServers")
+            val builder = service.vpnBuilder(network, addresses)
+            val config = ReflectionHelpers.getField<Any>(builder, "mConfig")
+            assertEquals(choice.servers(), ReflectionHelpers.getField<List<String>>(config, "dnsServers"))
+            controller.destroy()
+        }
+    }
+
+    @Test fun invalidDnsStopsOnlyTheReceiverBeforeDiscovery() {
+        app.getSharedPreferences("choices", 0).edit().putString("dns_preset", "CUSTOM")
+            .putString("dns_primary", "10.0.2.2").apply()
+        enableReceiver()
+        val receiver = Robolectric.buildService(LinkService::class.java, start.putExtra("host", false))
+            .create().startCommand(0, 1)
+        assertEquals(R.string.dns_config_error, Link.message)
+        assertEquals("B · DNS_CONFIG", Link.diagnostic)
+        assertNull(Link.provider)
+        assertTrue(shadowOf(receiver.get()).isStoppedBySelf)
+        receiver.destroy()
+        enableProvider()
+        val provider = Robolectric.buildService(LinkService::class.java, start.putExtra("host", true))
+            .create().startCommand(0, 1)
+        main.idle()
+        assertEquals(true, Link.provider)
+        assertEquals(R.string.waiting, Link.message)
+        provider.destroy()
+    }
+
+    @Test fun fixedReceiverRediscoveryDoesNotExtendTimeoutOrLoseCode() {
+        enableReceiver()
+        DnsSettings(DnsPreset.QUAD9).save(app.getSharedPreferences("choices", 0))
         val code = PairCode.generate()
         codes.save(false, code)
         val intent = Intent(app, LinkService::class.java).putExtra("fixed", true).putExtra("host", false)
@@ -255,6 +302,8 @@ class AwareTest {
         main.idle()
         val next = ReflectionHelpers.getField<AwareLink>(controller.get(), "link")
         assertNotSame(first, next)
+        val addresses = ReflectionHelpers.getField<List<InetAddress>>(controller.get(), "dnsServers")
+        assertEquals(DnsPreset.QUAD9.servers, addresses.map { it.hostAddress })
         expired.run()
         assertSame(next, ReflectionHelpers.getField<AwareLink>(controller.get(), "link"))
         main.idleFor(Duration.ofSeconds(26))

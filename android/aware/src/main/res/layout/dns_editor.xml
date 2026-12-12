@@ -1,0 +1,25 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:importantForAutofill="noExcludeDescendants">
+    <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:paddingHorizontal="24dp" android:paddingVertical="12dp">
+        <TextView style="@style/Body" android:text="@string/dns_help"/>
+        <Spinner android:id="@+id/dns_preset" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="8dp"/>
+        <TextView android:id="@+id/dns_preview" style="@style/Body" android:accessibilityLiveRegion="polite"/>
+        <LinearLayout android:id="@+id/dns_custom" android:visibility="gone"
+            android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView style="@style/Body" android:text="@string/dns_custom_help"/>
+            <TextView style="@style/Label" android:text="@string/dns_primary" android:layout_marginTop="12dp"
+                android:labelFor="@id/dns_primary"/>
+            <EditText android:id="@+id/dns_primary" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:singleLine="true"
+                android:inputType="textUri|textNoSuggestions" android:imeOptions="actionNext"/>
+            <TextView style="@style/Label" android:text="@string/dns_secondary" android:layout_marginTop="8dp"
+                android:labelFor="@id/dns_secondary"/>
+            <EditText android:id="@+id/dns_secondary" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:singleLine="true"
+                android:inputType="textUri|textNoSuggestions" android:imeOptions="actionDone"/>
+        </LinearLayout>
+    </LinearLayout>
+</ScrollView>

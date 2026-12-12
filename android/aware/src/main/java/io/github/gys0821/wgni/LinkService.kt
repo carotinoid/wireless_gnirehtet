@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.*
 import android.os.Handler
 import android.os.Looper
+import java.net.InetAddress
 
 class LinkService : VpnService() {
     private val main = Handler(Looper.getMainLooper())
@@ -18,6 +19,7 @@ class LinkService : VpnService() {
     private var monitoring = false
     private var link: AwareLink? = null
     private var transfer: Transfer? = null
+    private var dnsServers: List<InetAddress> = emptyList()
     private var generation = 0L
     private var active = false
     private var retryDelay = 1000L
@@ -76,9 +78,18 @@ class LinkService : VpnService() {
                 }
                 cm.registerDefaultNetworkCallback(monitor, main)
                 monitoring = true
-            } else if (prepare(this) != null) {
-                finish(R.string.vpn_permission)
-                return START_NOT_STICKY
+            } else {
+                // Freeze the selection across discovery retries for this B session.
+                val addresses = DnsSettings.load(getSharedPreferences("choices", MODE_PRIVATE)).servers()
+                if (addresses == null) {
+                    finish(Fault.DNS_CONFIG.message, Fault.DNS_CONFIG.diagnostic(false))
+                    return START_NOT_STICKY
+                }
+                dnsServers = addresses.map { InetAddresses.parseNumericAddress(it) }
+                if (prepare(this) != null) {
+                    finish(R.string.vpn_permission)
+                    return START_NOT_STICKY
+                }
             }
             retryDelay = 1000L
             lastIssue = null
@@ -90,6 +101,16 @@ class LinkService : VpnService() {
             finish(R.string.failed)
         }
         return START_NOT_STICKY
+    }
+
+    internal fun vpnBuilder(network: Network, servers: List<InetAddress>): Builder {
+        require(servers.isNotEmpty())
+        val builder = Builder().setSession(getString(R.string.app_name))
+            .addAddress(InetAddresses.parseNumericAddress("10.0.0.2"), 32)
+            .addRoute(InetAddresses.parseNumericAddress("0.0.0.0"), 0)
+            .setMtu(1500).setUnderlyingNetworks(arrayOf(network)).setBlocking(false)
+        servers.forEach { builder.addDnsServer(it) }
+        return builder
     }
 
     // A fixed provider keeps the foreground service and mobile monitor alive.
@@ -121,13 +142,14 @@ class LinkService : VpnService() {
                     }
                 },
                 ready = { network, local, peer ->
+                    val servers = dnsServers
                     val task = Transfer(
                         protect = { protect(it) },
-                        establish = {
-                            Builder().setSession(getString(R.string.app_name))
-                                .addAddress("10.0.0.2", 32).addRoute("0.0.0.0", 0)
-                                .addDnsServer("8.8.8.8").setMtu(1500)
-                                .setUnderlyingNetworks(arrayOf(network)).setBlocking(false).establish()
+                        establish = { vpnBuilder(network, servers).establish() },
+                        dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
+                            if (running && generation == attempt && active) {
+                                Link.show(if (delayed) R.string.dns_delay else R.string.active, false, fixed = fixed)
+                            }
                         },
                         active = { main.post {
                             if (running && generation == attempt) {
@@ -220,6 +242,7 @@ class LinkService : VpnService() {
         running = false
         closeAttempt()
         secret = null
+        dnsServers = emptyList()
         lastIssue = null
         if (monitoring) cm.unregisterNetworkCallback(monitor)
         monitoring = false

@@ -30,28 +30,41 @@ internal object Frames {
         return size
     }
 
-    fun allowed(buf: ByteArray, size: Int): Boolean {
+    // B supplies the VPN's DNS selection. A sees only the paired peer's IPv4
+    // frames, so it independently checks the destination, protocol and port.
+    fun allowed(buf: ByteArray, size: Int, selectedDns: List<ByteArray>? = null): Boolean {
         if (size !in 20..buf.size || size != length(buf) || byte(buf[0]) != 0x45) return false
         if (byte(buf[6]) and 0x3f != 0 || byte(buf[7]) != 0) return false
+        when (byte(buf[9])) {
+            6 -> if (size < 40 || (byte(buf[32]) shr 4) * 4 !in 20..(size - 20)) return false
+            17 -> if (size < 28 || byte(buf[24]) * 256 + byte(buf[25]) != size - 20) return false
+            else -> return false
+        }
         val a = byte(buf[16])
         val b = byte(buf[17])
-        // In particular, gnirehtet rewrites 10.0.2.2 to the provider's loopback.
-        if (a == 0 || a == 10 || a == 127 || a >= 224 ||
-            a == 100 && b in 64..127 || a == 169 && b == 254 ||
-            a == 172 && b in 16..31 || a == 192 && b == 168) return false
-        return when (byte(buf[9])) {
-            6 -> size >= 40 && (byte(buf[32]) shr 4) * 4 in 20..(size - 20)
-            17 -> size >= 28 && byte(buf[24]) * 256 + byte(buf[25]) == size - 20
-            else -> false
-        }
+        if (!allowedDestination(a, b, byte(buf[18]), byte(buf[19]))) return false
+        val privateOrShared = a == 10 || a == 100 && b in 64..127 ||
+            a == 172 && b in 16..31 || a == 192 && b == 168
+        if (!privateOrShared) return true
+        return byte(buf[22]) == 0 && byte(buf[23]) == 53 &&
+            (selectedDns == null || matchesAddress(buf, 16, selectedDns))
     }
+
+    fun matchesAddress(packet: ByteArray, offset: Int, addresses: List<ByteArray>) =
+        addresses.any { addr -> addr.size == 4 && addr.indices.all { packet[offset + it] == addr[it] } }
+
+    // 10.0.0.2 is B's TUN address. gnirehtet maps 10.0.2.2 to A's loopback.
+    fun allowedDestination(a: Int, b: Int, c: Int, d: Int) =
+        a in 1..223 && a != 127 && !(a == 169 && b == 254) &&
+            !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
 }
 
 internal class Transfer(
     private val protect: (Socket) -> Boolean,
     private val establish: () -> ParcelFileDescriptor?,
     private val active: () -> Unit,
-    private val failure: (Fault, Exception?) -> Unit
+    private val failure: (Fault, Exception?) -> Unit,
+    private val dnsMonitor: DnsMonitor? = null
 ) : Closeable {
     private val workers = Executors.newFixedThreadPool(2)
     private val resources = mutableListOf<Closeable>()
@@ -69,6 +82,7 @@ internal class Transfer(
     @Synchronized override fun close() {
         if (closed) return
         closed = true
+        dnsMonitor?.close()
         resources.forEach { runCatching { it.close() } }
         workers.shutdownNow()
     }
@@ -202,8 +216,9 @@ internal class Transfer(
                     throw e
                 }
                 if (n <= 0) throw IOException("VPN closed")
-                if (Frames.allowed(packet, n)) {
+                if (Frames.allowed(packet, n, dnsMonitor?.addresses.orEmpty())) {
                     step = Fault.PEER_WRITE
+                    dnsMonitor?.observe(packet, n, reply = false)
                     output.write(packet, 0, n)
                 }
             }
@@ -213,6 +228,7 @@ internal class Transfer(
             step = Fault.PEER_READ
             val n = Frames.read(input, buf)
             step = Fault.VPN_WRITE
+            dnsMonitor?.observe(buf, n, reply = true)
             try {
                 if (Os.write(fd, buf, 0, n) != n) throw IOException("Partial VPN packet")
             } catch (e: ErrnoException) {

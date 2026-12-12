@@ -23,6 +23,8 @@
     <string name="waiting">상대 기기를 찾고 있습니다.</string>
     <string name="connecting">보안 연결을 설정하고 있습니다.</string>
     <string name="active">기기 연결됨 · B에서 인터넷을 확인하세요.</string>
+    <string name="dns_config_error">저장된 DNS 설정을 사용할 수 없습니다. B에서 DNS 설정을 확인하고 다시 저장하세요.</string>
+    <string name="dns_delay">기기 연결됨 · DNS 응답 지연\nA의 모바일 데이터와 B의 DNS 설정을 확인하세요.</string>
     <string name="relay_error">A의 Termux에서 릴레이를 시작한 후 다시 시도하세요.</string>
     <string name="timeout">연결 시간이 지났습니다. 두 기기를 가까이 두고 새 코드로 다시 시도하세요.</string>
     <string name="aware_session">Android에서 Wi-Fi Aware를 종료했습니다. 두 기기의 Wi-Fi 상태를 확인하세요.</string>

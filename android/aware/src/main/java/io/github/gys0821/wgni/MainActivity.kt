@@ -51,6 +51,7 @@ class MainActivity : Activity() {
     private val modes by lazy { findViewById<RadioGroup>(R.id.modes) }
     private val fixed get() = modes.checkedRadioButtonId == R.id.fixed
     private val options by lazy { getSharedPreferences("choices", MODE_PRIVATE) }
+    private val dns by lazy { DnsDialog(this, options) }
     private lateinit var codes: FixedCodes
     private val dialogs by lazy { CodeDialogs(this, codes) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
@@ -86,6 +87,7 @@ class MainActivity : Activity() {
         text(R.id.reveal).setOnClickListener { dialogs.reveal(host) }
         text(R.id.edit).setOnClickListener { dialogs.edit(host) }
         text(R.id.forget).setOnClickListener { dialogs.forget(host) }
+        text(R.id.dns_edit).setOnClickListener { if (!host) dns.edit() }
         toggle.setOnClickListener {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
@@ -166,6 +168,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         dialogs.dismiss()
+        dns.dismiss()
         super.onPause()
     }
 
@@ -205,7 +208,12 @@ class MainActivity : Activity() {
             text = Link.diagnostic
             visibility = if (hasDiagnostic) View.VISIBLE else View.GONE
         }
-        toggle.isEnabled = running || (unavailable == null && (!fixed || saved))
+        if (running || host) dns.dismiss()
+        val summary = if (host) null else dns.summary()
+        findViewById<View>(R.id.dns_controls).visibility = if (host) View.GONE else View.VISIBLE
+        text(R.id.dns_summary).text = summary ?: getString(R.string.dns_needs_edit)
+        text(R.id.dns_edit).visibility = if (running) View.GONE else View.VISIBLE
+        toggle.isEnabled = running || (unavailable == null && (!fixed || saved) && (host || summary != null))
         toggle.setText(when {
             running && host && fixed -> R.string.stop_allowing
             running -> R.string.stop

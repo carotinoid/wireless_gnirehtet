@@ -20,6 +20,7 @@ internal enum class Fault(val message: Int) {
     RELAY_WRITE(R.string.relay_io_error),
     SEND_ID(R.string.peer_io_error),
     RECEIVE_ID(R.string.receive_id_error),
+    DNS_CONFIG(R.string.dns_config_error),
     VPN_START(R.string.vpn_start_error),
     VPN_READ(R.string.vpn_io_error),
     VPN_WRITE(R.string.vpn_io_error),

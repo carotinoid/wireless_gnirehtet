@@ -1,4 +1,4 @@
-# WGNI Aware 0.3.0 · 작동 원리 / How it works
+# WGNI Aware 0.4.1 · 작동 원리 / How it works
 
 [한국어](#한국어) · [English](#english) · [구현 코드 / Source](#source) · [설치 및 설정 / Setup](../README.md)
 
@@ -31,7 +31,9 @@ sequenceDiagram
 
 ## 한국어
 
-**0.3.0에서는 고정 코드 저장과 연결 허용을 따로 제어합니다.** 코드를 한 번 저장해 두면 B가 접속할 때마다 A에서 새 코드를 만들 필요가 없습니다. A가 **연결 허용**을 켜야 다른 기기가 접속할 수 있습니다. [고정 코드 설정](../README.md#고정-코드) · [대기와 재접속](#대기와-재접속)
+0.4.0부터 B에서 [VPN의 DNS 서버](#dns-서버-선택과-응답-확인)를 선택할 수 있습니다. 0.4.1에서는 사설망과 CGNAT의 DNS 서버도 지원합니다. 두 코드 모드 모두 기존 Wi-Fi Aware 연결 절차와 Termux 릴레이를 사용합니다.
+
+**0.3.0에서 추가된 고정 코드 모드**에서는 저장과 연결 허용을 따로 제어합니다. 코드를 한 번 저장해 두면 B가 접속할 때마다 A에서 새 코드를 만들 필요가 없습니다. A가 **연결 허용**을 켜야 다른 기기가 접속할 수 있습니다. [고정 코드 설정](../README.md#고정-코드) · [대기와 재접속](#대기와-재접속)
 
 ### 1. 같은 코드로 상대 기기 찾기
 
@@ -59,16 +61,30 @@ Android가 두 기기에 링크 로컬 IPv6 주소와 사용할 네트워크 인
 
 A는 ID를 보낸 직후, B는 TUN이 열린 직후에 **기기 연결됨**을 표시합니다. 이 시점까지 외부 웹 서버에 접속하는 절차는 없습니다. B의 모바일 데이터와 다른 인터넷 경로를 끈 상태에서 새 HTTPS 페이지를 열면 실제 전달 여부를 확인할 수 있습니다.
 
+### DNS 서버 선택과 응답 확인
+
+연결을 시작하기 전 B에서 **DNS 설정**을 열어 목록에서 서버를 고르거나 **사용자 지정**으로 IPv4 주소를 한두 개 입력한 뒤 **저장**합니다. 연결 중에는 변경할 수 없습니다. [선택 가능한 서버와 입력 방법](../README.md#dns-설정)
+
+B는 각 숫자를 십진수로 읽고 앞자리의 0과 중복 주소를 제거해 저장합니다. VPN을 만들 때 `VpnService.Builder.addDnsServer()`로 저장된 주소를 각각 등록합니다. 기본값은 `8.8.8.8` 한 개입니다. 다른 서버를 선택하면 선택한 주소만 등록하며 Android에서 각 질의에 사용할 서버를 결정합니다. 저장된 주소가 잘못되면 B의 **연결하기** 버튼이 비활성화되거나 연결 시작 단계에서 `DNS_CONFIG` 오류가 표시됩니다. DNS를 다시 설정하고 연결하세요.
+
+**사설망(RFC 1918) 및 CGNAT(`100.64.0.0/10`)** 서버를 쓰려면 두 기기를 모두 0.4.1로 업데이트하세요. A의 네트워크에서 서버에 도달할 수 있어야 합니다. B는 이 대역에서 선택한 서버의 UDP·TCP 53번 포트로만 패킷을 보냅니다. A는 연결할 때 B의 서버 목록을 받지 않습니다. A는 연결된 기기에서 이 대역으로 보낸 패킷 중 목적지가 UDP·TCP 53번 포트인 경우만 허용합니다. 별도의 DNS 승인은 필요 없습니다.
+
+`0.0.0.0/8`, 루프백(`127.0.0.0/8`), 링크 로컬(`169.254.0.0/16`), 첫 숫자가 224 이상인 주소는 사용할 수 없습니다. B의 TUN 주소 `10.0.0.2`와 gnirehtet이 A의 루프백으로 변환하는 `10.0.2.2`도 제외합니다. 0.4.0에서 제외했던 문서·시험용 주소 대역도 입력할 수 있지만 주소를 저장할 때 서버 응답을 검사하지는 않습니다.
+
+일반 DNS 질의는 다른 IPv4 패킷과 같은 경로로 A의 릴레이에 전달되고, 릴레이가 해당 서버의 UDP 또는 TCP 53번 포트로 보냅니다. Wi-Fi Aware의 암호화는 A와 B 사이에 적용됩니다. 서버 주소를 지정하는 것만으로 외부 DNS 통신이 암호화되지는 않습니다. Android의 비공개 DNS나 앱 자체 DNS over HTTPS(DoH)를 사용하면 질의 경로가 달라질 수 있습니다.
+
+B가 선택한 DNS 서버의 UDP 53번 포트로 질의를 보낸 뒤 8초 동안 선택한 서버 중 어느 곳에서도 응답을 받지 못하면 **DNS 응답 지연**을 표시합니다. 선택한 서버 중 한 곳에서 응답이 오면 안내가 사라집니다. 도메인별 조회 성공 여부는 판정하지 않습니다. WGNI는 연결과 DNS 설정을 유지합니다. 별도 시험 질의를 보내거나 도메인 이름을 수집하지 않습니다. 이 안내는 TCP나 암호화된 DNS의 상태까지 판정하지 않습니다.
+
 ### 3. 웹 요청 한 건이 왕복하는 과정
 
 위 그림은 B의 브라우저가 TCP 포트 443으로 HTTPS에 접속하는 예입니다.
 
-1. **B에서 패킷 수집** — WGNI는 TUN 주소를 `10.0.0.2/32`, IPv4 기본 경로를 `0.0.0.0/0`, DNS 서버를 `8.8.8.8`, MTU를 1500바이트로 설정합니다. Android는 이 VPN을 사용하는 앱의 IPv4 패킷을 TUN으로 보냅니다.
+1. **B에서 패킷 수집** — WGNI는 TUN 주소를 `10.0.0.2/32`, IPv4 기본 경로를 `0.0.0.0/0`, MTU를 1500바이트로 설정합니다. Android는 이 VPN을 사용하는 앱의 IPv4 패킷을 TUN으로 보냅니다.
 2. **B에서 A로 전달** — B는 허용된 IPv4 패킷을 하나의 TCP 연결에 이어 보냅니다. TCP는 패킷 경계를 보존하지 않으므로 A는 각 IPv4 헤더의 전체 길이 필드를 읽어 패킷을 구분합니다. A는 패킷을 다시 검사해 로컬 릴레이에 넘깁니다.
 3. **A에서 인터넷 접속** — 릴레이는 프로토콜, 출발지와 목적지의 주소·포트로 통신을 구분합니다. 새 TCP 연결이면 A에서 웹 서버로 소켓을 열고 이후 같은 연결의 데이터를 이 소켓에 전달합니다. UDP도 목적지별 통신에 맞는 소켓을 사용합니다. Wi-Fi Aware는 두 기기 사이를 암호화합니다. HTTPS를 쓰면 브라우저에서 웹 서버까지 TLS로 데이터를 보호합니다.
 4. **응답 반환** — 릴레이가 응답을 B의 연결에 맞는 IPv4 패킷으로 구성합니다. A가 이를 B에 전달하면 B는 패킷을 TUN에 씁니다. Android가 응답을 원래 브라우저에 돌려줍니다.
 
-**IPv6와 IPv4의 역할**은 구간에 따라 다릅니다. 기기 사이의 TCP 연결에는 IPv6를 쓰지만 그 안에 실어 보내는 앱 트래픽은 IPv4 TCP·UDP입니다. WGNI는 IPv4 옵션이 있는 패킷, 단편화된 패킷, ICMP와 사설망·루프백 등으로 향하는 패킷을 걸러 냅니다. 이 때문에 `ping`은 연결 시험에 적합하지 않습니다.
+**IPv6와 IPv4의 역할**은 구간에 따라 다릅니다. 기기 사이의 TCP 연결에는 IPv6를 쓰지만 그 안에 실어 보내는 앱 트래픽은 IPv4 TCP·UDP입니다. WGNI는 IPv4 옵션이 있는 패킷, 단편화된 패킷, ICMP, 루프백 트래픽과 위의 DNS 예외를 벗어나는 사설망·CGNAT 트래픽을 걸러 냅니다. 이 때문에 `ping`은 연결 시험에 적합하지 않습니다.
 
 ### 4. 모바일 데이터 집계
 
@@ -96,7 +112,9 @@ A는 ID를 보낸 직후, B는 TUN이 열린 직후에 **기기 연결됨**을 �
 
 ## English
 
-**Version 0.3.0 separates saving a fixed code from allowing connections.** Once both devices save a code, A can accept future sessions without generating another one. A must explicitly enable **연결 허용** (Allow connections) before B can join. [Fixed code setup](../README.md#fixed-code) · [Standby and reconnection](#standby-and-reconnection)
+Starting in 0.4.0, B can [choose DNS servers for the VPN](#dns-server-selection-and-response-checks). Version 0.4.1 adds private and CGNAT resolvers. Both code modes use the existing Wi-Fi Aware handshake and Termux relay.
+
+**Fixed code mode**, introduced in 0.3.0, separates saving a code from allowing connections. Once both devices save a code, A can accept future sessions without generating another one. A must explicitly enable **연결 허용** (Allow connections) before B can join. [Fixed code setup](../README.md#fixed-code) · [Standby and reconnection](#standby-and-reconnection)
 
 ### 1. How the devices find each other
 
@@ -124,16 +142,30 @@ Android supplies link-local IPv6 addresses and identifies the network interface 
 
 A displays **Connected** after sending the ID. B displays it after opening TUN. Neither step tests access to a remote server. To check internet access, disable B’s mobile data and other internet connections, then open a fresh HTTPS page on B.
 
+### DNS server selection and response checks
+
+Before connecting on B, open **DNS 설정** (DNS settings), choose a preset or enter one or two IPv4 addresses under **사용자 지정** (Custom), then tap **저장** (Save). Settings are read-only during a session. See [available servers and input rules](../README.md#dns-settings).
+
+B reads each octet as decimal, strips leading zeros and saves duplicate addresses only once. When B creates the VPN, it calls `VpnService.Builder.addDnsServer()` for each saved address. The default is `8.8.8.8` alone. If you choose other servers, WGNI registers only those addresses. Android chooses which server to query and in what order. Invalid saved addresses disable **연결하기** (Connect) on B or trigger `DNS_CONFIG` at startup. Save a valid selection and reconnect.
+
+**Private (RFC 1918) and CGNAT (`100.64.0.0/10`) resolvers** require 0.4.1 on both devices and a route to the server from A’s network. For these ranges, B forwards traffic only to UDP or TCP port 53 on the selected servers. The handshake does not send the server list to A. A checks the protocol and destination port on packets from the paired peer, allowing only UDP or TCP port 53 in those ranges. No separate DNS approval is needed on A.
+
+WGNI excludes `0.0.0.0/8`, loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`) and addresses whose first octet is 224 or higher. It also excludes B’s TUN address `10.0.0.2` and `10.0.2.2`, which gnirehtet maps to A’s loopback. Version 0.4.1 also accepts documentation and test address ranges excluded in 0.4.0. Saving an address does not verify server reachability.
+
+Standard DNS queries follow the same path as other IPv4 packets. A’s relay forwards them to the selected server on UDP or TCP port 53. Wi-Fi Aware encrypts the link between A and B. Choosing an address alone does not encrypt DNS traffic beyond A. Android Private DNS and apps using DNS over HTTPS (DoH) may handle queries differently.
+
+If B sends a standard UDP port 53 query to a configured server and observes no DNS response from the configured servers for eight seconds, it displays **DNS 응답 지연** (Delayed DNS response). A reply from either server clears the notice, even if an individual lookup failed. WGNI keeps the connection open without switching resolvers, sending test queries or collecting domain names. This notice does not assess TCP or encrypted DNS.
+
 ### 3. One round trip to a website
 
 The diagram above follows a browser on B making an HTTPS connection over TCP port 443.
 
-1. **B captures packets.** WGNI sets the TUN address to `10.0.0.2/32`, the IPv4 default route to `0.0.0.0/0`, the DNS server to `8.8.8.8` and the MTU to 1,500 bytes. Android routes IPv4 packets from apps using the VPN into TUN.
+1. **B captures packets.** WGNI sets the TUN address to `10.0.0.2/32`, the IPv4 default route to `0.0.0.0/0` and the MTU to 1,500 bytes. Android routes IPv4 packets from apps using the VPN into TUN.
 2. **B sends packets to A.** B writes allowed IPv4 packets back to back on one TCP stream. TCP does not preserve packet boundaries, so A reads the Total Length field of each IPv4 header to separate packets. A checks the packets again before forwarding them to the local relay.
 3. **A contacts the server.** The relay identifies each flow by protocol, source and destination addresses, and both ports. For a new TCP flow it opens a socket from A to the web server. It reuses that socket for subsequent data in the flow. UDP flows use UDP sockets. Wi-Fi Aware encrypts the link between devices. With HTTPS, TLS protects the data all the way from the browser to the web server.
 4. **B receives the response.** The relay builds IPv4 packets for B’s original flow. A sends them back to B, which writes them to TUN. Android delivers the response to the browser.
 
-**Where IPv6 and IPv4 fit** — The TCP connection between the devices uses IPv6. The app traffic it carries is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP and destinations such as private or loopback addresses. This is why `ping` is unsuitable as a connectivity test.
+**Where IPv6 and IPv4 fit** — The TCP connection between the devices uses IPv6. The app traffic it carries is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP, loopback traffic and private or CGNAT traffic outside the DNS exception above. This is why `ping` is unsuitable as a connectivity test.
 
 ### 4. Mobile data accounting
 
@@ -161,16 +193,20 @@ If something goes wrong, check both screens. For example, if B’s VPN stops, A 
 
 ## Source
 
-아래 링크는 0.3.0 코드가 포함된 커밋을 가리킵니다. The links below point to the 0.3.0 implementation.
+아래 파일 링크는 [소스 저장소](https://github.com/gys0821/wireless_gnirehtet)에서 열립니다. 배포 ZIP에는 소스 파일이 없습니다.
 
-| 0.3.0 구현 / Implementation | 역할 / Responsibility |
+Open the file links in the [source repository](https://github.com/gys0821/wireless_gnirehtet). The release ZIP omits the source tree.
+
+| 구현 / Implementation | 역할 / Responsibility |
 | --- | --- |
-| [MainActivity.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/MainActivity.kt) · [CodeDialogs.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/CodeDialogs.kt) | 역할과 모드 선택, 코드 설정과 삭제 / Role and mode selection, code setup and deletion |
-| [FixedCodes.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | 역할별 암호화 저장 / Encrypted storage for each role |
-| [PairCode.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | 코드 생성과 서비스 이름 계산 / Code generation and service name derivation |
-| [AwareLink.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | 탐색과 재탐색, 암호화 경로 / Discovery, rediscovery and encrypted data path |
-| [LinkService.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | 대기와 재시도, VPN 설정과 종료 / Standby, retries, VPN setup and cleanup |
-| [Transfer.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/Transfer.kt) | 소켓, 패킷 검사와 양방향 전송 / Sockets, packet checks and bidirectional transfer |
-| [relay.sh](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/termux/relay.sh) · [gnirehtet v2.5.1](https://github.com/Genymobile/gnirehtet/tree/67e1fafcc2cb8bbe0f04606ddb2b108dee9bebb6/relay-rust/src/relay) | Termux 릴레이와 외부 연결 / Termux relay and outbound sockets |
+| [MainActivity.kt](../android/aware/src/main/java/io/github/gys0821/wgni/MainActivity.kt) · [CodeDialogs.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodeDialogs.kt) | 역할과 모드 선택, 코드 설정과 삭제 / Role and mode selection, code setup and deletion |
+| [DnsDialog.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsDialog.kt) · [DnsSettings.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsSettings.kt) | DNS 서버 선택, 주소 검사와 저장 / DNS selection, validation and storage |
+| [DnsMonitor.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsMonitor.kt) | UDP DNS 응답 지연 안내 / Delayed UDP DNS response notice |
+| [FixedCodes.kt](../android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | 역할별 암호화 저장 / Encrypted storage for each role |
+| [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | 코드 생성과 서비스 이름 계산 / Code generation and service name derivation |
+| [AwareLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | 탐색과 재탐색, 암호화 경로 / Discovery, rediscovery and encrypted data path |
+| [LinkService.kt](../android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | 대기와 재시도, VPN 설정과 종료 / Standby, retries, VPN setup and cleanup |
+| [Transfer.kt](../android/aware/src/main/java/io/github/gys0821/wgni/Transfer.kt) | 소켓, 패킷 검사와 양방향 전송 / Sockets, packet checks and bidirectional transfer |
+| [relay.sh](../termux/relay.sh) · [gnirehtet v2.5.1](https://github.com/Genymobile/gnirehtet/tree/67e1fafcc2cb8bbe0f04606ddb2b108dee9bebb6/relay-rust/src/relay) | Termux 릴레이와 외부 연결 / Termux relay and outbound sockets |
 
-[Android Wi-Fi Aware](https://developer.android.com/develop/connectivity/wifi/wifi-aware) · [Android VpnService](https://developer.android.com/reference/android/net/VpnService)
+[Android Wi-Fi Aware](https://developer.android.com/develop/connectivity/wifi/wifi-aware) · [Android VpnService](https://developer.android.com/reference/android/net/VpnService) · [addDnsServer](https://developer.android.com/reference/android/net/VpnService.Builder#addDnsServer(java.net.InetAddress))
