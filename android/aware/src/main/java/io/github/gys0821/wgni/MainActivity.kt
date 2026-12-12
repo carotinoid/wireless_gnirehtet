@@ -31,12 +31,15 @@ internal object Link {
         private set
     var diagnostic: String? = null
         private set
+    var fixed = false
+        private set
     var listener: (() -> Unit)? = null
 
-    fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null) {
+    fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null, fixed: Boolean = false) {
         message = status
         provider = host
-        code = secret
+        this.fixed = fixed
+        code = if (fixed) null else secret
         this.diagnostic = diagnostic
         listener?.invoke()
     }
@@ -45,6 +48,11 @@ internal object Link {
 class MainActivity : Activity() {
     private val roles by lazy { findViewById<RadioGroup>(R.id.roles) }
     private val host get() = roles.checkedRadioButtonId == R.id.provider
+    private val modes by lazy { findViewById<RadioGroup>(R.id.modes) }
+    private val fixed get() = modes.checkedRadioButtonId == R.id.fixed
+    private val options by lazy { getSharedPreferences("choices", MODE_PRIVATE) }
+    private lateinit var codes: FixedCodes
+    private val dialogs by lazy { CodeDialogs(this, codes) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
     private val permission = if (Build.VERSION.SDK_INT >= 33) NEARBY_WIFI_DEVICES else ACCESS_FINE_LOCATION
@@ -63,10 +71,25 @@ class MainActivity : Activity() {
             view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
             insets
         }
-        roles.setOnCheckedChangeListener { _, _ -> render() }
+        codes = FixedCodes(this)
+        roles.check(if (options.getBoolean("host", true)) R.id.provider else R.id.receiver)
+        modes.check(if (options.getBoolean("fixed", false)) R.id.fixed else R.id.once)
+        val selection = RadioGroup.OnCheckedChangeListener { _, _ ->
+            if (Link.provider == null) {
+                input.text.clear()
+                options.edit().putBoolean("host", host).putBoolean("fixed", fixed).apply()
+                Link.show(R.string.idle)
+            }
+        }
+        roles.setOnCheckedChangeListener(selection)
+        modes.setOnCheckedChangeListener(selection)
+        text(R.id.reveal).setOnClickListener { dialogs.reveal(host) }
+        text(R.id.edit).setOnClickListener { dialogs.edit(host) }
+        text(R.id.forget).setOnClickListener { dialogs.forget(host) }
         toggle.setOnClickListener {
             if (Link.provider != null) {
-                stopService(Intent(this, LinkService::class.java))
+                // Release TUN immediately even if Android still has this VPN service bound.
+                startService(Intent(this, LinkService::class.java).setAction(LinkService.STOP))
             } else if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 val required = if (Build.VERSION.SDK_INT >= 33) {
                     arrayOf(NEARBY_WIFI_DEVICES, POST_NOTIFICATIONS)
@@ -92,7 +115,7 @@ class MainActivity : Activity() {
             return
         }
         if (!host) {
-            if (PairCode.parse(input.text.toString()) == null) {
+            if (!fixed && PairCode.parse(input.text.toString()) == null) {
                 Link.show(R.string.invalid_key)
                 return
             }
@@ -112,14 +135,18 @@ class MainActivity : Activity() {
     }
 
     private fun launch() {
-        val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
-        if (secret == null) {
-            Link.show(R.string.invalid_key)
-            return
+        val intent = Intent(this, LinkService::class.java)
+            .putExtra("host", host).putExtra("fixed", fixed)
+        if (!fixed) {
+            val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
+            if (secret == null) {
+                Link.show(R.string.invalid_key)
+                return
+            }
+            intent.putExtra("code", secret)
         }
         try {
-            startForegroundService(Intent(this, LinkService::class.java)
-                .putExtra("host", host).putExtra("code", secret))
+            startForegroundService(intent)
             input.text.clear()
         } catch (_: RuntimeException) {
             Link.show(R.string.failed)
@@ -137,6 +164,11 @@ class MainActivity : Activity() {
         render()
     }
 
+    override fun onPause() {
+        dialogs.dismiss()
+        super.onPause()
+    }
+
     override fun onStop() {
         Link.listener = null
         text(R.id.key).text = ""
@@ -145,8 +177,27 @@ class MainActivity : Activity() {
 
     private fun render() {
         val running = Link.provider != null
-        if (running) roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
-        for (i in 0 until roles.childCount) roles.getChildAt(i).isEnabled = !running
+        if (running) {
+            roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
+            modes.check(if (Link.fixed) R.id.fixed else R.id.once)
+        }
+        for (group in listOf(roles, modes)) {
+            for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = !running
+        }
+        val saved = fixed && codes.exists(host)
+        findViewById<View>(R.id.fixed_controls).visibility = if (fixed) View.VISIBLE else View.GONE
+        text(R.id.saved_status).setText(when {
+            !saved -> R.string.fixed_missing
+            host -> R.string.fixed_saved_host
+            else -> R.string.fixed_saved_receiver
+        })
+        text(R.id.reveal).visibility = if (saved) View.VISIBLE else View.GONE
+        text(R.id.edit).apply {
+            visibility = if (running) View.GONE else View.VISIBLE
+            setText(if (saved) R.string.edit_code else R.string.set_code)
+        }
+        text(R.id.forget).visibility = if (saved && !running) View.VISIBLE else View.GONE
+        text(R.id.safety).setText(if (fixed) R.string.fixed_notice else R.string.safety)
         val unavailable = if (running) null else awareError()
         val hasDiagnostic = Link.diagnostic != null
         text(R.id.state).setText(if (hasDiagnostic) Link.message else unavailable ?: Link.message)
@@ -154,9 +205,11 @@ class MainActivity : Activity() {
             text = Link.diagnostic
             visibility = if (hasDiagnostic) View.VISIBLE else View.GONE
         }
-        toggle.isEnabled = unavailable == null
+        toggle.isEnabled = running || (unavailable == null && (!fixed || saved))
         toggle.setText(when {
+            running && host && fixed -> R.string.stop_allowing
             running -> R.string.stop
+            host && fixed -> R.string.allow
             host -> R.string.start_provider
             else -> R.string.start_receiver
         })
@@ -164,12 +217,14 @@ class MainActivity : Activity() {
             visibility = if (running) View.GONE else View.VISIBLE
             setText(when {
                 hasDiagnostic && unavailable != null -> unavailable
+                fixed && host -> R.string.fixed_provider_help
+                fixed -> R.string.fixed_receiver_help
                 host -> R.string.provide_help
                 else -> R.string.receive_help
             })
         }
         val showing = Link.code != null && host
-        val entering = !host && !running
+        val entering = !fixed && !host && !running
         text(R.id.key_label).visibility = if (showing || entering) View.VISIBLE else View.GONE
         input.visibility = if (entering) View.VISIBLE else View.GONE
         text(R.id.key).apply {

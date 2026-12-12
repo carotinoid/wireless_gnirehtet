@@ -1,0 +1,14 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="vertical" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:paddingHorizontal="24dp" android:paddingTop="12dp">
+    <TextView style="@style/Body" android:text="@string/fixed_rules"/>
+    <EditText android:id="@+id/fixed_input" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="52dp" android:singleLine="true"
+        android:saveEnabled="false" android:importantForAutofill="no" android:maxLength="32"
+        android:fontFamily="monospace" android:hint="@string/enter_key"
+        android:inputType="textPassword|textCapCharacters|textNoSuggestions"/>
+    <CheckBox android:id="@+id/show_input" android:text="@string/show_input"
+        android:layout_width="wrap_content" android:layout_height="wrap_content" android:minHeight="48dp"/>
+    <Button android:id="@+id/generate" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/generate"/>
+</LinearLayout>

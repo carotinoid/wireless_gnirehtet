@@ -32,6 +32,18 @@ class ProtocolTest {
         assertNotEquals(name, PairCode.serviceName(PairCode.generate()))
     }
 
+    @Test fun fixedAndOneTimeCodesUseDifferentDiscoveryNames() {
+        val code = "ABCDEFGHJKLMNPQR"
+        assertEquals("wgni-a0f0aac9a46e32435ab4b825", PairCode.serviceName(code))
+        assertNotEquals(PairCode.serviceName(code), PairCode.serviceName(code, fixed = true))
+        assertEquals("ABCD0123EFGHIJKL", PairCode.parseFixed("aBcd 0123 efgh IJKL"))
+        assertNull(PairCode.parse("aBcd 0123 efgh IJKL"))
+        assertNull(PairCode.parseFixed("ABCD0123EFGHIJK"))
+        assertNull(PairCode.parseFixed("ABCD0123EFGHIJKL0"))
+        assertNull(PairCode.parseFixed("ABCD0123EFGHIJK!"))
+        assertNull(PairCode.parseFixed("ABCD0123EFGHIJK한"))
+    }
+
     @Test fun dropsLocalAndMalformedPackets() {
         for (ip in listOf("10.0.2.2", "192.168.0.2", "127.0.0.1", "169.254.1.1", "224.0.0.1")) {
             assertFalse(Frames.allowed(datagram(ip), 28))

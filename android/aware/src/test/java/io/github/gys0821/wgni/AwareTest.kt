@@ -1,16 +1,29 @@
 package io.github.gys0821.wgni
 
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.wifi.aware.DiscoverySessionCallback
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Binder
 import android.os.Looper
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
+import android.widget.RadioButton
 import android.widget.TextView
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.Inet6Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.time.Duration
+import javax.crypto.KeyGenerator
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,8 +33,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowVpnService
 import org.robolectric.shadows.ShadowWifiAwareManager
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -30,7 +46,10 @@ class AwareTest {
     private val start = Intent(app, LinkService::class.java)
         .putExtra("host", true).putExtra("code", PairCode.generate())
 
+    private val sessions = mutableListOf<AutoCloseable>()
+
     @After fun reset() {
+        sessions.asReversed().forEach { runCatching { it.close() } }
         Link.listener = null
         Link.show(R.string.idle)
     }
@@ -41,8 +60,8 @@ class AwareTest {
         val wifi = shadowOf(manager)
         wifi.setAvailable(true)
         wifi.setSessionDetached(true)
-        wifi.setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, Binder(), 1))
-        wifi.setDiscoverySessionToPublish(ShadowWifiAwareManager.newPublishDiscoverySession(manager, 1, 2))
+        wifi.setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, Binder(), 1).also { sessions.add(it) })
+        wifi.setDiscoverySessionToPublish(ShadowWifiAwareManager.newPublishDiscoverySession(manager, 1, 2).also { sessions.add(it) })
     }
 
     @Test fun unsupportedDeviceCannotStart() {
@@ -97,7 +116,7 @@ class AwareTest {
         controller.destroy()
     }
 
-    @Test fun providerTimesOutAndClearsCode() {
+    private fun enableProvider() {
         enableAware()
         val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
         val caps = ShadowNetworkCapabilities.newInstance()
@@ -105,6 +124,10 @@ class AwareTest {
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
+    }
+
+    @Test fun providerTimesOutAndClearsCode() {
+        enableProvider()
         val controller = Robolectric.buildService(LinkService::class.java, start).create().startCommand(0, 1)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(R.string.waiting, Link.message)
@@ -115,5 +138,293 @@ class AwareTest {
         assertNull(Link.code)
         assertNull(Link.provider)
         controller.destroy()
+    }
+
+    // AndroidKeyStore is device-only. Inject a fresh AES key into the real file
+    // store so JVM tests exercise GCM authentication, role binding and rotation.
+    private val key = KeyGenerator.getInstance("AES").generateKey()
+    private val codes = FixedCodes(app) { key }
+    private val main get() = shadowOf(Looper.getMainLooper())
+
+    @Test fun savedCodesPersistSeparatelyAndRejectTampering() {
+        val a = PairCode.generate()
+        val b = PairCode.generate()
+        codes.save(true, a)
+        codes.save(false, b)
+        val reopened = FixedCodes(app) { key }
+        assertEquals(a, reopened.read(true))
+        assertEquals(b, reopened.read(false))
+        val aFile = app.noBackupFilesDir.resolve("provider.code")
+        val bFile = app.noBackupFilesDir.resolve("receiver.code")
+        val first = aFile.readBytes()
+        assertFalse(first.decodeToString().contains(a))
+        reopened.save(true, a)
+        assertFalse(first.contentEquals(aFile.readBytes()))
+        val replacement = PairCode.generate()
+        reopened.save(true, replacement)
+        assertEquals(replacement, codes.read(true))
+        assertThrows(IllegalArgumentException::class.java) { codes.save(true, "short") }
+        assertEquals(replacement, codes.read(true))
+        bFile.writeBytes(aFile.readBytes())
+        assertTrue(runCatching { codes.read(false) }.isFailure)
+        codes.forget(false)
+        assertFalse(reopened.exists(false))
+        assertTrue(reopened.exists(true))
+        assertEquals(replacement, codes.read(true))
+    }
+
+    @Test fun fixedProviderWaitsBeyondTwoMinutesAndRearmsAfterLoss() {
+        enableProvider()
+        val saved = PairCode.generate()
+        codes.save(true, saved)
+        val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true)).create()
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        controller.startCommand(0, 1)
+        main.idleFor(Duration.ofMinutes(10))
+        assertEquals(R.string.fixed_waiting, Link.message)
+        assertTrue(Link.fixed)
+        assertNull(Link.code)
+        val first = ReflectionHelpers.getField<AwareLink>(service, "link")
+        assertEquals(saved, ReflectionHelpers.getField<String>(first, "code"))
+        val callback = ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(first, "callback")
+        val progress = ReflectionHelpers.getField<() -> Unit>(first, "progress")
+        progress()
+        assertEquals(R.string.connecting, Link.message)
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        callback.onLost(requireNotNull(cm.activeNetwork))
+        assertEquals(R.string.fixed_restarting, Link.message)
+        assertEquals(true, Link.provider)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        enableAware()
+        main.idleFor(Duration.ofSeconds(2))
+        val second = ReflectionHelpers.getField<AwareLink>(service, "link")
+        assertNotSame(first, second)
+        assertEquals(saved, ReflectionHelpers.getField<String>(second, "code"))
+        callback.onUnavailable() // A stale callback from the old connection.
+        main.idleFor(Duration.ofMinutes(3))
+        assertEquals(R.string.fixed_waiting, Link.message)
+        assertSame(second, ReflectionHelpers.getField<AwareLink>(service, "link"))
+        assertNull(Link.code)
+        controller.destroy()
+        main.idleFor(Duration.ofMinutes(3))
+        assertNull(Link.provider)
+        assertEquals(saved, codes.read(true))
+    }
+
+    @Test fun providerStopWhileRetryPendingCannotReopenAccess() {
+        enableProvider()
+        codes.save(true, PairCode.generate())
+        val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true)).create()
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        controller.startCommand(0, 1)
+        main.idle()
+        val first = ReflectionHelpers.getField<AwareLink>(service, "link")
+        ReflectionHelpers.getField<DiscoverySessionCallback>(first, "events").onSessionTerminated()
+        assertEquals(R.string.fixed_restarting, Link.message)
+        service.onStartCommand(Intent("io.github.gys0821.wgni.STOP"), 0, 2)
+        main.idleFor(Duration.ofMinutes(5))
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertEquals(R.string.idle, Link.message)
+        assertNull(Link.provider)
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+        controller.destroy()
+    }
+
+    @Test fun fixedReceiverRediscoveryDoesNotExtendTimeoutOrLoseCode() {
+        enableAware()
+        val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
+        shadowOf(manager).setDiscoverySessionToSubscribe(
+            ShadowWifiAwareManager.newSubscribeDiscoverySession(manager, 1, 2).also { sessions.add(it) })
+        ShadowVpnService.setPrepareResult(null)
+        val code = PairCode.generate()
+        codes.save(false, code)
+        val intent = Intent(app, LinkService::class.java).putExtra("fixed", true).putExtra("host", false)
+        val controller = Robolectric.buildService(LinkService::class.java, intent).create()
+        ReflectionHelpers.setField(controller.get(), "codes", codes)
+        controller.startCommand(0, 1)
+        main.idle()
+        assertEquals(false, Link.provider)
+        assertNull(Link.code)
+        val first = ReflectionHelpers.getField<AwareLink>(controller.get(), "link")
+        main.idleFor(Duration.ofSeconds(95))
+        enableAware()
+        val expired = ReflectionHelpers.getField<Runnable>(first, "replyTimeout")
+        expired.run()
+        main.idle()
+        val next = ReflectionHelpers.getField<AwareLink>(controller.get(), "link")
+        assertNotSame(first, next)
+        expired.run()
+        assertSame(next, ReflectionHelpers.getField<AwareLink>(controller.get(), "link"))
+        main.idleFor(Duration.ofSeconds(26))
+        assertEquals(R.string.fixed_timeout, Link.message)
+        assertNull(Link.provider)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+        assertEquals(code, codes.read(false))
+        controller.destroy()
+    }
+
+    @Test fun fixedProviderBoundsSetupAndStopsWhenMobileIsLost() {
+        enableProvider()
+        codes.save(true, PairCode.generate())
+        val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true)).create()
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        controller.startCommand(0, 1)
+        main.idle()
+        val link = ReflectionHelpers.getField<AwareLink>(service, "link")
+        ReflectionHelpers.getField<() -> Unit>(link, "progress")()
+        main.idleFor(Duration.ofSeconds(120))
+        assertEquals(R.string.fixed_restarting, Link.message)
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val network = requireNotNull(cm.activeNetwork)
+        shadowOf(cm).setNetworkCapabilities(network, ShadowNetworkCapabilities.newInstance())
+        ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(service, "monitor").onLost(network)
+        main.idleFor(Duration.ofMinutes(3))
+        assertEquals(R.string.mobile, Link.message)
+        assertNull(Link.provider)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        controller.destroy()
+    }
+
+    @Test fun fixedModeNeverFallsBackToCodeFromIntent() {
+        enableProvider()
+        val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true))
+            .create().startCommand(0, 1)
+        assertEquals(R.string.storage_error, Link.message)
+        assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+        assertNull(Link.provider)
+        controller.destroy()
+    }
+
+    @Test fun fixedCodeUiSavesRevealsAndForgetsWithoutLeakingIntoOneTimeMode() {
+        enableAware()
+        val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        ReflectionHelpers.setField(activity, "codes", codes)
+        fun tap(id: Int) = activity.findViewById<View>(id).performClick()
+        val toggle = activity.findViewById<Button>(R.id.toggle)
+        assertTrue(activity.findViewById<RadioButton>(R.id.once).isChecked)
+        tap(R.id.fixed)
+        assertFalse(toggle.isEnabled)
+        tap(R.id.edit)
+        val editor = ShadowAlertDialog.getLatestAlertDialog()
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        assertTrue(editor.isShowing)
+        assertFalse(codes.exists(true))
+        editor.findViewById<Button>(R.id.generate).performClick()
+        val generated = PairCode.parseFixed(editor.findViewById<EditText>(R.id.fixed_input).text.toString())
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertEquals(generated, codes.read(true))
+        assertTrue(toggle.isEnabled)
+        assertEquals(app.getString(R.string.allow), toggle.text)
+        assertNull(Link.code)
+        shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+        tap(R.id.toggle)
+        val intent = shadowOf(app).nextStartedService
+        assertTrue(intent.getBooleanExtra("fixed", false))
+        assertFalse(intent.hasExtra("code"))
+        Link.show(R.string.fixed_waiting, true, fixed = true)
+        assertEquals(View.GONE, activity.findViewById<Button>(R.id.edit).visibility)
+        assertEquals(View.GONE, activity.findViewById<Button>(R.id.forget).visibility)
+        assertFalse(activity.findViewById<RadioButton>(R.id.once).isEnabled)
+        tap(R.id.toggle)
+        assertEquals(LinkService.STOP, shadowOf(app).nextStartedService.action)
+        Link.show(R.string.idle)
+        tap(R.id.reveal)
+        val viewer = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(viewer.isShowing)
+        controller.pause()
+        assertFalse(viewer.isShowing)
+        controller.resume()
+        tap(R.id.receiver)
+        assertFalse(toggle.isEnabled)
+        tap(R.id.once)
+        assertEquals(View.VISIBLE, activity.findViewById<EditText>(R.id.code).visibility)
+        assertTrue(activity.findViewById<EditText>(R.id.code).text.isEmpty())
+        tap(R.id.provider)
+        tap(R.id.fixed)
+        tap(R.id.forget)
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertFalse(codes.exists(true))
+        assertFalse(toggle.isEnabled)
+        controller.pause().stop().destroy()
+    }
+
+    // Exercise the real provider TCP listener and both bridge workers, replacing
+    // only Android's Aware network callback and the relay's outbound connection.
+    @Test fun twoSuccessiveConnectionsReuseTheProviderWithoutAnotherStartCommand() {
+        val local = InetAddress.getByName("::1") as Inet6Address
+        val relay = ServerSocket()
+        try {
+            relay.bind(InetSocketAddress("127.0.0.1", 31416))
+            ServerSocket().use { it.bind(InetSocketAddress(local, DATA_PORT)) }
+        } catch (e: java.net.BindException) {
+            relay.close()
+            org.junit.Assume.assumeNoException("Loopback test ports are in use", e)
+        }
+        relay.use {
+            relay.soTimeout = 3000
+            enableProvider()
+            codes.save(true, PairCode.generate())
+            val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true)).create()
+            val service = controller.get()
+            ReflectionHelpers.setField(service, "codes", codes)
+            controller.startCommand(0, 1)
+            main.idle()
+            val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+            try {
+                repeat(2) { round ->
+                    assertEquals(R.string.fixed_waiting, Link.message)
+                    val link = ReflectionHelpers.getField<AwareLink>(service, "link")
+                    ReflectionHelpers.getField<() -> Unit>(link, "progress")()
+                    val ready = ReflectionHelpers.getField<(Network, Inet6Address, Inet6Address) -> Unit>(link, "ready")
+                    ready(requireNotNull(cm.activeNetwork), local, local)
+                    val peer = connectToProvider(local)
+                    relay.accept().use { client ->
+                        peer.use {
+                            peer.soTimeout = 3000
+                            DataOutputStream(client.getOutputStream()).writeInt(round)
+                            assertEquals(round, DataInputStream(peer.getInputStream()).readInt())
+                            awaitState(R.string.active)
+                            main.idleFor(Duration.ofMinutes(3))
+                            assertEquals(R.string.active, Link.message)
+                            assertNull(Link.code)
+                        }
+                        awaitState(R.string.fixed_restarting)
+                    }
+                    assertFalse(shadowOf(service).isStoppedBySelf)
+                    assertNull(Link.diagnostic)
+                    enableAware()
+                    main.idleFor(Duration.ofSeconds(1))
+                }
+                assertEquals(R.string.fixed_waiting, Link.message)
+            } finally {
+                controller.destroy()
+            }
+        }
+    }
+
+    private fun connectToProvider(local: Inet6Address): Socket {
+        repeat(150) {
+            try {
+                return Socket(local, DATA_PORT)
+            } catch (_: java.net.ConnectException) {
+                Thread.sleep(10)
+            }
+        }
+        error("Provider did not start listening")
+    }
+
+    private fun awaitState(expected: Int) {
+        repeat(150) {
+            main.idle()
+            if (Link.message == expected) return
+            Thread.sleep(10)
+        }
+        assertEquals(app.getString(expected), app.getString(Link.message))
     }
 }

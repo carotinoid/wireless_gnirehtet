@@ -16,7 +16,9 @@ internal class AwareLink(
     private val main: Handler,
     private val host: Boolean,
     private val code: String,
+    private val fixed: Boolean,
     private val progress: () -> Unit,
+    private val rediscover: () -> Unit,
     private val ready: (Network, Inet6Address, Inet6Address) -> Unit,
     private val fail: (Int) -> Unit,
     private val disconnected: (Fault) -> Unit
@@ -31,6 +33,12 @@ internal class AwareLink(
     private var closed = false
     private var local: Inet6Address? = null
     private var remote: Inet6Address? = null
+
+    // A rapid reconnect can discover the publisher of the previous session
+    // while A is still tearing it down. Do not wait on that peer for two minutes.
+    private val replyTimeout = Runnable {
+        if (!closed && !requested) rediscover()
+    }
 
     private fun guarded(action: () -> Unit) {
         if (closed) return
@@ -55,7 +63,7 @@ internal class AwareLink(
                 }
                 session = value
                 guarded {
-                    val name = PairCode.serviceName(code)
+                    val name = PairCode.serviceName(code, fixed)
                     if (host) {
                         val config = PublishConfig.Builder().setServiceName(name)
                             .setPublishType(PublishConfig.PUBLISH_TYPE_SOLICITED).build()
@@ -79,12 +87,14 @@ internal class AwareLink(
         override fun onSessionConfigFailed() = guarded { fail(R.string.failed) }
         override fun onSessionTerminated() = guarded { disconnected(Fault.DISCOVERY_ENDED) }
         override fun onMessageSendFailed(messageId: Int) = guarded {
+            if (fixed && !host) return@guarded // The reply timer covers a lost request.
             if (!delivered) fail(R.string.failed)
         }
 
         override fun onServiceDiscovered(peer: PeerHandle, info: ByteArray?, filters: List<ByteArray>?) = guarded {
             if (!host && selected == null) {
                 selected = peer
+                if (fixed) main.postDelayed(replyTimeout, 5000)
                 discovery!!.sendMessage(peer, 1, byteArrayOf(1))
             }
         }
@@ -103,6 +113,7 @@ internal class AwareLink(
     }
 
     private fun request(peer: PeerHandle) {
+        main.removeCallbacks(replyTimeout)
         val specifier = WifiAwareNetworkSpecifier.Builder(requireNotNull(discovery), peer)
             .setPskPassphrase(code)
         if (host) specifier.setPort(DATA_PORT).setTransportProtocol(6)
@@ -148,6 +159,7 @@ internal class AwareLink(
     override fun close() {
         if (closed) return
         closed = true
+        main.removeCallbacks(replyTimeout)
         if (requested) runCatching { cm.unregisterNetworkCallback(callback) }
         runCatching { discovery?.close() }
         runCatching { session?.close() }
