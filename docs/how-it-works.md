@@ -1,4 +1,4 @@
-# WGNI Aware 0.2.1 · 작동 원리 / How it works
+# WGNI Aware 0.3.0 · 작동 원리 / How it works
 
 [한국어](#한국어) · [English](#english) · [구현 코드 / Source](#source) · [설치 및 설정 / Setup](../README.md)
 
@@ -31,14 +31,18 @@ sequenceDiagram
 
 ## 한국어
 
+**0.3.0에서는 고정 코드 저장과 연결 허용을 따로 제어합니다.** 코드를 한 번 저장해 두면 B가 접속할 때마다 A에서 새 코드를 만들 필요가 없습니다. A가 **연결 허용**을 켜야 다른 기기가 접속할 수 있습니다. [고정 코드 설정](../README.md#고정-코드) · [대기와 재접속](#대기와-재접속)
+
 ### 1. 같은 코드로 상대 기기 찾기
 
-A에서 **제공 시작**을 누르면 앱은 모바일 데이터가 기본 인터넷 경로인지 확인합니다. 이때 Android의 인터넷 연결 검증을 통과한 상태여야 하며 기본 경로에 VPN이 없어야 합니다. B에서 **연결하기**를 누르면 필요한 경우 Android가 VPN 사용 승인을 요청합니다. 실제 VPN 인터페이스는 릴레이가 응답한 후에 만듭니다.
+A에서 일회용 모드의 **제공 시작** 또는 고정 모드의 **연결 허용**을 누르면 앱은 모바일 데이터가 기본 인터넷 경로인지 확인합니다. 이때 Android의 인터넷 연결 검증을 통과한 상태여야 하며 기본 경로에 VPN이 없어야 합니다. B에서 **연결하기**를 누르면 필요한 경우 Android가 VPN 사용 승인을 요청합니다. 실제 VPN 인터페이스는 릴레이가 응답한 후에 만듭니다.
 
-A가 생성한 16자리 일회용 코드는 두 가지 용도로 쓰입니다.
+일회용 모드에서는 A가 제공을 시작할 때마다 무작위 코드를 생성합니다. 고정 모드에서는 두 기기가 각자 저장한 코드를 사용합니다. 두 모드 모두 16자리 코드로 다음 두 작업을 수행합니다.
 
-- **상대 기기 탐색** — 두 기기는 각각 `wgni-v2/` 뒤에 코드를 붙여 SHA-256 해시를 계산합니다. 해시의 첫 12바이트를 24자리 16진수로 바꾸고 앞에 `wgni-`를 붙인 값이 서비스 이름입니다. A는 이 이름의 탐색 요청에 응답하고 B는 같은 이름을 찾습니다. 코드를 잘못 입력하면 보통 탐색 단계에서 시간이 만료됩니다.
-- **무선 구간 암호화** — 두 기기는 원래 코드를 Wi-Fi Aware의 공유 암호로 설정합니다. 탐색 메시지에는 코드 원문을 넣지 않습니다. 코드를 가진 기기가 연결을 시도할 수 있으므로 의도한 상대에게만 알려 주세요.
+- **상대 기기 탐색** — 두 기기는 일회용 모드에서 `wgni-v2/`, 고정 모드에서 `wgni-fixed-v1/` 뒤에 코드를 붙여 SHA-256 해시를 계산합니다. 모드가 다르면 같은 코드를 입력해도 서로 다른 서비스를 찾습니다. 해시의 첫 12바이트를 24자리 16진수로 바꾸고 앞에 `wgni-`를 붙인 값이 서비스 이름입니다. A는 이 이름의 탐색 요청에 응답하고 B는 같은 이름을 찾습니다. 코드를 잘못 입력하면 보통 탐색 단계에서 시간이 만료됩니다.
+- **무선 구간 암호화** — 두 기기는 입력에서 공백을 빼고 영문을 대문자로 바꾼 코드를 Wi-Fi Aware의 공유 암호로 설정합니다. 탐색 메시지에는 코드 원문을 넣지 않습니다. 코드를 가진 기기가 연결을 시도할 수 있으므로 의도한 상대에게만 알려 주세요.
+
+앱은 Android Keystore가 관리하는 키로 고정 코드를 AES-GCM 방식으로 암호화합니다. 제공용과 접속용 코드는 백업에서 제외된 디렉터리의 서로 다른 파일에 저장합니다. 일회용 코드는 파일에 저장하지 않습니다. 같은 코드를 반복해서 사용하면 같은 탐색 이름이 만들어집니다. 추측하기 어려운 무작위 코드를 권장합니다. 기기의 신원을 별도로 등록하지 않으므로 유출된 경우 A에서 허용을 종료하고 코드를 바꾸세요.
 
 B가 A를 찾으면 한 바이트 `0x01`을 보냅니다. A는 먼저 Android에 응답 측 데이터 경로를 요청한 다음 `0x02`로 답합니다. B는 이 답을 받은 뒤 자기 쪽 경로를 요청합니다. 이 순서로 A가 준비되기 전에 B가 연결을 시작하는 상황을 줄입니다.
 
@@ -50,7 +54,7 @@ Android가 두 기기에 링크 로컬 IPv6 주소와 사용할 네트워크 인
 
 1. A의 WGNI는 해당 Wi-Fi Aware 주소의 TCP 포트 `31417`에서 한 기기의 접속을 받습니다. 접속한 주소가 Android에서 전달받은 상대 주소와 일치하는지 검사합니다.
 2. B는 `Network.bindSocket()`으로 소켓을 Wi-Fi Aware에 연결한 뒤 `VpnService.protect()`로 터널 소켓 자체를 VPN 경로에서 제외하고 A에 접속합니다. **0.2.1에서는 이 순서로 소켓을 먼저 초기화**해 0.2.0에서 보호 요청이 실패할 수 있던 문제를 고쳤습니다.
-3. A의 WGNI는 같은 기기의 `127.0.0.1:31416`으로 접속합니다. 이 포트에서 Termux의 gnirehtet 릴레이가 대기합니다. 릴레이가 보낸 **4바이트 클라이언트 ID**를 A가 B에 전달합니다. 이 ID는 릴레이가 부여한 연결 번호이며 일회용 코드와 별개입니다.
+3. A의 WGNI는 같은 기기의 `127.0.0.1:31416`으로 접속합니다. 이 포트에서 Termux의 gnirehtet 릴레이가 대기합니다. 릴레이가 보낸 **4바이트 클라이언트 ID**를 A가 B에 전달합니다. 이 ID는 릴레이가 부여한 연결 번호이며 연결 코드와 별개입니다.
 4. B는 4바이트를 모두 읽은 뒤 Android의 가상 네트워크 인터페이스인 **TUN**을 엽니다. 앱은 이 인터페이스에서 나가는 IP 패킷을 읽고, 돌아온 패킷을 여기에 씁니다.
 
 A는 ID를 보낸 직후, B는 TUN이 열린 직후에 **기기 연결됨**을 표시합니다. 이 시점까지 외부 웹 서버에 접속하는 절차는 없습니다. B의 모바일 데이터와 다른 인터넷 경로를 끈 상태에서 새 HTTPS 페이지를 열면 실제 전달 여부를 확인할 수 있습니다.
@@ -66,22 +70,44 @@ A는 ID를 보낸 직후, B는 TUN이 열린 직후에 **기기 연결됨**을 �
 
 **IPv6와 IPv4의 역할**은 구간에 따라 다릅니다. 기기 사이의 TCP 연결에는 IPv6를 쓰지만 그 안에 실어 보내는 앱 트래픽은 IPv4 TCP·UDP입니다. WGNI는 IPv4 옵션이 있는 패킷, 단편화된 패킷, ICMP와 사설망·루프백 등으로 향하는 패킷을 걸러 냅니다. 이 때문에 `ping`은 연결 시험에 적합하지 않습니다.
 
-### 4. 모바일 데이터 집계와 연결 종료
+### 4. 모바일 데이터 집계
 
 외부 서버로 소켓을 여는 프로세스가 A의 Termux에서 실행되므로 Android에서 해당 모바일 데이터가 Termux의 앱 사용량으로 집계될 수 있습니다. WGNI는 Android의 핫스팟·테더링 서비스를 시작하지 않습니다. 기기별 집계는 [실기기 시험표](aware-test.ko.md)에 따라 같은 SIM과 기간에서 전송 전후 수치를 비교하세요. Android 사용량 화면만으로 통신사의 과금 방식을 판단할 수 없습니다.
 
-각 기기의 연결 준비 제한 시간은 2분이며 Wi-Fi Aware 데이터 경로 요청에는 별도로 30초 제한이 있습니다. 연결 후 A가 기본 모바일 인터넷을 잃거나 B의 VPN 승인이 취소되거나 무선 경로가 끊기면 앱은 해당 연결을 정리합니다. 상대 기기에는 `DATA_LOST`처럼 후속 오류가 표시될 수 있으므로 양쪽 진단 문구를 함께 확인하세요. A의 Termux 릴레이는 별도 프로세스이므로 사용 후 **Ctrl+C**로 종료하세요.
+### 대기와 재접속
+
+**일회용 코드**는 양쪽의 연결 준비 시간이 각각 2분입니다. 연결이 끝나면 A에서 새 코드를 발급합니다. **고정 코드**는 A의 허용 상태를 유지하면서 한 번에 한 대의 B를 받습니다.
+
+| 사용자 동작 | 앱의 처리 |
+| --- | --- |
+| 두 기기에서 **고정 코드 → 코드 설정 → 저장** | A는 **무작위 생성** 또는 직접 입력으로 16자리를 설정합니다. B에 같은 코드를 저장합니다. 두 기기가 아직 서로를 찾을 필요는 없습니다. |
+| A에서 릴레이 실행 후 **연결 허용** | 포그라운드 서비스가 Wi-Fi Aware 탐색 요청에 응답하며 모바일 인터넷 상태를 감시합니다. 상대를 기다리는 동안에는 시간 제한이 없습니다. |
+| B에서 **연결하기** | B가 탐색을 시작합니다. A가 상대를 선택하고 데이터 경로를 요청하면 A 쪽 연결 준비 타이머도 시작됩니다. |
+| B에서 **연결 종료** 또는 범위 이탈 | A가 연결 종료를 감지하면 소켓과 탐색 세션을 닫습니다. 모바일 인터넷과 Wi-Fi Aware를 계속 사용할 수 있으면 같은 코드로 다시 대기합니다. B에서 다시 **연결하기**를 누르면 새 연결을 만듭니다. |
+| A에서 **허용 종료** | 현재 연결과 예약된 재시작을 모두 취소합니다. 코드는 남습니다. A에서 다시 허용하기 전까지 B는 접속할 수 없습니다. |
+
+**연결 시간과 재시도** — 고정 모드에서 B는 연결 시도당 최대 2분을 기다립니다. B가 A를 찾아 `0x01`을 보낸 뒤 5초 안에 `0x02`를 받지 못하면 남은 시간 안에서 다시 탐색합니다. A가 상대를 선택한 뒤에는 연결 준비에 최대 2분을 허용합니다. Wi-Fi Aware 데이터 경로 요청 자체에는 두 모드 모두 30초 제한이 있습니다.
+
+정상 연결이 끝나면 A는 1초 뒤 다시 대기를 시작합니다. 연결을 설정하는 중 복구 가능한 실패가 반복되면 재시도 간격은 최대 30초까지 늘어납니다. A가 기본 모바일 인터넷을 잃으면 허용이 끝납니다. 재부팅 후에도 A에서 직접 **연결 허용**을 눌러야 합니다.
+
+**코드를 교체하려면** A에서 **허용 종료 → 변경 → 저장** 순으로 새 코드를 설정하고 신뢰하는 B에만 같은 값을 저장하세요. **삭제**는 해당 기기의 선택한 역할에만 적용됩니다. B에서 삭제해도 A가 허용하는 코드는 바뀌지 않습니다.
+
+연결 장애가 발생하면 양쪽의 진단 문구를 비교하세요. 예를 들어 B의 VPN이 종료되면 A에서는 `DATA_LOST`가 표시되거나 다시 대기할 수 있습니다. A의 Termux 릴레이는 별도 프로세스이므로 공유를 완전히 끝낼 때 **Ctrl+C**로 종료하세요.
 
 ## English
 
+**Version 0.3.0 separates saving a fixed code from allowing connections.** Once both devices save a code, A can accept future sessions without generating another one. A must explicitly enable **연결 허용** (Allow connections) before B can join. [Fixed code setup](../README.md#fixed-code) · [Standby and reconnection](#standby-and-reconnection)
+
 ### 1. How the devices find each other
 
-When A starts sharing, WGNI checks that Android has validated the default cellular network and that it is outside a VPN. When B taps Connect, the app requests Android VPN consent if needed. B creates the VPN interface only after the relay responds.
+On A, tap **제공 시작** (Start sharing) in one-time mode or **연결 허용** (Allow connections) in fixed mode. WGNI checks that Android has validated the default cellular network and that it is outside a VPN. When B taps Connect, the app requests Android VPN consent if needed. B creates the VPN interface only after the relay responds.
 
-A generates a 16-character one-time code. The code serves two purposes.
+In one-time mode, A generates a random code each time sharing starts. In fixed mode, each device reads its own saved code. Both modes use the 16-character code for two purposes.
 
-- **Discovery** — Each device computes the SHA-256 hash of `wgni-v2/` followed by the code. It takes the first 12 bytes, encodes them as 24 hexadecimal characters and adds the prefix `wgni-`. A answers discovery requests for this service name. B actively searches for it. A mistyped code will usually cause discovery to time out.
-- **Link encryption** — Both devices supply the original code as the Wi-Fi Aware passphrase. The app keeps the code out of discovery messages. Share it only with the intended peer, since anyone holding it can attempt to connect.
+- **Discovery** — Each device hashes a mode-specific prefix followed by the code with SHA-256. The prefix is `wgni-v2/` for one-time codes and `wgni-fixed-v1/` for fixed codes. The same code in different modes produces different service names. Each device takes the first 12 bytes of the hash, encodes them as 24 hexadecimal characters and adds the prefix `wgni-`. A answers discovery requests for this service name. B actively searches for it. A mistyped code will usually cause discovery to time out.
+- **Link encryption** — Both devices remove spaces and convert letters to uppercase before supplying the code as the Wi-Fi Aware passphrase. The app keeps the code out of discovery messages. Share it only with the intended peer, since anyone holding it can attempt to connect.
+
+Fixed codes are encrypted separately for each role using AES-GCM with an Android Keystore key. Provider and receiver codes go into separate files excluded from backups. The app never saves one-time codes to disk. Reusing the code also reuses the discovery name. Choose a randomly generated code. Access relies on knowing the code, without a device identity check. If it leaks, stop allowing connections on A and change the code.
 
 Once B discovers A, it sends a single byte, `0x01`. A registers its request for the responder side of the data path with Android and replies with `0x02`. Only then does B request its side. This gives A time to prepare before B initiates the connection.
 
@@ -109,20 +135,42 @@ The diagram above follows a browser on B making an HTTPS connection over TCP por
 
 **Where IPv6 and IPv4 fit** — The TCP connection between the devices uses IPv6. The app traffic it carries is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP and destinations such as private or loopback addresses. This is why `ping` is unsuitable as a connectivity test.
 
-### 4. Mobile data accounting and shutdown
+### 4. Mobile data accounting
 
-The process opening outbound sockets runs in Termux on A, so Android may attribute the mobile data to Termux. WGNI does not start Android’s hotspot or tethering service. To check the result on a particular device, compare the Termux and tethering counters on the same SIM over the same reporting period before and after a transfer. Android’s counters alone cannot establish how a carrier bills traffic.
+The process opening outbound sockets runs in Termux on A, so Android may attribute the mobile data to Termux. WGNI does not start Android’s hotspot or tethering service. To check the result on a particular device, compare the Termux and tethering counters on the same SIM over the same reporting period before and after a transfer. The [device test checklist in Korean](aware-test.ko.md) includes a table for recording results. Android’s counters alone cannot establish how a carrier bills traffic.
 
-Each device allows two minutes for setup. The Wi-Fi Aware data path request has its own 30-second timeout. The app closes the session if A loses its default cellular internet connection, B loses VPN authorization or the wireless path goes down. The peer may then report a secondary error such as `DATA_LOST`. Check both screens together. The Termux relay runs separately on A, so press **Ctrl+C** in Termux when finished.
+### Standby and reconnection
+
+**One-time mode** allows each device two minutes for setup. When a session ends, A generates a new code for the next one. **Fixed mode** keeps A available for one receiver at a time.
+
+| User action | What the app does |
+| --- | --- |
+| On both devices, choose **고정 코드 → 코드 설정 → 저장** (Fixed code → Set code → Save) | On A, tap **무작위 생성** (Generate) or enter 16 characters. Save the same code on B. Neither device needs to discover the other yet. |
+| Start the relay and tap **연결 허용** (Allow connections) on A | The foreground service responds to Wi-Fi Aware discovery requests and monitors cellular internet. There is no idle timeout while waiting for a peer. |
+| Tap **연결하기** (Connect) on B | B begins discovery. A starts its own setup timer once it selects a peer and requests the data path. |
+| Tap **연결 종료** (Disconnect) on B or leave radio range | When A detects disconnection, it closes the sockets and discovery session. If cellular internet and Wi-Fi Aware remain available, A returns to standby with the same code. Tap Connect on B to start a new session. |
+| Tap **허용 종료** (Stop allowing) on A | A ends the current connection and cancels scheduled retries. The code stays saved. B can join again only after A allows connections. |
+
+**Timeouts and retries.** In fixed mode, B has two minutes per connection attempt. After discovering A and sending `0x01`, B waits five seconds for `0x02`. If it receives no reply, it restarts discovery within the original deadline. A has up to two minutes to complete setup after selecting a peer. The Wi-Fi Aware data path request itself has a 30-second timeout in both modes.
+
+After an established session ends, A waits one second before restarting discovery. Repeated recoverable setup failures increase the delay to a maximum of 30 seconds. A stops allowing connections if it loses its default cellular internet connection. After rebooting, tap **연결 허용** on A to resume sharing.
+
+**To rotate the code**, tap **허용 종료** (Stop allowing) on A, then **변경** (Change). Set a new code, tap **저장** (Save) and update only trusted receivers. **삭제** (Delete) affects only the selected role on that device. Deleting B’s copy leaves A’s code unchanged.
+
+If something goes wrong, check both screens. For example, if B’s VPN stops, A may report `DATA_LOST` or return to standby. The Termux relay runs separately on A, so press **Ctrl+C** when you are finished sharing.
 
 ## Source
 
-| 0.2.1 구현 / Implementation | 역할 / Responsibility |
+아래 링크는 0.3.0 코드가 포함된 커밋을 가리킵니다. The links below point to the 0.3.0 implementation.
+
+| 0.3.0 구현 / Implementation | 역할 / Responsibility |
 | --- | --- |
-| [PairCode.kt](https://github.com/gys0821/wireless_gnirehtet/blob/a50033bd31327f6bdc7ba7639d91fa242b8319f0/android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | 코드 생성과 서비스 이름 계산 / Code generation and service name derivation |
-| [AwareLink.kt](https://github.com/gys0821/wireless_gnirehtet/blob/a50033bd31327f6bdc7ba7639d91fa242b8319f0/android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | 탐색, 암호화 경로, IPv6 주소 / Discovery, encrypted path and IPv6 addressing |
-| [LinkService.kt](https://github.com/gys0821/wireless_gnirehtet/blob/a50033bd31327f6bdc7ba7639d91fa242b8319f0/android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | 모바일 연결 확인, VPN 설정과 종료 / Cellular checks, VPN configuration and cleanup |
-| [Transfer.kt](https://github.com/gys0821/wireless_gnirehtet/blob/a50033bd31327f6bdc7ba7639d91fa242b8319f0/android/aware/src/main/java/io/github/gys0821/wgni/Transfer.kt) | 소켓, 패킷 검사와 양방향 전송 / Sockets, packet checks and bidirectional transfer |
-| [relay.sh](https://github.com/gys0821/wireless_gnirehtet/blob/a50033bd31327f6bdc7ba7639d91fa242b8319f0/termux/relay.sh) · [gnirehtet v2.5.1](https://github.com/Genymobile/gnirehtet/tree/67e1fafcc2cb8bbe0f04606ddb2b108dee9bebb6/relay-rust/src/relay) | Termux 릴레이와 외부 연결 / Termux relay and outbound sockets |
+| [MainActivity.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/MainActivity.kt) · [CodeDialogs.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/CodeDialogs.kt) | 역할과 모드 선택, 코드 설정과 삭제 / Role and mode selection, code setup and deletion |
+| [FixedCodes.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | 역할별 암호화 저장 / Encrypted storage for each role |
+| [PairCode.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | 코드 생성과 서비스 이름 계산 / Code generation and service name derivation |
+| [AwareLink.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | 탐색과 재탐색, 암호화 경로 / Discovery, rediscovery and encrypted data path |
+| [LinkService.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | 대기와 재시도, VPN 설정과 종료 / Standby, retries, VPN setup and cleanup |
+| [Transfer.kt](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/android/aware/src/main/java/io/github/gys0821/wgni/Transfer.kt) | 소켓, 패킷 검사와 양방향 전송 / Sockets, packet checks and bidirectional transfer |
+| [relay.sh](https://github.com/gys0821/wireless_gnirehtet/blob/5fafcabf0416da7b2b9571a82d0ac2e5526e528d/termux/relay.sh) · [gnirehtet v2.5.1](https://github.com/Genymobile/gnirehtet/tree/67e1fafcc2cb8bbe0f04606ddb2b108dee9bebb6/relay-rust/src/relay) | Termux 릴레이와 외부 연결 / Termux relay and outbound sockets |
 
 [Android Wi-Fi Aware](https://developer.android.com/develop/connectivity/wifi/wifi-aware) · [Android VpnService](https://developer.android.com/reference/android/net/VpnService)
