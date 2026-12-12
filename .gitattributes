@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.jar binary
+# Preserve the exact upstream license used by the migration manifest.
+upstream/LICENSE.gnirehtet -text whitespace=-blank-at-eof

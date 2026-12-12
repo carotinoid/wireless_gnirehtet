@@ -1,0 +1,155 @@
+package io.github.gys0821.wgni
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.net.*
+import android.net.wifi.aware.*
+import android.os.Handler
+import java.io.Closeable
+import java.net.Inet6Address
+
+internal const val DATA_PORT = 31417
+
+// All discovery callbacks and cleanup are serialized on the main handler.
+internal class AwareLink(
+    context: Context,
+    private val main: Handler,
+    private val host: Boolean,
+    private val code: String,
+    private val progress: () -> Unit,
+    private val ready: (Network, Inet6Address, Inet6Address) -> Unit,
+    private val fail: (Int) -> Unit,
+    private val disconnected: (Fault) -> Unit
+) : Closeable {
+    private val cm = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
+    private val aware = requireNotNull(context.getSystemService(WifiAwareManager::class.java))
+    private var session: WifiAwareSession? = null
+    private var discovery: DiscoverySession? = null
+    private var selected: PeerHandle? = null
+    private var requested = false
+    private var delivered = false
+    private var closed = false
+    private var local: Inet6Address? = null
+    private var remote: Inet6Address? = null
+
+    private fun guarded(action: () -> Unit) {
+        if (closed) return
+        try {
+            action()
+        } catch (_: SecurityException) {
+            fail(R.string.permission)
+        } catch (_: RuntimeException) {
+            fail(R.string.failed)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    fun start() = guarded {
+        aware.attach(object : AttachCallback() {
+            override fun onAttachFailed() = guarded { fail(R.string.unavailable) }
+            override fun onAwareSessionTerminated() = guarded { disconnected(Fault.AWARE_SESSION) }
+            override fun onAttached(value: WifiAwareSession) {
+                if (closed) {
+                    value.close()
+                    return
+                }
+                session = value
+                guarded {
+                    val name = PairCode.serviceName(code)
+                    if (host) {
+                        val config = PublishConfig.Builder().setServiceName(name)
+                            .setPublishType(PublishConfig.PUBLISH_TYPE_SOLICITED).build()
+                        value.publish(config, events, main)
+                    } else {
+                        val config = SubscribeConfig.Builder().setServiceName(name)
+                            .setSubscribeType(SubscribeConfig.SUBSCRIBE_TYPE_ACTIVE).build()
+                        value.subscribe(config, events, main)
+                    }
+                }
+            }
+        }, main)
+    }
+
+    private val events = object : DiscoverySessionCallback() {
+        private fun opened(value: DiscoverySession) {
+            if (closed) value.close() else discovery = value
+        }
+        override fun onPublishStarted(value: PublishDiscoverySession) = opened(value)
+        override fun onSubscribeStarted(value: SubscribeDiscoverySession) = opened(value)
+        override fun onSessionConfigFailed() = guarded { fail(R.string.failed) }
+        override fun onSessionTerminated() = guarded { disconnected(Fault.DISCOVERY_ENDED) }
+        override fun onMessageSendFailed(messageId: Int) = guarded {
+            if (!delivered) fail(R.string.failed)
+        }
+
+        override fun onServiceDiscovered(peer: PeerHandle, info: ByteArray?, filters: List<ByteArray>?) = guarded {
+            if (!host && selected == null) {
+                selected = peer
+                discovery!!.sendMessage(peer, 1, byteArrayOf(1))
+            }
+        }
+
+        override fun onMessageReceived(peer: PeerHandle, message: ByteArray) = guarded {
+            if (requested || (selected != null && selected != peer)) return@guarded
+            if (host && message.contentEquals(byteArrayOf(1))) {
+                selected = peer
+                // Install the responder's network request before allowing B to initiate.
+                request(peer)
+                discovery!!.sendMessage(peer, 2, byteArrayOf(2))
+            } else if (!host && selected == peer && message.contentEquals(byteArrayOf(2))) {
+                request(peer)
+            }
+        }
+    }
+
+    private fun request(peer: PeerHandle) {
+        val specifier = WifiAwareNetworkSpecifier.Builder(requireNotNull(discovery), peer)
+            .setPskPassphrase(code)
+        if (host) specifier.setPort(DATA_PORT).setTransportProtocol(6)
+        val req = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .setNetworkSpecifier(specifier.build()).build()
+        cm.requestNetwork(req, callback, main, 30000)
+        requested = true
+        progress()
+    }
+
+    private val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onUnavailable() = guarded { disconnected(Fault.DATA_UNAVAILABLE) }
+        override fun onLost(network: Network) = guarded { disconnected(Fault.DATA_LOST) }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = guarded {
+            val info = caps.transportInfo as? WifiAwareNetworkInfo ?: return@guarded
+            remote = info.peerIpv6Addr?.takeIf { it.isLinkLocalAddress }
+            dispatch(network)
+        }
+
+        override fun onLinkPropertiesChanged(network: Network, props: LinkProperties) = guarded {
+            local = props.linkAddresses.map { it.address }.filterIsInstance<Inet6Address>()
+                .firstOrNull { it.isLinkLocalAddress }
+            dispatch(network)
+        }
+
+        private fun dispatch(network: Network) {
+            val peer = remote ?: return
+            val self = local ?: return
+            if (delivered) return
+            // LinkAddresses can lose their zone when parcelled. Use the scope of the
+            // Aware peer, supplied by Android for this exact data path.
+            val scope = peer.scopeId.takeIf { it > 0 } ?: self.scopeId
+            if (scope <= 0) return
+            delivered = true
+            ready(network, Inet6Address.getByAddress(null, self.address, scope),
+                Inet6Address.getByAddress(null, peer.address, scope))
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        if (requested) runCatching { cm.unregisterNetworkCallback(callback) }
+        runCatching { discovery?.close() }
+        runCatching { session?.close() }
+    }
+}
