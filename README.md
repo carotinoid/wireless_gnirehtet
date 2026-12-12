@@ -7,6 +7,8 @@ Share device A’s mobile internet with device B over Wi-Fi Aware.
 
 ## 한국어
 
+[작동 원리와 패킷 흐름도](docs/how-it-works.md)
+
 두 기기 모두 **Android 11 이상**이고 **Wi-Fi Aware**를 지원해야 합니다. 두 기기에서 Wi-Fi 기능은 켜 두세요. 앱이 기기를 직접 찾으므로 Wi-Fi 목록에서 네트워크를 선택할 필요가 없습니다.
 
 | 기기 | 설치할 파일 | 역할 |
@@ -68,6 +70,8 @@ WGNI는 암호화된 Wi-Fi Aware 경로를 사용합니다. 일반 핫스팟을 
 B의 로컬 VPN은 IPv4 TCP·UDP를 전달합니다. 사설망, 루프백, 단편화된 IPv4 패킷과 ICMP는 지원하지 않으므로 `ping` 대신 HTTPS로 확인하세요. A의 Termux 릴레이가 외부 연결을 엽니다. **실제 모바일 데이터가 소모됩니다.** Android의 앱별 집계는 기기에 따라 달라질 수 있습니다. [실기기 시험표](docs/aware-test.ko.md)에 따라 A의 Termux와 모바일 핫스팟 및 테더링 사용량을 전송 전후로 비교하세요. 이 수치만으로 통신사 과금 방식을 판단할 수 없습니다.
 
 ## English
+
+[How it works](docs/how-it-works.md#english) · [Packet flow diagram](docs/how-it-works.md)
 
 Both devices need **Android 11 or later** and **Wi-Fi Aware** support. Keep Wi-Fi enabled. The app discovers the other device directly, so you can skip the Wi-Fi network list. The app interface is in Korean. The steps below give the exact button labels.
 

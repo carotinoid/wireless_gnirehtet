@@ -19,7 +19,7 @@ bash scripts/build_relay.sh "$stage/arm64"
 cp README.md termux/relay.sh upstream/LICENSE.gnirehtet "$stage/"
 cp termux/clean-0.1.0.py termux/legacy-0.1.0.sha256 "$stage/"
 mkdir "$stage/docs"
-cp docs/aware-test.ko.md docs/clean-install.ko.md "$stage/docs/"
+cp docs/aware-test.ko.md docs/clean-install.ko.md docs/how-it-works.md "$stage/docs/"
 (
     cd "$work"
     zip -qr "$zipname" "wgni-$version"
