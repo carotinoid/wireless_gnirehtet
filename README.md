@@ -135,7 +135,7 @@ bash "$HOME/wgni-0.4.2/relay.sh"
 
 WGNI는 암호화된 Wi-Fi Aware 경로를 사용합니다. 일반 핫스팟을 만들거나 SSID를 방송하지 않으며, 연결에 실패해도 핫스팟으로 전환하지 않습니다. Wi-Fi Aware 탐색 신호는 감지될 수 있습니다.
 
-B의 로컬 VPN은 IPv4 TCP·UDP를 전달합니다. 사설망과 CGNAT 대역에서는 B가 선택한 DNS 서버의 UDP·TCP 53번 포트만 허용합니다. 루프백, 단편화된 IPv4 패킷과 ICMP는 지원하지 않으므로 `ping` 대신 HTTPS로 확인하세요. A의 Termux 릴레이가 외부 연결을 엽니다. **실제 모바일 데이터가 소모됩니다.** Android의 앱별 집계는 기기에 따라 달라질 수 있습니다. [실기기 시험표](docs/aware-test.ko.md)에 따라 A의 Termux와 모바일 핫스팟 및 테더링 사용량을 전송 전후로 비교하세요. 이 수치만으로 통신사 과금 방식을 판단할 수 없습니다.
+B의 로컬 VPN은 IPv4 TCP·UDP를 전달합니다. 사설망과 CGNAT(Tailscale) 대역도 모든 포트를 전달하므로, 페어링한 B는 A의 릴레이가 접속할 수 있는 내부망에 접근할 수 있습니다. 루프백, 단편화된 IPv4 패킷과 ICMP는 지원하지 않으므로 `ping` 대신 HTTPS로 확인하세요. A의 Termux 릴레이가 외부 연결을 엽니다. **실제 모바일 데이터가 소모됩니다.** Android의 앱별 집계는 기기에 따라 달라질 수 있습니다. [실기기 시험표](docs/aware-test.ko.md)에 따라 A의 Termux와 모바일 핫스팟 및 테더링 사용량을 전송 전후로 비교하세요. 이 수치만으로 통신사 과금 방식을 판단할 수 없습니다.
 
 ## English
 
@@ -267,7 +267,7 @@ bash "$HOME/wgni-0.4.2/relay.sh"
 
 WGNI uses an encrypted Wi-Fi Aware data path. It does not create a hotspot or broadcast an SSID, even if pairing fails. Wi-Fi Aware discovery signals can still be detected.
 
-The local VPN on B forwards IPv4 TCP and UDP. For private and CGNAT destinations, B allows only UDP and TCP port 53 to the selected DNS servers. Loopback, fragmented IPv4 packets and ICMP remain unsupported. Test with HTTPS instead of `ping`. The relay in Termux on A opens the outbound connections. **This consumes mobile data.** Android’s accounting varies by device. Compare the Termux and Mobile Hotspot and Tethering counters on A before and after a transfer. These counters do not establish how a carrier bills traffic.
+The local VPN on B forwards IPv4 TCP and UDP. Private and CGNAT (Tailscale) destinations are forwarded on every port, so a paired B can reach any internal host that A’s relay can reach. Loopback, fragmented IPv4 packets and ICMP remain unsupported. Test with HTTPS instead of `ping`. The relay in Termux on A opens the outbound connections. **This consumes mobile data.** Android’s accounting varies by device. Compare the Termux and Mobile Hotspot and Tethering counters on A before and after a transfer. These counters do not establish how a carrier bills traffic.
 
 ## Build
 

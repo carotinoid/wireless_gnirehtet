@@ -74,7 +74,7 @@ A는 클라이언트 ID를 보낸 직후, B는 TUN이 준비된 직후에 **기�
 
 B는 각 숫자를 십진수로 읽고 앞자리의 0과 중복 주소를 제거해 저장합니다. VPN을 만들 때 `VpnService.Builder.addDnsServer()`로 저장된 주소를 각각 등록합니다. 기본값은 `8.8.8.8` 한 개입니다. 다른 서버를 선택하면 선택한 주소만 등록하며 Android에서 각 질의에 사용할 서버를 결정합니다. 저장된 주소가 잘못되면 B의 **연결하기** 버튼이 비활성화되거나 연결 시작 단계에서 `DNS_CONFIG` 오류가 표시됩니다. DNS를 다시 설정하고 연결하세요.
 
-**사설망(RFC 1918) 및 CGNAT(`100.64.0.0/10`)** DNS는 0.4.1부터 지원하며 A의 네트워크에서 서버에 도달할 수 있어야 합니다. B는 이 대역에서 선택한 서버의 UDP·TCP 53번 포트로만 패킷을 보냅니다. A는 연결할 때 B의 서버 목록을 받지 않습니다. A는 연결된 기기에서 이 대역으로 보낸 패킷 중 목적지가 UDP·TCP 53번 포트인 경우만 허용합니다. 별도의 DNS 승인은 필요 없습니다.
+**사설망(RFC 1918) 및 CGNAT(`100.64.0.0/10`)** DNS는 0.4.1부터 지원하며 A의 네트워크에서 서버에 도달할 수 있어야 합니다. 사설망·CGNAT 대역의 패킷은 모든 포트를 전달합니다. 페어링한 B는 A의 릴레이가 접속할 수 있는 내부망에 접근할 수 있습니다.
 
 `0.0.0.0/8`, 루프백(`127.0.0.0/8`), 링크 로컬(`169.254.0.0/16`), 첫 숫자가 224 이상인 주소는 사용할 수 없습니다. B의 TUN 주소 `10.0.0.2`와 gnirehtet이 A의 루프백으로 변환하는 `10.0.2.2`도 제외합니다. 0.4.0에서 제외했던 문서·시험용 주소 대역도 입력할 수 있지만 주소를 저장할 때 서버 응답을 검사하지는 않습니다.
 
@@ -91,7 +91,7 @@ B가 선택한 DNS 서버의 UDP 53번 포트로 질의를 보낸 뒤 8초 동�
 3. **A에서 인터넷 접속** — 릴레이는 프로토콜, 출발지와 목적지의 주소·포트로 통신을 구분합니다. 새 TCP 연결이면 A에서 웹 서버로 소켓을 열고 이후 같은 연결의 데이터를 이 소켓에 전달합니다. UDP도 목적지별 통신에 맞는 소켓을 사용합니다. Wi-Fi Aware는 두 기기 사이를 암호화합니다. HTTPS를 쓰면 브라우저에서 웹 서버까지 TLS로 데이터를 보호합니다.
 4. **응답 반환** — 릴레이가 응답을 B의 연결에 맞는 IPv4 패킷으로 구성합니다. A가 이를 B에 전달하면 B는 패킷을 TUN에 씁니다. Android가 응답을 원래 브라우저에 돌려줍니다.
 
-**IPv6와 IPv4의 역할**은 구간에 따라 다릅니다. 기기 사이의 TCP 연결에는 IPv6를 쓰지만 그 안에 실어 보내는 앱 트래픽은 IPv4 TCP·UDP입니다. WGNI는 IPv4 옵션이 있는 패킷, 단편화된 패킷, ICMP, 루프백 트래픽과 위의 DNS 예외를 벗어나는 사설망·CGNAT 트래픽을 걸러 냅니다. 이 때문에 `ping`은 연결 시험에 적합하지 않습니다.
+**IPv6와 IPv4의 역할**은 구간에 따라 다릅니다. 기기 사이의 TCP 연결에는 IPv6를 쓰지만 그 안에 실어 보내는 앱 트래픽은 IPv4 TCP·UDP입니다. WGNI는 IPv4 옵션이 있는 패킷, 단편화된 패킷, ICMP, 루프백 트래픽을 걸러 냅니다. 이 때문에 `ping`은 연결 시험에 적합하지 않습니다.
 
 ### 4. 모바일 데이터 집계
 
@@ -171,7 +171,7 @@ Before connecting on B, open **DNS 설정** (DNS settings), choose a preset or e
 
 B reads each octet as decimal, strips leading zeros and saves duplicate addresses only once. When B creates the VPN, it calls `VpnService.Builder.addDnsServer()` for each saved address. The default is `8.8.8.8` alone. If you choose other servers, WGNI registers only those addresses. Android chooses which server to query and in what order. Invalid saved addresses disable **연결하기** (Connect) on B or trigger `DNS_CONFIG` at startup. Save a valid selection and reconnect.
 
-**Private (RFC 1918) and CGNAT (`100.64.0.0/10`) resolvers** are supported since 0.4.1 and require a route to the server from A’s network. For these ranges, B forwards traffic only to UDP or TCP port 53 on the selected servers. The handshake does not send the server list to A. A checks the protocol and destination port on packets from the paired peer, allowing only UDP or TCP port 53 in those ranges. No separate DNS approval is needed on A.
+**Private (RFC 1918) and CGNAT (`100.64.0.0/10`) resolvers** are supported since 0.4.1 and require a route to the server from A’s network. Packets to these ranges are forwarded on every port, so a paired B can reach any internal host that A’s relay can reach.
 
 WGNI excludes `0.0.0.0/8`, loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`) and addresses whose first octet is 224 or higher. It also excludes B’s TUN address `10.0.0.2` and `10.0.2.2`, which gnirehtet maps to A’s loopback. Version 0.4.1 also accepts documentation and test address ranges excluded in 0.4.0. Saving an address does not verify server reachability.
 
@@ -188,7 +188,7 @@ The diagram above follows a browser on B making an HTTPS connection over TCP por
 3. **A contacts the server.** The relay identifies each flow by protocol, source and destination addresses, and both ports. For a new TCP flow it opens a socket from A to the web server. It reuses that socket for subsequent data in the flow. UDP flows use UDP sockets. Wi-Fi Aware encrypts the link between devices. With HTTPS, TLS protects the data all the way from the browser to the web server.
 4. **B receives the response.** The relay builds IPv4 packets for B’s original flow. A sends them back to B, which writes them to TUN. Android delivers the response to the browser.
 
-**Where IPv6 and IPv4 fit** — The TCP connection between the devices uses IPv6. The app traffic it carries is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP, loopback traffic and private or CGNAT traffic outside the DNS exception above. This is why `ping` is unsuitable as a connectivity test.
+**Where IPv6 and IPv4 fit** — The TCP connection between the devices uses IPv6. The app traffic it carries is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP, and loopback traffic. This is why `ping` is unsuitable as a connectivity test.
 
 ### 4. Mobile data accounting
 
