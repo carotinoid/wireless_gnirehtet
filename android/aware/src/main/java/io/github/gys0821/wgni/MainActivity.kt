@@ -10,6 +10,8 @@ import android.net.VpnService
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.text.format.DateUtils
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -33,9 +35,48 @@ internal object Link {
         private set
     var fixed = false
         private set
+    var frequencies: List<Int> = emptyList()
+        private set
+    var recoveries = 0
+        private set
+    var recoveryReason: String? = null
+        private set
+    var activeSince: Long? = null
+        private set
+    var lastResponse: (() -> Long?)? = null
     var listener: (() -> Unit)? = null
 
+    fun updateFrequencies(values: List<Int>) {
+        // Android may report the new channel before a recovering transfer is active.
+        if (provider == null) return
+        val reported = values.filter { it > 0 }.distinct()
+        if (reported == frequencies) return
+        frequencies = reported
+        listener?.invoke()
+    }
+
+    fun updateRecovery(count: Int, reason: String?) {
+        if (provider == null || (recoveries == count && recoveryReason == reason)) return
+        recoveries = count
+        recoveryReason = reason
+        listener?.invoke()
+    }
+
     fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null, fixed: Boolean = false) {
+        val active = host != null && (status == R.string.active || status == R.string.dns_delay)
+        if (host == null || host != provider) {
+            recoveries = 0
+            recoveryReason = null
+            frequencies = emptyList()
+            activeSince = null
+        }
+        if (active) {
+            if (activeSince == null) activeSince = SystemClock.elapsedRealtime()
+        } else {
+            activeSince = null
+            lastResponse = null
+            if (status != R.string.connecting) frequencies = emptyList()
+        }
         message = status
         provider = host
         this.fixed = fixed
@@ -58,6 +99,9 @@ class MainActivity : Activity() {
     private val input by lazy { findViewById<EditText>(R.id.code) }
     private val permission = if (Build.VERSION.SDK_INT >= 33) NEARBY_WIFI_DEVICES else ACCESS_FINE_LOCATION
     private fun text(id: Int) = findViewById<TextView>(id)
+    private val timing by lazy { text(R.id.link_timing) }
+    private val tick = Runnable { renderTiming() }
+    private var resumed = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -163,10 +207,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         render()
     }
 
     override fun onPause() {
+        resumed = false
+        timing.removeCallbacks(tick)
         dialogs.dismiss()
         dns.dismiss()
         super.onPause()
@@ -176,6 +223,50 @@ class MainActivity : Activity() {
         Link.listener = null
         text(R.id.key).text = ""
         super.onStop()
+    }
+
+    private fun renderTiming() {
+        timing.removeCallbacks(tick)
+        val since = Link.activeSince
+        if (!resumed || since == null) {
+            timing.visibility = View.GONE
+            timing.text = ""
+            return
+        }
+        val elapsed = DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - since) / 1000)
+        val age = Link.lastResponse?.invoke()
+        timing.text = if (age == null) getString(R.string.link_duration, elapsed)
+            else getString(R.string.link_response, elapsed, age.coerceAtLeast(0) / 1000)
+        timing.visibility = View.VISIBLE
+        timing.postDelayed(tick, 1000)
+    }
+
+    private fun channel(mhz: Int): String {
+        val band = when (mhz) {
+            in 2400..2499 -> "2.4"
+            in 4900..5924 -> "5"
+            in 5925..7125 -> "6"
+            else -> return getString(R.string.link_mhz, mhz)
+        }
+        return getString(R.string.link_channel, band, mhz)
+    }
+
+    private fun renderDetails() {
+        renderTiming()
+        val lines = mutableListOf<String>()
+        if (Link.activeSince != null) {
+            if (Link.frequencies.isNotEmpty()) {
+                lines.add(getString(R.string.link_frequency, Link.frequencies.joinToString(", ", transform = ::channel)))
+            }
+            if (Link.recoveries > 0) {
+                lines.add(getString(R.string.link_recoveries, Link.recoveries))
+                Link.recoveryReason?.let { lines.add(getString(R.string.link_last_issue, it)) }
+            }
+        }
+        text(R.id.link_details).apply {
+            visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
+            text = lines.joinToString("\n")
+        }
     }
 
     private fun render() {
@@ -204,6 +295,7 @@ class MainActivity : Activity() {
         val unavailable = if (running) null else awareError()
         val hasDiagnostic = Link.diagnostic != null
         text(R.id.state).setText(if (hasDiagnostic) Link.message else unavailable ?: Link.message)
+        renderDetails()
         text(R.id.diagnostic).apply {
             text = Link.diagnostic
             visibility = if (hasDiagnostic) View.VISIBLE else View.GONE

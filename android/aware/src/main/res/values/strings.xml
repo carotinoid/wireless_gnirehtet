@@ -41,6 +41,7 @@
     <string name="relay_io_error">A의 릴레이와 통신이 끊겼습니다. Termux 실행 상태를 확인하세요.</string>
     <string name="receive_id_error">B가 릴레이의 초기 응답을 받지 못했습니다. A의 진단 문구를 확인하세요.</string>
     <string name="vpn_start_error">B에서 VPN을 시작하지 못했습니다. VPN 권한과 다른 VPN의 실행 상태를 확인하세요.</string>
+    <string name="vpn_route_error">B에서 VPN의 전송 경로를 복원하지 못해 다시 시도합니다.</string>
     <string name="vpn_io_error">B의 VPN에서 데이터 전송이 중단됐습니다. VPN 상태를 확인하세요.</string>
     <string name="peer_io_error">기기 간 데이터 전송이 중단됐습니다. 상대 기기의 진단 문구도 확인하세요.</string>
     <string name="failed">연결을 시작하지 못했습니다. Wi-Fi Aware 상태와 권한을 확인하세요.</string>
@@ -48,7 +49,7 @@
     <string name="once">일회용 코드</string>
     <string name="fixed">고정 코드</string>
     <string name="fixed_provider_help">Termux 릴레이를 실행하고 연결을 허용하세요. B가 나가도 다음 연결을 기다립니다.</string>
-    <string name="fixed_receiver_help">A와 같은 고정 코드를 한 번 저장하세요. 이후 A가 허용 중일 때 연결하기를 누르면 됩니다.</string>
+    <string name="fixed_receiver_help">A와 같은 고정 코드를 저장하고 연결하세요. 두 기기가 자동 복구를 지원하면 연결이 끊겨도 다시 연결합니다.</string>
     <string name="fixed_notice">코드를 아는 기기 한 대가 접속할 수 있습니다. 다른 기기의 접속을 막으려면 A에서 허용을 종료한 뒤 코드를 변경하세요.</string>
     <string name="fixed_saved_host">A · 제공용 고정 코드 저장됨</string>
     <string name="fixed_saved_receiver">B · 접속용 고정 코드 저장됨</string>
@@ -73,4 +74,14 @@
     <string name="fixed_restarting">연결 허용 중 · 다시 대기합니다.</string>
     <string name="fixed_timeout">연결 시간이 지났습니다. A가 연결을 허용 중인지, 두 기기의 고정 코드가 같은지 확인하세요.</string>
     <string name="fixed_notification">고정 코드로 한 기기의 연결을 허용하고 있습니다.</string>
+    <string name="recovering">연결 복구 중 · A를 다시 찾고 있습니다.\n복구 중에는 VPN을 유지합니다. 다른 네트워크를 쓰려면 연결을 종료하세요.</string>
+    <string name="retrying">%1$d번째 재시도는 %2$d초 후 시작합니다.\n%3$s</string>
+    <string name="recovery_attempt">재연결 시도 %1$d회 · %2$s</string>
+    <string name="recovery_notification">연결 복구 중 · VPN 유지 중입니다. 일반 연결을 쓰려면 종료하세요.</string>
+    <string name="mobile_wait">모바일 데이터 대기 중 · A에서 모바일 데이터가 다시 기본 연결이 되면 자동으로 대기합니다.</string>
+    <string name="relay_wait">연결 허용 중 · A의 Termux에서 릴레이를 다시 실행하세요. B가 접속하면 다시 확인합니다.</string>
+    <string name="heartbeat_timeout">상대 기기의 응답이 세 번 연속 없었습니다.</string>
+    <string name="remote_stop">상대 기기가 연결을 종료했습니다.</string>
+    <string name="window_changed">A에서 이전 허용을 종료했습니다. 다시 연결하려면 연결하기를 누르세요.</string>
+    <string name="legacy_peer">상대 기기가 구버전입니다. 연결 유지 신호와 자동 복구를 사용하려면 두 기기를 업데이트하세요.</string>
 </resources>

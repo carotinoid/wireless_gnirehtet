@@ -6,7 +6,10 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.VpnService
+import android.net.wifi.aware.DiscoverySession
 import android.net.wifi.aware.DiscoverySessionCallback
+import android.net.wifi.aware.PeerHandle
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Binder
 import android.os.Looper
@@ -33,15 +36,28 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowVpnService
 import org.robolectric.shadows.ShadowWifiAwareManager
 import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [AwareTest.Routes::class, AwareTest.Messages::class])
 class AwareTest {
+    @Implements(VpnService::class)
+    class Routes : ShadowVpnService() {
+        var accept = true
+        var last: List<Network>? = null
+        @Implementation fun setUnderlyingNetworks(networks: Array<Network>): Boolean {
+            if (accept) last = networks.toList()
+            return accept
+        }
+    }
     private val app = RuntimeEnvironment.getApplication()
     private val start = Intent(app, LinkService::class.java)
         .putExtra("host", true).putExtra("code", PairCode.generate())
@@ -314,7 +330,7 @@ class AwareTest {
         controller.destroy()
     }
 
-    @Test fun fixedProviderBoundsSetupAndStopsWhenMobileIsLost() {
+    @Test fun fixedProviderBoundsSetupAndPausesUntilMobileIsValidatedAgain() {
         enableProvider()
         codes.save(true, PairCode.generate())
         val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true)).create()
@@ -329,12 +345,244 @@ class AwareTest {
         val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
         val network = requireNotNull(cm.activeNetwork)
         shadowOf(cm).setNetworkCapabilities(network, ShadowNetworkCapabilities.newInstance())
-        ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(service, "monitor").onLost(network)
+        val monitor = ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(service, "monitor")
+        val window = ReflectionHelpers.getField<Long>(service, "window")
+        monitor.onLost(network)
         main.idleFor(Duration.ofMinutes(3))
-        assertEquals(R.string.mobile, Link.message)
-        assertNull(Link.provider)
-        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertEquals(R.string.mobile_wait, Link.message)
+        assertEquals(true, Link.provider)
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        enableProvider()
+        monitor.onCapabilitiesChanged(network, requireNotNull(cm.getNetworkCapabilities(network)))
+        main.idle()
+        assertEquals(R.string.fixed_waiting, Link.message)
+        assertNull(Link.diagnostic)
+        assertEquals(window, ReflectionHelpers.getField<Long>(service, "window"))
+        assertNotSame(link, ReflectionHelpers.getField<AwareLink>(service, "link"))
         controller.destroy()
+    }
+
+    private val network get() = requireNotNull(app.getSystemService(ConnectivityManager::class.java)?.activeNetwork)
+    private fun LinkService.path(): AwareLink = ReflectionHelpers.getField(this, "link")
+    private fun AwareLink.lost(fault: Fault) = ReflectionHelpers.getField<(Fault) -> Unit>(this, "disconnected")(fault)
+
+    // Inject the same main-thread event as a successful Transfer. The socket
+    // handshake and the lifetime of the underlying descriptor have separate tests.
+    private fun LinkService.activate(enhanced: Boolean = true) {
+        ReflectionHelpers.setField(path(), "delivered", true)
+        ReflectionHelpers.setField(path(), "enhanced", enhanced)
+        ReflectionHelpers.callInstanceMethod<Unit>(this, "connected",
+            from(Network::class.java, network), from(Boolean::class.java, enhanced),
+            from(Long::class.javaObjectType, if (enhanced) 17L else null))
+        assertEquals(R.string.active, Link.message)
+    }
+
+    private fun withReceiver(fixed: Boolean = true, block: (LinkService) -> Unit) {
+        enableReceiver()
+        codes.save(false, PairCode.generate())
+        val controller = Robolectric.buildService(LinkService::class.java,
+            start.putExtra("host", false).putExtra("fixed", fixed)).create()
+        try {
+            ReflectionHelpers.setField(controller.get(), "codes", codes)
+            controller.startCommand(0, 1)
+            main.idle()
+            block(controller.get())
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test @Config(sdk = [30, 35])
+    fun fixedReceiverRetainsVpnAndDnsAcrossPathLossAndCanStopDuringBackoff() = withReceiver { service ->
+        val old = service.path()
+        val session = ReflectionHelpers.getField<TunnelSession>(service, "tunnel")
+        val servers = ReflectionHelpers.getField<List<InetAddress>>(service, "dnsServers")
+        service.activate()
+        ReflectionHelpers.getField<DiscoverySessionCallback>(old, "events").onSessionTerminated()
+        main.idleFor(Duration.ofMinutes(5))
+        assertEquals(R.string.active, Link.message)
+        ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(old, "callback").onLost(network)
+        assertEquals(R.string.recovering, Link.message)
+        assertEquals(false, Link.provider)
+        assertTrue(Link.fixed)
+        assertTrue(Link.diagnostic.orEmpty().contains("B · DATA_LOST"))
+        assertEquals(emptyList<Network>(), Shadow.extract<Routes>(service).last)
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        DnsSettings(DnsPreset.QUAD9).save(app.getSharedPreferences("choices", 0))
+        enableReceiver()
+        main.idleFor(Duration.ofSeconds(1))
+        val next = service.path()
+        assertNotSame(old, next)
+        old.lost(Fault.REMOTE_STOP)
+        assertSame(next, service.path())
+        assertSame(session, ReflectionHelpers.getField<TunnelSession>(service, "tunnel"))
+        assertSame(servers, ReflectionHelpers.getField<List<InetAddress>>(service, "dnsServers"))
+        service.activate()
+        main.idleFor(Duration.ofMinutes(5))
+        assertEquals(R.string.active, Link.message)
+        assertEquals(1, Link.recoveries)
+        assertEquals(listOf(network), Shadow.extract<Routes>(service).last)
+        assertEquals("B · DATA_LOST", Link.recoveryReason)
+        next.lost(Fault.HEARTBEAT)
+        assertEquals(R.string.recovering, Link.message)
+        service.onStartCommand(Intent(LinkService.STOP), 0, 2)
+        main.idleFor(Duration.ofMinutes(10))
+        assertNull(Link.provider)
+        assertEquals(R.string.idle, Link.message)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertThrows(IllegalStateException::class.java) { session.attempt() }
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+    }
+
+    @Test fun rejectedUnderlyingNetworkDoesNotCountAsRecovery() = withReceiver { service ->
+        service.activate()
+        service.path().lost(Fault.DATA_LOST)
+        enableReceiver()
+        main.idleFor(Duration.ofSeconds(1))
+        Shadow.extract<Routes>(service).accept = false
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "connected",
+            from(Network::class.java, network), from(Boolean::class.java, true),
+            from(Long::class.javaObjectType, 17L))
+        assertEquals(R.string.recovering, Link.message)
+        assertTrue(Link.diagnostic.orEmpty().contains("B · VPN_ROUTE"))
+        assertEquals(0, Link.recoveries)
+        Shadow.extract<Routes>(service).accept = true
+        enableReceiver()
+        main.idleFor(Duration.ofSeconds(2))
+        service.activate()
+        assertEquals(1, Link.recoveries)
+    }
+
+    @Test fun retryDelaysAreCappedAndRevocationCannotRestartVpn() = withReceiver { service ->
+        service.activate()
+        for (delay in listOf(1L, 2L, 4L, 8L, 15L, 30L, 30L)) {
+            val old = service.path()
+            old.lost(Fault.PEER_READ)
+            enableReceiver()
+            main.idleFor(Duration.ofMillis(delay * 1000 - 1))
+            assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+            main.idleFor(Duration.ofMillis(1))
+            assertNotSame(old, service.path())
+            assertEquals(R.string.recovering, Link.message)
+        }
+        main.idleFor(Duration.ofMinutes(2))
+        assertEquals(R.string.recovering, Link.message)
+        service.onRevoke()
+        main.idleFor(Duration.ofMinutes(10))
+        assertEquals(R.string.vpn_permission, Link.message)
+        assertNull(Link.provider)
+        assertNull(ReflectionHelpers.getField<TunnelSession?>(service, "tunnel"))
+    }
+
+    @Test fun temporaryAwareLossWaitsForAvailabilityAndRemoteStopEndsRecovery() = withReceiver { service ->
+        service.activate()
+        val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
+        val change = Intent(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
+        shadowOf(manager).setAvailable(false)
+        app.sendBroadcast(change)
+        main.idleFor(Duration.ofMinutes(4))
+        assertEquals(R.string.recovering, Link.message)
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+        enableReceiver()
+        app.sendBroadcast(change)
+        main.idle()
+        service.activate()
+        service.path().lost(Fault.REMOTE_STOP)
+        main.idleFor(Duration.ofMinutes(10))
+        assertNull(Link.provider)
+        assertEquals(R.string.remote_stop, Link.message)
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+    }
+
+    @Test fun receiverNeverAutomaticallyRejoinsANewAllowanceOrLegacyConnection() {
+        for (reason in listOf(Fault.WINDOW_CHANGED, Fault.VPN_PROTECT, Fault.VPN_WRITE)) {
+            withReceiver { service ->
+                service.activate()
+                service.path().lost(reason)
+                assertEquals(reason.message, Link.message)
+                assertNull(Link.provider)
+            }
+        }
+        withReceiver { service ->
+            service.activate()
+            service.path().lost(Fault.DATA_LOST)
+            enableReceiver()
+            main.idleFor(Duration.ofSeconds(1))
+            val local = InetAddress.getByName("::1") as Inet6Address
+            val ready = ReflectionHelpers.getField<(Network, Inet6Address, Inet6Address) -> Unit>(service.path(), "ready")
+            ready(network, local, local)
+            assertEquals(R.string.window_changed, Link.message)
+            assertNull(Link.provider)
+            assertNull(ReflectionHelpers.getField<Transfer?>(service, "transfer"))
+        }
+    }
+
+    @Test fun oneTimeLegacyAndNeverActiveReceiversDoNotRejoin() {
+        for ((fixed, enhanced) in listOf(false to true, true to false, true to null)) {
+            withReceiver(fixed) { service ->
+                if (enhanced != null) service.activate(enhanced)
+                service.path().lost(Fault.DATA_LOST)
+                main.idleFor(Duration.ofMinutes(5))
+                assertEquals(R.string.data_lost, Link.message)
+                assertNull(Link.provider)
+                assertTrue(shadowOf(service).isStoppedBySelf)
+            }
+        }
+    }
+
+    @Implements(DiscoverySession::class)
+    class Messages {
+        var sent: ByteArray? = null
+        @Implementation fun sendMessage(peer: PeerHandle, messageId: Int, message: ByteArray) {
+            assertTrue(messageId == 1 || messageId == 2)
+            sent = message
+        }
+    }
+
+    private fun AwareLink.lastSent(): ByteArray? {
+        val discovery = ReflectionHelpers.getField<DiscoverySession>(this, "discovery")
+        return Shadow.extract<Messages>(discovery).sent
+    }
+
+    @Test fun subscriberSelectsControlsOnlyWhenPublisherAdvertisesThem() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+        val peer = ReflectionHelpers.callConstructor(PeerHandle::class.java, from(Int::class.java, 9))
+        for (info in listOf(null, byteArrayOf(2), PeerProtocol.capability)) {
+            withReceiver { service ->
+                val link = service.path()
+                val events = ReflectionHelpers.getField<DiscoverySessionCallback>(link, "events")
+                events.onServiceDiscovered(peer, info, emptyList())
+                assertEquals(PeerProtocol.capability.contentEquals(info), link.enhanced)
+                assertArrayEquals(PeerProtocol.request(link.enhanced), link.lastSent())
+                events.onMessageReceived(peer, PeerProtocol.reply(!link.enhanced))
+                assertFalse(ReflectionHelpers.getField<Boolean>(link, "requested"))
+                events.onMessageReceived(peer, PeerProtocol.reply(link.enhanced))
+                assertTrue(ReflectionHelpers.getField<Boolean>(link, "requested"))
+                assertEquals(R.string.connecting, Link.message)
+            }
+        }
+    }
+
+    @Test fun publisherRejectsUnknownRequestsAndNegotiatesBothFormats() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+        val peer = ReflectionHelpers.callConstructor(PeerHandle::class.java, from(Int::class.java, 7))
+        for (enhanced in listOf(true, false)) {
+            enableProvider()
+            val controller = Robolectric.buildService(LinkService::class.java, start).create().startCommand(0, 1)
+            main.idle()
+            val link = controller.get().path()
+            val events = ReflectionHelpers.getField<DiscoverySessionCallback>(link, "events")
+            events.onMessageReceived(peer, byteArrayOf(1, 9))
+            assertNull(link.lastSent())
+            assertFalse(ReflectionHelpers.getField<Boolean>(link, "requested"))
+            events.onMessageReceived(peer, PeerProtocol.request(enhanced))
+            assertEquals(enhanced, link.enhanced)
+            assertArrayEquals(PeerProtocol.reply(enhanced), link.lastSent())
+            assertTrue(ReflectionHelpers.getField<Boolean>(link, "requested"))
+            assertEquals(R.string.connecting, Link.message)
+            controller.destroy()
+        }
     }
 
     @Test fun fixedModeNeverFallsBackToCodeFromIntent() {

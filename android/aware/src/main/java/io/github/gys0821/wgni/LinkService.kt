@@ -1,11 +1,18 @@
 package io.github.gys0821.wgni
 
 import android.app.*
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.net.*
+import android.net.wifi.aware.WifiAwareManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import java.net.InetAddress
+import java.security.SecureRandom
 
 class LinkService : VpnService() {
     private val main = Handler(Looper.getMainLooper())
@@ -14,18 +21,30 @@ class LinkService : VpnService() {
     private var host = false
     private var fixed = false
     private val accepting get() = host && fixed
+    // A's allowance id lasts until "stop allowing". B pins it only after a
+    // successful enhanced handshake AND VPN start. Never persist or advertise it.
+    private var window: Long? = null
+    private val resumable get() = !host && fixed && window != null
     private var secret: String? = null
     private var running = false
+    private var stopping = false
     private var monitoring = false
+    private var watchingAware = false
     private var link: AwareLink? = null
     private var transfer: Transfer? = null
+    private var tunnel: TunnelSession? = null
     private var dnsServers: List<InetAddress> = emptyList()
     private var generation = 0L
     private var active = false
-    private var retryDelay = 1000L
+    private var retries = 0
+    private var recoveries = 0
+    private var waitingFor = 0
     private var lastIssue: String? = null
-    private val retry = Runnable { if (running && accepting) startAttempt() }
+    private var recoveryReason: String? = null
+    private val retry = Runnable { if (running && !stopping && link == null) startAttempt() }
+    private val stop = Runnable { finish(R.string.idle) }
     private val timeout = Runnable { endAttempt(if (fixed) R.string.fixed_timeout else R.string.timeout) }
+    private fun current(attempt: Long) = running && !stopping && generation == attempt
 
     override fun onCreate() {
         super.onCreate()
@@ -43,13 +62,39 @@ class LinkService : VpnService() {
         override fun onLost(network: Network) = checkRoute()
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = checkRoute()
         private fun checkRoute() {
-            main.post { if (running && monitoring && !mobile()) finish(R.string.mobile) }
+            main.post {
+                if (!running || stopping || !monitoring) return@post
+                if (mobile()) {
+                    if (waitingFor == R.string.mobile_wait) startAttempt()
+                } else if (accepting) {
+                    pauseUntil(R.string.mobile_wait)
+                } else finish(R.string.mobile)
+            }
+        }
+    }
+
+    private val availability = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!running || stopping || !watchingAware) return
+            if (awareError() == R.string.unavailable) {
+                if (accepting || resumable) pauseUntil(R.string.unavailable)
+                else finish(R.string.unavailable)
+            } else if (waitingFor == R.string.unavailable) startAttempt()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
-            if (running) finish(R.string.idle) else stopSelf()
+            if (!running) stopSelf()
+            else if (!stopping) {
+                if (host && active && link?.enhanced == true) {
+                    // Send outside the main thread and bound the grace period
+                    // even when a stalled TCP write already owns the socket.
+                    stopping = true
+                    transfer?.requestStop()
+                    main.postDelayed(stop, 300)
+                } else finish(R.string.idle)
+            }
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
@@ -78,6 +123,7 @@ class LinkService : VpnService() {
                 }
                 cm.registerDefaultNetworkCallback(monitor, main)
                 monitoring = true
+                window = SecureRandom().nextLong()
             } else {
                 // Freeze the selection across discovery retries for this B session.
                 val addresses = DnsSettings.load(getSharedPreferences("choices", MODE_PRIVATE)).servers()
@@ -90,9 +136,20 @@ class LinkService : VpnService() {
                     finish(R.string.vpn_permission)
                     return START_NOT_STICKY
                 }
+                lateinit var session: TunnelSession
+                session = TunnelSession { fault, error ->
+                    main.post {
+                        if (running && !host && tunnel === session) finish(fault.message, fault.diagnostic(false, error))
+                    }
+                }
+                tunnel = session
             }
-            retryDelay = 1000L
-            lastIssue = null
+            if (fixed) {
+                val filter = IntentFilter(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
+                if (Build.VERSION.SDK_INT >= 33) registerReceiver(availability, filter, RECEIVER_NOT_EXPORTED)
+                else registerReceiver(availability, filter)
+                watchingAware = true
+            }
             if (!accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
             startAttempt()
         } catch (_: SecurityException) {
@@ -113,91 +170,193 @@ class LinkService : VpnService() {
         return builder
     }
 
-    // A fixed provider keeps the foreground service and mobile monitor alive.
-    // Each peer gets a fresh discovery session, data path and pair of sockets.
     private fun startAttempt() {
         val code = secret ?: return
+        main.removeCallbacks(retry)
+        if (accepting && waitingFor != 0) lastIssue = null
+        waitingFor = 0
         val attempt = generation
         try {
-            awareError()?.let { finish(it); return }
-            if (host && !mobile()) {
-                finish(R.string.mobile)
+            awareError()?.let {
+                if (it == R.string.unavailable && (accepting || resumable)) pauseUntil(it) else finish(it)
                 return
             }
-            Link.show(if (accepting) R.string.fixed_waiting else R.string.waiting, host,
-                if (host && !fixed) code else null, diagnostic = lastIssue, fixed = fixed)
+            if (host && !mobile()) {
+                if (accepting) pauseUntil(R.string.mobile_wait) else finish(R.string.mobile)
+                return
+            }
+            if (resumable) {
+                // Each new scan has its own deadline. A silent publisher cannot
+                // leave discovery stuck forever, even if Android sends no error.
+                main.postDelayed(timeout, SETUP_TIMEOUT)
+                Link.show(R.string.recovering, false, diagnostic = getString(
+                    R.string.recovery_attempt, retries.coerceAtLeast(1), lastIssue.orEmpty()), fixed = true)
+            } else {
+                Link.show(if (accepting) R.string.fixed_waiting else R.string.waiting, host,
+                    if (host && !fixed) code else null, diagnostic = lastIssue, fixed = fixed)
+            }
             val next = AwareLink(this, main, host, code, fixed,
+                frequencies = { if (current(attempt)) Link.updateFrequencies(it) },
                 progress = {
-                    // No idle time limit for A. Bound the setup once B is selected.
-                    if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
-                    Link.show(R.string.connecting, host, fixed = fixed)
+                    if (current(attempt)) {
+                        // No idle time limit for A. Bound setup once B is selected.
+                        if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
+                        if (!resumable) Link.show(R.string.connecting, host, fixed = fixed)
+                    }
                 },
                 rediscover = {
-                    // No data path or transfer exists yet. Keep B's original setup deadline.
-                    if (fixed && !host && running && generation == attempt) {
-                        generation++
-                        link?.close()
-                        link = null
-                        startAttempt()
+                    if (current(attempt) && fixed && !host) {
+                        if (resumable) disconnected(Fault.DATA_UNAVAILABLE)
+                        else {
+                            // Before first connection, keep the original deadline.
+                            generation++
+                            link?.close()
+                            link = null
+                            startAttempt()
+                        }
                     }
                 },
                 ready = { network, local, peer ->
-                    val servers = dnsServers
-                    val task = Transfer(
-                        protect = { protect(it) },
-                        establish = { vpnBuilder(network, servers).establish() },
-                        dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
-                            if (running && generation == attempt && active) {
-                                Link.show(if (delayed) R.string.dns_delay else R.string.active, false, fixed = fixed)
-                            }
-                        },
-                        active = { main.post {
-                            if (running && generation == attempt) {
-                                main.removeCallbacks(timeout)
-                                active = true
-                                retryDelay = 1000L
-                                Link.show(R.string.active, host, fixed = fixed)
-                            }
-                        } },
-                        failure = { fault, error -> main.post {
-                            // Both IO workers may fail when one peer disconnects.
-                            if (running && generation == attempt) disconnected(fault, error)
-                        } }
-                    )
-                    transfer = task
-                    task.start(host, network, local, peer)
+                    if (current(attempt)) {
+                        val enhanced = link?.enhanced == true
+                        if (resumable && !enhanced) {
+                            // Never silently drop the pinned allowance on a retry.
+                            finish(Fault.WINDOW_CHANGED.message, Fault.WINDOW_CHANGED.diagnostic(false))
+                        } else {
+                            val task = newTransfer(attempt, network, enhanced)
+                            transfer = task
+                            task.start(host, network, local, peer)
+                        }
+                    }
                 },
-                fail = { endAttempt(it) },
-                disconnected = { disconnected(it) }
+                fail = { if (current(attempt)) endAttempt(it) },
+                disconnected = { if (current(attempt)) disconnected(it) }
             )
             link = next
             next.start()
         } catch (_: SecurityException) {
             finish(R.string.permission)
         } catch (_: RuntimeException) {
-            finish(R.string.failed)
+            endAttempt(R.string.failed)
         }
+    }
+
+    private fun newTransfer(attempt: Long, network: Network, enhanced: Boolean): Transfer {
+        val servers = dnsServers
+        var acceptedWindow: Long? = null
+        return Transfer(
+            protect = { protect(it) },
+            establish = { vpnBuilder(network, servers).establish() },
+            tunnel = tunnel,
+            enhanced = enhanced,
+            window = window,
+            accepted = { acceptedWindow = it },
+            dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
+                if (current(attempt) && active) {
+                    Link.show(if (delayed) R.string.dns_delay else R.string.active, false,
+                        diagnostic = Link.diagnostic, fixed = fixed)
+                }
+            },
+            active = { main.post {
+                if (current(attempt)) connected(network, enhanced, acceptedWindow)
+            } },
+            failure = { fault, error -> main.post {
+                // Both IO workers may fail when one peer disconnects.
+                if (current(attempt)) disconnected(fault, error)
+            } }
+        )
+    }
+
+    private fun connected(network: Network, enhanced: Boolean, acceptedWindow: Long?) {
+        main.removeCallbacks(timeout)
+        if (resumable) {
+            // The VPN outlives each Aware network. Don't report recovery if
+            // Android rejected the new bearer or revoked the user's VPN grant.
+            try {
+                if (!setUnderlyingNetworks(arrayOf(network))) {
+                    if (prepare(this) != null) finish(R.string.vpn_permission)
+                    else disconnected(Fault.VPN_ROUTE)
+                    return
+                }
+            } catch (_: SecurityException) {
+                finish(R.string.vpn_permission)
+                return
+            } catch (e: RuntimeException) {
+                disconnected(Fault.VPN_ROUTE, e)
+                return
+            }
+            recoveries++
+            updateNotification(recovering = false)
+        }
+        if (!host && enhanced) window = acceptedWindow
+        active = true
+        retries = 0
+        lastIssue = null
+        Link.lastResponse = transfer?.let { it::lastResponseMs }
+        Link.show(R.string.active, host, diagnostic = if (enhanced) null else getString(R.string.legacy_peer), fixed = fixed)
+        if (resumable) Link.updateRecovery(recoveries, recoveryReason)
     }
 
     private fun disconnected(fault: Fault, error: Exception? = null) {
-        val left = active && (fault == Fault.PEER_READ || fault == Fault.PEER_WRITE || fault == Fault.DATA_LOST)
-        endAttempt(fault.message, fault.diagnostic(host, error), left)
+        val detail = fault.diagnostic(host, error)
+        when (fault) {
+            Fault.REMOTE_STOP, Fault.WINDOW_CHANGED, Fault.VPN_PROTECT, Fault.VPN_START,
+            Fault.VPN_READ, Fault.VPN_WRITE, Fault.DNS_CONFIG -> if (!host) {
+                finish(fault.message, detail)
+                return
+            }
+            else -> Unit
+        }
+        val left = active && (fault == Fault.PEER_READ || fault == Fault.PEER_WRITE ||
+            fault == Fault.DATA_LOST || fault == Fault.REMOTE_STOP)
+        val relay = fault == Fault.RELAY_CONNECT || fault == Fault.RELAY_ID ||
+            fault == Fault.RELAY_READ || fault == Fault.RELAY_WRITE
+        endAttempt(if (relay && accepting) R.string.relay_wait else fault.message, detail, left)
+    }
+
+    // Keep the foreground allowance or the receiver VPN alive. A network
+    // callback normally wakes us, with a slow fallback for missed broadcasts.
+    private fun pauseUntil(reason: Int) {
+        if (waitingFor == reason) return
+        if (active && resumable) {
+            recoveryReason = Fault.AWARE_SESSION.diagnostic(false)
+            retries = 1
+        }
+        closeAttempt()
+        waitingFor = reason
+        lastIssue = getString(reason)
+        Link.show(if (host) reason else R.string.recovering, host,
+            diagnostic = if (host) null else lastIssue, fixed = true)
+        main.postDelayed(retry, 30_000L)
     }
 
     private fun endAttempt(message: Int, diagnostic: String? = null, left: Boolean = false) {
-        if (!running) return
-        if (!accepting || message == R.string.permission || message == R.string.unsupported) {
+        if (!running || stopping) return
+        if ((!accepting && !resumable) || message == R.string.permission || message == R.string.unsupported) {
             finish(message, diagnostic)
             return
         }
+        if (active && resumable) recoveryReason = diagnostic ?: getString(message)
         closeAttempt()
-        lastIssue = if (left) null else listOfNotNull(getString(message), diagnostic).joinToString("\n")
-        Link.show(R.string.fixed_restarting, true, diagnostic = lastIssue, fixed = true)
-        main.postDelayed(retry, retryDelay)
-        retryDelay = (retryDelay * 2).coerceAtMost(30000L)
+        lastIssue = if (left && accepting) null else listOfNotNull(getString(message), diagnostic).joinToString("\n")
+        val delay = RETRY_SECONDS[retries.coerceAtMost(RETRY_SECONDS.lastIndex)]
+        retries++
+        if (accepting) {
+            Link.show(R.string.fixed_restarting, true, diagnostic = lastIssue, fixed = true)
+        } else {
+            Link.show(R.string.recovering, false, diagnostic =
+                getString(R.string.retrying, retries, delay, lastIssue.orEmpty()), fixed = true)
+        }
+        main.postDelayed(retry, delay * 1000L)
     }
 
-    private fun notification(): Notification {
+    private fun updateNotification(recovering: Boolean) {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED) return
+        runCatching { getSystemService(NotificationManager::class.java)?.notify(1, notification(recovering)) }
+    }
+
+    private fun notification(recovering: Boolean = false): Notification {
         val channel = "aware"
         getSystemService(NotificationManager::class.java)!!.createNotificationChannel(
             NotificationChannel(channel, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
@@ -209,16 +368,20 @@ class LinkService : VpnService() {
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(if (accepting) R.string.fixed_notification else R.string.notification))
+            .setContentText(getString(when {
+                recovering -> R.string.recovery_notification
+                accepting -> R.string.fixed_notification
+                else -> R.string.notification
+            }))
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null,
                 getString(if (accepting) R.string.stop_allowing else R.string.stop), close).build())
-            .setOngoing(true)
+            .setOngoing(true).setOnlyAlertOnce(true)
             .build()
     }
 
     override fun onRevoke() {
-        main.post { finish(R.string.vpn_permission) }
+        main.post { if (!host) finish(R.string.vpn_permission) }
     }
 
     private fun finish(message: Int, diagnostic: String? = null) {
@@ -229,23 +392,40 @@ class LinkService : VpnService() {
 
     private fun closeAttempt() {
         generation++
-        active = false
         main.removeCallbacks(timeout)
         main.removeCallbacks(retry)
         transfer?.close()
         transfer = null
+        if (running && resumable && active) {
+            // Keep the TUN default route, discarding packets while offline.
+            // An empty array explicitly reports no current underlying network.
+            runCatching { setUnderlyingNetworks(emptyArray()) }
+            updateNotification(recovering = true)
+        }
+        active = false
         link?.close()
         link = null
     }
 
     private fun release(message: Int, diagnostic: String? = null) {
         running = false
+        stopping = false
+        main.removeCallbacks(stop)
         closeAttempt()
+        tunnel?.close()
+        tunnel = null
+        window = null
         secret = null
         dnsServers = emptyList()
+        retries = 0
+        recoveries = 0
+        waitingFor = 0
+        recoveryReason = null
         lastIssue = null
         if (monitoring) cm.unregisterNetworkCallback(monitor)
         monitoring = false
+        if (watchingAware) unregisterReceiver(availability)
+        watchingAware = false
         Link.show(message, diagnostic = diagnostic)
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
@@ -257,6 +437,7 @@ class LinkService : VpnService() {
 
     companion object {
         internal const val STOP = "io.github.gys0821.wgni.STOP"
+        private val RETRY_SECONDS = intArrayOf(1, 2, 4, 8, 15, 30)
         private const val SETUP_TIMEOUT = 120000L
     }
 }

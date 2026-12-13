@@ -4,11 +4,20 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.*
 import android.net.wifi.aware.*
+import android.os.Build
 import android.os.Handler
 import java.io.Closeable
 import java.net.Inet6Address
 
 internal const val DATA_PORT = 31417
+
+// Discovery is public. Advertise only a protocol version, never the allowance
+// identifier. Older peers use the original one-byte request and response.
+internal object PeerProtocol {
+    val capability get() = byteArrayOf(1)
+    fun request(enhanced: Boolean) = if (enhanced) byteArrayOf(1, 1) else byteArrayOf(1)
+    fun reply(enhanced: Boolean) = if (enhanced) byteArrayOf(2, 1) else byteArrayOf(2)
+}
 
 // All discovery callbacks and cleanup are serialized on the main handler.
 internal class AwareLink(
@@ -17,6 +26,7 @@ internal class AwareLink(
     private val host: Boolean,
     private val code: String,
     private val fixed: Boolean,
+    private val frequencies: (List<Int>) -> Unit,
     private val progress: () -> Unit,
     private val rediscover: () -> Unit,
     private val ready: (Network, Inet6Address, Inet6Address) -> Unit,
@@ -30,6 +40,8 @@ internal class AwareLink(
     private var selected: PeerHandle? = null
     private var requested = false
     private var delivered = false
+    var enhanced = false
+        private set
     private var closed = false
     private var local: Inet6Address? = null
     private var remote: Inet6Address? = null
@@ -66,6 +78,7 @@ internal class AwareLink(
                     val name = PairCode.serviceName(code, fixed)
                     if (host) {
                         val config = PublishConfig.Builder().setServiceName(name)
+                            .setServiceSpecificInfo(PeerProtocol.capability)
                             .setPublishType(PublishConfig.PUBLISH_TYPE_SOLICITED).build()
                         value.publish(config, events, main)
                     } else {
@@ -85,7 +98,11 @@ internal class AwareLink(
         override fun onPublishStarted(value: PublishDiscoverySession) = opened(value)
         override fun onSubscribeStarted(value: SubscribeDiscoverySession) = opened(value)
         override fun onSessionConfigFailed() = guarded { fail(R.string.failed) }
-        override fun onSessionTerminated() = guarded { disconnected(Fault.DISCOVERY_ENDED) }
+        override fun onSessionTerminated() = guarded {
+            // Discovery may end while the established data path still works.
+            // Once delivered, monitor the data path and the peer socket directly.
+            if (!delivered) disconnected(Fault.DISCOVERY_ENDED)
+        }
         override fun onMessageSendFailed(messageId: Int) = guarded {
             if (fixed && !host) return@guarded // The reply timer covers a lost request.
             if (!delivered) fail(R.string.failed)
@@ -95,18 +112,24 @@ internal class AwareLink(
             if (!host && selected == null) {
                 selected = peer
                 if (fixed) main.postDelayed(replyTimeout, 5000)
-                discovery!!.sendMessage(peer, 1, byteArrayOf(1))
+                enhanced = PeerProtocol.capability.contentEquals(info)
+                discovery!!.sendMessage(peer, 1, PeerProtocol.request(enhanced))
             }
         }
 
         override fun onMessageReceived(peer: PeerHandle, message: ByteArray) = guarded {
             if (requested || (selected != null && selected != peer)) return@guarded
-            if (host && message.contentEquals(byteArrayOf(1))) {
+            if (host) {
+                enhanced = when {
+                    message.contentEquals(PeerProtocol.request(true)) -> true
+                    message.contentEquals(PeerProtocol.request(false)) -> false
+                    else -> return@guarded
+                }
                 selected = peer
                 // Install the responder's network request before allowing B to initiate.
                 request(peer)
-                discovery!!.sendMessage(peer, 2, byteArrayOf(2))
-            } else if (!host && selected == peer && message.contentEquals(byteArrayOf(2))) {
+                discovery!!.sendMessage(peer, 2, PeerProtocol.reply(enhanced))
+            } else if (selected == peer && message.contentEquals(PeerProtocol.reply(enhanced))) {
                 request(peer)
             }
         }
@@ -132,6 +155,10 @@ internal class AwareLink(
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = guarded {
             val info = caps.transportInfo as? WifiAwareNetworkInfo ?: return@guarded
+            if (Build.VERSION.SDK_INT >= 33) {
+                frequencies(info.channelInfoList.orEmpty().map { it.channelFrequencyMhz }
+                    .filter { it > 0 }.distinct())
+            }
             remote = info.peerIpv6Addr?.takeIf { it.isLinkLocalAddress }
             dispatch(network)
         }

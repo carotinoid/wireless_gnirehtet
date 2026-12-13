@@ -23,6 +23,10 @@
             android:layout_height="wrap_content" android:background="@drawable/card"
             android:layout_marginTop="12dp" android:padding="20dp">
             <TextView style="@style/Heading" android:id="@+id/state" android:accessibilityLiveRegion="polite"/>
+            <TextView style="@style/Label" android:id="@+id/link_timing" android:visibility="gone"
+                android:layout_marginTop="8dp" android:saveEnabled="false"/>
+            <TextView style="@style/Body" android:id="@+id/link_details" android:visibility="gone"
+                android:layout_marginTop="4dp" android:saveEnabled="false"/>
             <TextView style="@style/Label" android:id="@+id/diagnostic" android:visibility="gone"
                 android:layout_marginTop="8dp" android:fontFamily="monospace" android:textIsSelectable="true"
                 android:saveEnabled="false"/>
