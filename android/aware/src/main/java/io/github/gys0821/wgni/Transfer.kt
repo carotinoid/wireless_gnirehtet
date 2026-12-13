@@ -26,9 +26,9 @@ internal object Frames {
         return size
     }
 
-    // B supplies the VPN's DNS selection. A sees only the paired peer's IPv4
-    // frames, so it independently checks the destination, protocol and port.
-    fun allowed(buf: ByteArray, size: Int, selectedDns: List<ByteArray>? = null): Boolean {
+    // Private and CGNAT (Tailscale) destinations are forwarded on every port, so
+    // the paired peer can reach whatever A's relay can reach, including A's VPN.
+    fun allowed(buf: ByteArray, size: Int): Boolean {
         if (size !in 20..buf.size || size != length(buf) || byte(buf[0]) != 0x45) return false
         if (byte(buf[6]) and 0x3f != 0 || byte(buf[7]) != 0) return false
         when (byte(buf[9])) {
@@ -36,14 +36,7 @@ internal object Frames {
             17 -> if (size < 28 || byte(buf[24]) * 256 + byte(buf[25]) != size - 20) return false
             else -> return false
         }
-        val a = byte(buf[16])
-        val b = byte(buf[17])
-        if (!allowedDestination(a, b, byte(buf[18]), byte(buf[19]))) return false
-        val privateOrShared = a == 10 || a == 100 && b in 64..127 ||
-            a == 172 && b in 16..31 || a == 192 && b == 168
-        if (!privateOrShared) return true
-        return byte(buf[22]) == 0 && byte(buf[23]) == 53 &&
-            (selectedDns == null || matchesAddress(buf, 16, selectedDns))
+        return allowedDestination(byte(buf[16]), byte(buf[17]), byte(buf[18]), byte(buf[19]))
     }
 
     fun matchesAddress(packet: ByteArray, offset: Int, addresses: List<ByteArray>) =
@@ -285,7 +278,7 @@ internal class Transfer(
         startWire(socket)
         step = Fault.VPN_START
         attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
-            if (!ended && Frames.allowed(packet, size, dnsMonitor?.addresses.orEmpty())) {
+            if (!ended && Frames.allowed(packet, size)) {
                 try {
                     dnsMonitor?.observe(packet, size, reply = false)
                     peer.write(packet, size)
