@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Linux x86_64 with Android SDK, NDK and the Rust aarch64-linux-android target.
+# 在 Linux x86_64 上安装 Android SDK、NDK 和 Rust 的 aarch64-linux-android 编译目标。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
@@ -19,7 +20,7 @@ bash scripts/build_relay.sh "$stage/arm64"
 cp README.md termux/relay.sh upstream/LICENSE.gnirehtet "$stage/"
 cp termux/clean-0.1.0.py termux/legacy-0.1.0.sha256 "$stage/"
 mkdir "$stage/docs"
-cp docs/aware-test.ko.md docs/clean-install.ko.md docs/how-it-works.md "$stage/docs/"
+cp docs/aware-test.md docs/clean-install.md docs/how-it-works.md "$stage/docs/"
 (
     cd "$work"
     zip -qr "$zipname" "wgni-$version"

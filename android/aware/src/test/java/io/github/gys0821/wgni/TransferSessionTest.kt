@@ -34,6 +34,7 @@ class TransferSessionTest {
 
     // Exercise both actual TCP endpoints. Only Android's TUN and the relay's
     // Internet connection are replaced, and the same TUN survives reconnects.
+    // 使用两个真实的 TCP 端点，仅替换 Android 的 TUN 和中继的外网连接。重连后继续使用同一个 TUN。
     private class TestTun : TunDevice {
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val ready = Semaphore(0)
@@ -61,7 +62,9 @@ class TransferSessionTest {
         this[9] = 17
         this[16] = 8
         this[25] = 11
-        byteArrayOf(1, 2, 3).copyInto(this, 28) // Control values inside a packet are data.
+        // Control values inside a packet are data.
+        // 包内与控制信号同值的字节属于数据。
+        byteArrayOf(1, 2, 3).copyInto(this, 28)
     }
 
     @Test fun enhancedReattachesSameWindowAndDistinguishesStopFromDisconnect() = exchange(true)

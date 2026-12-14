@@ -13,6 +13,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 // One encrypted credential per role. Neither the secret nor its discovery hash
 // is stored in preferences, Intent extras, logs or backup-eligible files.
+// 每个角色单独加密保存一份凭据。固定代码及用于发现服务的哈希值均不写入偏好设置、Intent 附加数据、日志或可备份的文件。
 internal class FixedCodes(
     context: Context,
     private val key: () -> SecretKey = ::deviceKey
@@ -41,6 +42,7 @@ internal class FixedCodes(
             throw e
         }
         // AtomicFile may only log an error if its final rename failed.
+        // 最后一步重命名失败时，AtomicFile 可能只记录错误日志。
         check(target.readFully().contentEquals(encrypted))
     }
 

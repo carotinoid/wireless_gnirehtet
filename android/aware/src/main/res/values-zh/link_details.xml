@@ -1,0 +1,9 @@
+<resources>
+    <string name="link_duration">已连接 %1$s</string>
+    <string name="link_response">已连接 %1$s · 上次响应在 %2$d 秒前</string>
+    <string name="link_frequency">实际频率 · %1$s</string>
+    <string name="link_channel">%1$s GHz (%2$d MHz)</string>
+    <string name="link_mhz">%1$d MHz</string>
+    <string name="link_recoveries">自动恢复 %1$d 次</string>
+    <string name="link_last_issue">上次错误 · %1$s</string>
+</resources>

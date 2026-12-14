@@ -1,6 +1,7 @@
 package io.github.gys0821.wgni
 
 import android.os.Looper
+import android.text.format.DateUtils
 import android.view.View
 import android.widget.TextView
 import java.time.Duration
@@ -83,13 +84,25 @@ class LinkDetailsUiTest {
         assertTrue(timing.text.isEmpty())
     }
 
+    @Test
+    @Config(qualifiers = "zh-rCN")
+    fun chineseLocaleShowsTranslatedControlsAndLinkDetails() {
+        activity.findViewById<View>(R.id.receiver).performClick()
+        assertEquals("连接", toggle.text)
+        assertEquals("DNS 设置", activity.findViewById<TextView>(R.id.dns_edit).text)
+        Link.lastResponse = { 3500L }
+        Link.show(R.string.active, false)
+        assertEquals("断开连接", toggle.text)
+        assertTrue(timing.text.contains("3 秒前"))
+    }
+
     @Test fun timingOnlyPollsWhileResumedAndActive() {
         var calls = 0
         Link.show(R.string.connecting, false)
         Link.lastResponse = { calls++; 3500L }
         Link.show(R.string.active, false)
         assertEquals(View.VISIBLE, timing.visibility)
-        assertTrue(timing.text.contains("3초 전"))
+        assertEquals(activity.getString(R.string.link_response, DateUtils.formatElapsedTime(0), 3), timing.text.toString())
         val original = timing.text.toString()
         main.idleFor(Duration.ofSeconds(2))
         assertNotEquals(original, timing.text.toString())

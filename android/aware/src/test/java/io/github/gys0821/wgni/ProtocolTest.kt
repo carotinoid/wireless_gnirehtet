@@ -80,7 +80,7 @@ class ProtocolTest {
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJK"))
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJKL0"))
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJK!"))
-        assertNull(PairCode.parseFixed("ABCD0123EFGHIJK한"))
+        assertNull(PairCode.parseFixed("ABCD0123EFGHIJK汉"))
     }
 
     @Test fun dropsLocalAndMalformedPackets() {

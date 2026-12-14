@@ -24,6 +24,7 @@ internal fun Context.awareError(): Int? = when {
 }
 
 // Main-thread state. Keep the code out of notifications, saved instance state and logs.
+// 状态由主线程管理。不要将配对代码写入通知、保存的实例状态或日志。
 internal object Link {
     var message = R.string.idle
         private set
@@ -48,6 +49,7 @@ internal object Link {
 
     fun updateFrequencies(values: List<Int>) {
         // Android may report the new channel before a recovering transfer is active.
+        // 在传输恢复前，Android 就可能报告新信道。
         if (provider == null) return
         val reported = values.filter { it > 0 }.distinct()
         if (reported == frequencies) return
@@ -135,6 +137,7 @@ class MainActivity : Activity() {
         toggle.setOnClickListener {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
+                // 即使 Android 仍绑定此 VPN 服务，也要立即释放 TUN。
                 startService(Intent(this, LinkService::class.java).setAction(LinkService.STOP))
             } else if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 val required = if (Build.VERSION.SDK_INT >= 33) {

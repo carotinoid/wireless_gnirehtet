@@ -13,6 +13,7 @@ internal const val DATA_PORT = 31417
 
 // Discovery is public. Advertise only a protocol version, never the allowance
 // identifier. Older peers use the original one-byte request and response.
+// 发现信息是公开的，只公布协议版本，不公布连接许可 ID。旧版设备仍使用单字节请求和响应。
 internal object PeerProtocol {
     val capability get() = byteArrayOf(1)
     fun request(enhanced: Boolean) = if (enhanced) byteArrayOf(1, 1) else byteArrayOf(1)
@@ -20,6 +21,7 @@ internal object PeerProtocol {
 }
 
 // All discovery callbacks and cleanup are serialized on the main handler.
+// 所有发现回调和清理操作都由主线程的 Handler 串行执行。
 internal class AwareLink(
     context: Context,
     private val main: Handler,
@@ -48,6 +50,7 @@ internal class AwareLink(
 
     // A rapid reconnect can discover the publisher of the previous session
     // while A is still tearing it down. Do not wait on that peer for two minutes.
+    // 快速重连时，A 可能还在关闭上次会话，B 仍能发现旧的发布端。无需为此等待两分钟。
     private val replyTimeout = Runnable {
         if (!closed && !requested) rediscover()
     }
@@ -101,10 +104,13 @@ internal class AwareLink(
         override fun onSessionTerminated() = guarded {
             // Discovery may end while the established data path still works.
             // Once delivered, monitor the data path and the peer socket directly.
+            // 发现会话结束后，已建立的数据路径可能仍然可用。路径就绪后直接监控该路径和对端套接字。
             if (!delivered) disconnected(Fault.DISCOVERY_ENDED)
         }
         override fun onMessageSendFailed(messageId: Int) = guarded {
-            if (fixed && !host) return@guarded // The reply timer covers a lost request.
+            // The reply timer covers a lost request.
+            // 请求丢失时由响应计时器处理。
+            if (fixed && !host) return@guarded
             if (!delivered) fail(R.string.failed)
         }
 
@@ -127,6 +133,7 @@ internal class AwareLink(
                 }
                 selected = peer
                 // Install the responder's network request before allowing B to initiate.
+                // 先注册响应方的网络请求，再让 B 发起连接。
                 request(peer)
                 discovery!!.sendMessage(peer, 2, PeerProtocol.reply(enhanced))
             } else if (selected == peer && message.contentEquals(PeerProtocol.reply(enhanced))) {
@@ -175,6 +182,7 @@ internal class AwareLink(
             if (delivered) return
             // LinkAddresses can lose their zone when parcelled. Use the scope of the
             // Aware peer, supplied by Android for this exact data path.
+            // LinkAddress 经 Parcel 传递时可能丢失作用域。使用 Android 为当前路径提供的 Aware 对端作用域。
             val scope = peer.scopeId.takeIf { it > 0 } ?: self.scopeId
             if (scope <= 0) return
             delivered = true

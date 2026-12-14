@@ -33,6 +33,7 @@ internal enum class Fault(val message: Int) {
 
     // Only show the failing operation, exception type and errno. Exception messages
     // and stack traces can include IP addresses or other connection details.
+    // 只显示失败的操作、异常类型和 errno。异常消息和堆栈跟踪可能包含 IP 地址或其他连接信息。
     fun diagnostic(host: Boolean, error: Exception? = null): String = buildString {
         append(if (host) "A" else "B").append(" · ").append(name)
         if (error != null) {

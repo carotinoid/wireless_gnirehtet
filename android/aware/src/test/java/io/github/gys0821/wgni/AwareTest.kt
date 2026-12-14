@@ -158,6 +158,8 @@ class AwareTest {
 
     // AndroidKeyStore is device-only. Inject a fresh AES key into the real file
     // store so JVM tests exercise GCM authentication, role binding and rotation.
+    // AndroidKeyStore 只能在设备上使用。向实际的文件存储注入新 AES 密钥，
+    // 以便在 JVM 上测试 GCM 认证、角色绑定和固定代码轮换。
     private val key = KeyGenerator.getInstance("AES").generateKey()
     private val codes = FixedCodes(app) { key }
     private val main get() = shadowOf(Looper.getMainLooper())
@@ -217,7 +219,9 @@ class AwareTest {
         val second = ReflectionHelpers.getField<AwareLink>(service, "link")
         assertNotSame(first, second)
         assertEquals(saved, ReflectionHelpers.getField<String>(second, "code"))
-        callback.onUnavailable() // A stale callback from the old connection.
+        // A stale callback from the old connection.
+        // 来自旧连接的过期回调。
+        callback.onUnavailable()
         main.idleFor(Duration.ofMinutes(3))
         assertEquals(R.string.fixed_waiting, Link.message)
         assertSame(second, ReflectionHelpers.getField<AwareLink>(service, "link"))
@@ -369,6 +373,7 @@ class AwareTest {
 
     // Inject the same main-thread event as a successful Transfer. The socket
     // handshake and the lifetime of the underlying descriptor have separate tests.
+    // 注入与 Transfer 成功时相同的主线程事件。套接字握手和底层描述符的生命周期另有测试。
     private fun LinkService.activate(enhanced: Boolean = true) {
         ReflectionHelpers.setField(path(), "delivered", true)
         ReflectionHelpers.setField(path(), "enhanced", enhanced)
@@ -653,6 +658,7 @@ class AwareTest {
 
     // Exercise the real provider TCP listener and both bridge workers, replacing
     // only Android's Aware network callback and the relay's outbound connection.
+    // 使用提供端实际的 TCP 监听器和两个桥接线程，仅替换 Android 的 Aware 网络回调和中继的出站连接。
     @Test fun twoSuccessiveConnectionsReuseTheProviderWithoutAnotherStartCommand() {
         val local = InetAddress.getByName("::1") as Inet6Address
         val relay = ServerSocket()

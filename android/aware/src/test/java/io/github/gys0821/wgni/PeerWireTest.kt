@@ -18,6 +18,7 @@ import org.junit.Test
 
 class PeerWireTest {
     // Advance directly to the wake-up time. The watchdog never uses wall time in these tests.
+    // 直接将时间推进到唤醒时刻。这些测试中的看门狗不读取系统时钟。
     private class Timer : ScheduledThreadPoolExecutor(1) {
         var now = 0L
         private val checks = PriorityQueue<Pair<Long, Runnable>>(compareBy { it.first })
@@ -64,6 +65,7 @@ class PeerWireTest {
         this[24] = ((n - 20) ushr 8).toByte()
         this[25] = (n - 20).toByte()
         // Control values inside ordinary payload/header fields must be preserved.
+        // 包头或载荷中与控制信号同值的字节必须原样保留。
         this[16] = 1
         this[17] = 2
         this[18] = 3
@@ -154,6 +156,7 @@ class PeerWireTest {
                 assertTrue(peer.events.isEmpty())
             }
             // PONG is consumed. The following EOF comes from the test stream.
+            // PONG 已处理，随后的 EOF 来自测试流。
             assertThrows(EOFException::class.java) { wire.read(ByteArray(40)) }
             assertEquals(0L, wire.lastResponseMs())
             peer.timer.advance(10_000)

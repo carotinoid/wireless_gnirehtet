@@ -14,7 +14,9 @@ from socket import (
 from struct import pack, unpack
 
 if not __debug__:
-    sys.exit("Run the smoke test without Python -O")
+    sys.exit(
+        "Run the smoke test without Python -O. / 运行冒烟测试时请勿使用 Python 的 -O 选项。"
+    )
 
 
 def checksum(buf):
@@ -63,14 +65,14 @@ relay = subprocess.Popen(
 try:
     for _ in range(60):
         if relay.poll() is not None:
-            raise RuntimeError("relay exited")
+            raise RuntimeError("Relay exited / 中继程序已退出")
         try:
             s = create_connection(addr, 3)
             break
         except ConnectionRefusedError:
             time.sleep(0.05)
     else:
-        raise RuntimeError("relay startup timed out")
+        raise RuntimeError("Relay startup timed out / 中继程序启动超时")
     with (
         s,
         s.makefile("rb") as f,
@@ -78,7 +80,7 @@ try:
         socket() as listener,
     ):
         assert f.read(4) == bytes(4)
-        print("PASS: client ID 0")
+        print("PASS · Client ID 0 / 通过 · 客户端 ID 为 0")
         u.bind(("127.0.0.1", 0))
         u.settimeout(3)
         payload = b"wireless-gnirehtet-udp"
@@ -88,7 +90,7 @@ try:
         u.sendto(data, peer)
         response = getip(f)
         assert response[9] == 17 and response[28:] == payload
-        print("PASS: UDP roundtrip")
+        print("PASS · UDP round trip / 通过 · UDP 往返通信")
         listener.bind(("127.0.0.1", 0))
         listener.listen()
         listener.settimeout(3)
@@ -114,14 +116,15 @@ try:
                 if resp[20 + (resp[32] >> 4) * 4 :] == msg:
                     break
             else:
-                raise RuntimeError("missing TCP response")
-            print("PASS: TCP roundtrip")
+                raise RuntimeError("Missing TCP response / 未收到 TCP 响应")
+            print("PASS · TCP round trip / 通过 · TCP 往返通信")
             # Drain the tunnel before the echo endpoint queues a final TCP FIN.
+            # 在回显端将最后一个 TCP FIN 放入队列前，读完隧道中的剩余数据。
             s.shutdown(SHUT_WR)
             f.read()
     with create_connection(addr, 2) as s:
         assert s.makefile("rb").read(4) == bytes([0, 0, 0, 1])
-        print("PASS: reconnected, client ID 1")
+        print("PASS · Reconnected with client ID 1 / 通过 · 重新连接后客户端 ID 为 1")
 finally:
     relay.terminate()
     relay.wait(timeout=3)

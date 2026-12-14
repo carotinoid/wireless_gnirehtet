@@ -11,6 +11,8 @@ import java.util.concurrent.TimeUnit.MILLISECONDS
 // Only used after both peers have negotiated controls on the encrypted Aware link.
 // At a frame boundary, a valid IPv4 header starts with 0x45..0x4f. Other byte
 // values in a packet (including the three controls below) are always opaque.
+// 仅在双方通过加密的 Aware 链路协商好控制信号后使用。合法的 IPv4 帧以 0x45 至 0x4f 开头。
+// 包内的其他字节一律视为数据，即使其值与下列三个控制信号相同。
 internal class PeerWire(
     private val socket: Socket,
     private val onTimeout: () -> Unit,
@@ -50,6 +52,8 @@ internal class PeerWire(
 
     // The sole reader consumes every control locally. Only an explicit STOP
     // returns -1. A TCP EOF, including mid-frame, remains a transport failure.
+    // 唯一的读取线程就地处理所有控制信号，仅收到 STOP 时返回 -1。
+    // TCP 流结束（包括帧中途结束）均视为传输故障。
     fun read(buf: ByteArray): Int {
         while (true) {
             input.mark(1)
@@ -96,6 +100,7 @@ internal class PeerWire(
 
     // Keep just one timer, even under sustained traffic. Every probe gets a
     // fresh response interval if the scheduler ran late during device sleep.
+    // 即使持续传输也只保留一个计时器。若设备休眠导致调度延迟，仍为每次探测留出完整的响应时间。
     private fun scheduleCheck(delay: Long) {
         timer.schedule(Runnable(::checkPeer), delay, MILLISECONDS)
     }
@@ -122,6 +127,7 @@ internal class PeerWire(
 
     // Called with the state lock held. No socket write can hold that lock or
     // the timer thread. Coalesce controls if the socket is backpressured.
+    // 调用时须持有状态锁。写套接字时不能占用该锁或阻塞计时线程。套接字出现背压时合并重复的控制信号。
     private fun enqueue(signal: Int) {
         if (!pending.add(signal)) return
         writer.execute {
@@ -139,6 +145,8 @@ internal class PeerWire(
     // Keep the socket open for the full grace period after a successful STOP.
     // Closing immediately with uploads still in flight can cause a TCP reset
     // before the peer reads the control. A stuck writer cannot delay the timer.
+    // 发出 STOP 后等宽限期结束再关闭套接字。写入阻塞不能拖延计时器。
+    // 若上传仍在进行，立即关闭可能导致对端读到控制信号前 TCP 就已重置。
     @Synchronized fun requestStop() {
         if (state != State.OPEN) return
         state = State.STOPPING
@@ -148,6 +156,7 @@ internal class PeerWire(
                 synchronized(writeLock) { if (state == State.STOPPING) output.write(STOP) }
             } catch (_: IOException) {
                 // The peer may already have left.
+                // 对端可能已经断开。
                 finishStop()
             }
         }

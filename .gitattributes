@@ -2,4 +2,5 @@
 *.bat text eol=crlf
 *.jar binary
 # Preserve the exact upstream license used by the migration manifest.
+# 保留迁移清单所对应的上游许可证原文及换行符。
 upstream/LICENSE.gnirehtet -text whitespace=-blank-at-eof

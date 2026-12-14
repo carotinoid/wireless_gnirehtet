@@ -23,6 +23,8 @@ class LinkService : VpnService() {
     private val accepting get() = host && fixed
     // A's allowance id lasts until "stop allowing". B pins it only after a
     // successful enhanced handshake AND VPN start. Never persist or advertise it.
+    // A 点击“停止允许连接”时，连接许可 ID 失效。此 ID 不得持久化或广播。
+    // B 只有在增强握手成功且 VPN 启动后才锁定该 ID。
     private var window: Long? = null
     private val resumable get() = !host && fixed && window != null
     private var secret: String? = null
@@ -90,6 +92,7 @@ class LinkService : VpnService() {
                 if (host && active && link?.enhanced == true) {
                     // Send outside the main thread and bound the grace period
                     // even when a stalled TCP write already owns the socket.
+                    // 在主线程外发送。即使 TCP 写入阻塞并占用套接字，也要限制等待时间。
                     stopping = true
                     transfer?.requestStop()
                     main.postDelayed(stop, 300)
@@ -126,6 +129,7 @@ class LinkService : VpnService() {
                 window = SecureRandom().nextLong()
             } else {
                 // Freeze the selection across discovery retries for this B session.
+                // B 在本次会话中重试发现时沿用同一组 DNS 设置。
                 val addresses = DnsSettings.load(getSharedPreferences("choices", MODE_PRIVATE)).servers()
                 if (addresses == null) {
                     finish(Fault.DNS_CONFIG.message, Fault.DNS_CONFIG.diagnostic(false))
@@ -188,6 +192,7 @@ class LinkService : VpnService() {
             if (resumable) {
                 // Each new scan has its own deadline. A silent publisher cannot
                 // leave discovery stuck forever, even if Android sends no error.
+                // 每次扫描都单独设置超时，避免发布端无响应且 Android 未报错时一直等待。
                 main.postDelayed(timeout, SETUP_TIMEOUT)
                 Link.show(R.string.recovering, false, diagnostic = getString(
                     R.string.recovery_attempt, retries.coerceAtLeast(1), lastIssue.orEmpty()), fixed = true)
@@ -200,6 +205,7 @@ class LinkService : VpnService() {
                 progress = {
                     if (current(attempt)) {
                         // No idle time limit for A. Bound setup once B is selected.
+                        // A 可无限期等待。选定 B 后才开始计时。
                         if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
                         if (!resumable) Link.show(R.string.connecting, host, fixed = fixed)
                     }
@@ -209,6 +215,7 @@ class LinkService : VpnService() {
                         if (resumable) disconnected(Fault.DATA_UNAVAILABLE)
                         else {
                             // Before first connection, keep the original deadline.
+                            // 首次连接成功前沿用原定的超时时间。
                             generation++
                             link?.close()
                             link = null
@@ -221,6 +228,7 @@ class LinkService : VpnService() {
                         val enhanced = link?.enhanced == true
                         if (resumable && !enhanced) {
                             // Never silently drop the pinned allowance on a retry.
+                            // 重试时始终校验已锁定的连接许可 ID。
                             finish(Fault.WINDOW_CHANGED.message, Fault.WINDOW_CHANGED.diagnostic(false))
                         } else {
                             val task = newTransfer(attempt, network, enhanced)
@@ -262,6 +270,7 @@ class LinkService : VpnService() {
             } },
             failure = { fault, error -> main.post {
                 // Both IO workers may fail when one peer disconnects.
+                // 一端断开时，两个 I/O 工作线程都可能报错。
                 if (current(attempt)) disconnected(fault, error)
             } }
         )
@@ -272,6 +281,7 @@ class LinkService : VpnService() {
         if (resumable) {
             // The VPN outlives each Aware network. Don't report recovery if
             // Android rejected the new bearer or revoked the user's VPN grant.
+            // VPN 可跨 Aware 网络保留。若 Android 拒绝新网络或撤销 VPN 授权，不得报告恢复成功。
             try {
                 if (!setUnderlyingNetworks(arrayOf(network))) {
                     if (prepare(this) != null) finish(R.string.vpn_permission)
@@ -316,6 +326,7 @@ class LinkService : VpnService() {
 
     // Keep the foreground allowance or the receiver VPN alive. A network
     // callback normally wakes us, with a slow fallback for missed broadcasts.
+    // 保持提供端的前台连接许可或接收端的 VPN。通常由网络回调唤醒，另以较长间隔重试，以防错过广播。
     private fun pauseUntil(reason: Int) {
         if (waitingFor == reason) return
         if (active && resumable) {
@@ -399,6 +410,7 @@ class LinkService : VpnService() {
         if (running && resumable && active) {
             // Keep the TUN default route, discarding packets while offline.
             // An empty array explicitly reports no current underlying network.
+            // 保留 TUN 默认路由，离线时丢弃数据包。传入空数组明确表示当前没有底层网络。
             runCatching { setUnderlyingNetworks(emptyArray()) }
             updateNotification(recovering = true)
         }
