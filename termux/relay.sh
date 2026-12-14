@@ -12,6 +12,17 @@ fi
 cd "$dir/arm64"
 sha256sum -c SHA256SUMS
 chmod 700 gnirehtet
+if [[ $# -eq 1 && ( $1 == --timer || $1 == --set-pin ) ]]; then
+    if ! command -v python3 >/dev/null; then
+        echo 'For timed sharing, install Python in Termux. / 定时共享需要在 Termux 中安装 Python。' >&2
+        echo 'pkg install python' >&2
+        exit 1
+    fi
+    exec python3 -I "$dir/timed_relay.py" "$1"
+elif [[ $# -gt 0 ]]; then
+    echo 'Usage / 用法 · bash relay.sh [--timer | --set-pin]' >&2
+    exit 1
+fi
 echo 'Starting relay. In WGNI Aware, tap Start sharing or Allow connections. Press Ctrl+C to stop the relay.'
 echo '正在启动中继程序。请在 WGNI Aware 中点按“开始共享”或“允许连接”。按 Ctrl+C 停止中继程序。'
 # The upstream process logs every destination at info level. Do not record that traffic.

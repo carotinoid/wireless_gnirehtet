@@ -1,10 +1,10 @@
-# WGNI Aware 0.4.2
+# WGNI Aware 0.4.4
 
 [English](#english) · [简体中文](#简体中文) · [Build from source / 从源码构建](#build)
 
-Share device A’s LTE or 5G connection with device B over an encrypted Wi-Fi Aware link.
+Share device A’s LTE or 5G connection with device B over an encrypted Wi-Fi Aware link. Set a [sharing timer](#sharing-timer) on A to stop sharing and shut down the Termux relay automatically.
 
-通过加密的 Wi-Fi Aware 直连，让设备 B 使用设备 A 的 LTE 或 5G 网络上网。
+通过加密的 Wi-Fi Aware 直连，让设备 B 使用设备 A 的 LTE 或 5G 网络上网。在 A 上设置[共享计时器](#共享计时器)，即可在到期时自动结束共享并停止 Termux 中继。
 
 ```mermaid
 flowchart LR
@@ -21,32 +21,35 @@ Both devices need **Android 11 or later** and **Wi-Fi Aware** support. Leave Wi-
 
 | Device | What to install | What it does |
 | --- | --- | --- |
-| **A · Provider** | WGNI Aware 0.4.2 APK, [Termux](https://f-droid.org/packages/com.termux/) and the relay in `wgni-aware-0.4.2.zip` | Opens connections through the relay using A’s mobile data. Requires 64-bit ARM. Check that `uname -m` in Termux prints `aarch64`. |
+| **A · Provider** | WGNI Aware 0.4.4 APK, [Termux](https://f-droid.org/packages/com.termux/) and the relay in `wgni-aware-0.4.4.zip` | Opens connections through the relay using A’s mobile data. Requires 64-bit ARM. Check that `uname -m` in Termux prints `aarch64`. |
 | **B · Receiver** | The same APK as A | Sends IPv4 TCP and UDP traffic to A through a local Android VPN. |
 
 **Share codes only with trusted devices.** B can reach private and carrier-grade NAT (CGNAT) destinations on any TCP or UDP port accessible to A’s relay. Internet traffic uses A’s mobile data.
 
 ### Install or update
 
-**Upgrading from 0.2.0–0.4.1 or the 0.5.0 preview?** Disconnect B and stop sharing on A. Install the 0.4.2 APK signed with the same key over the existing app on both devices. Keep the existing relay, saved codes and DNS settings. For 0.1.0, follow the [migration guide](docs/clean-install.md#english) first.
+**Upgrading from 0.2.0–0.4.3 or the 0.5.0 preview?** Disconnect B and stop sharing on A. Install the 0.4.4 APK signed with the same key over the existing app on both devices. Saved codes and DNS settings carry over. The regular relay still works. For `--timer`, follow steps 2 and 3 to install the matching 0.4.4 ZIP on A, even if you used the 0.4.3 timer. For 0.1.0, follow the [migration guide](docs/clean-install.md#english) first.
 
-1. Install the same `WGNI-Aware-0.4.2-release.apk` or [locally built](#build) `WGNI-Aware-0.4.2-debug.apk` on both devices. The relay ZIP includes the matching APK. GitHub’s **Code → Download ZIP** contains only source files.
-2. On A, install Termux, save `wgni-aware-0.4.2.zip` in Downloads and run this command in Termux. Grant file access when prompted.
+1. Install the same `WGNI-Aware-0.4.4-release.apk` or [locally built](#build) `WGNI-Aware-0.4.4-debug.apk` on both devices. The relay ZIP includes the matching APK. GitHub’s **Code → Download ZIP** contains only source files.
+2. On A, install Termux, save `wgni-aware-0.4.4.zip` in Downloads and run this command in Termux. Grant file access when prompted.
 
    ```sh
    test -d "$HOME/storage/downloads" || termux-setup-storage
    ```
 
-3. Extract the ZIP into the Termux home directory on A and start the relay there. Running it from shared storage can cause permission errors.
+3. Extract the ZIP into the Termux home directory on A. Running it from shared storage can cause permission errors.
 
    ```sh
    pkg install unzip
    cd "$HOME"
-   unzip -n "$HOME/storage/downloads/wgni-aware-0.4.2.zip"
-   bash "$HOME/wgni-0.4.2/relay.sh"
+   unzip -n "$HOME/storage/downloads/wgni-aware-0.4.4.zip"
    ```
 
-Leave Termux open after `gnirehtet: OK` and **Starting relay** appear. The prompt returns when the relay stops. Run only one instance.
+4. To control the timer during a session, go to [Sharing timer](#sharing-timer) after you configure both devices and save a fixed code. For all other sessions, run the following command once and leave Termux open after `gnirehtet: OK` and **Starting relay** appear.
+
+   ```sh
+   bash "$HOME/wgni-0.4.4/relay.sh"
+   ```
 
 ### Connect the devices
 
@@ -64,9 +67,37 @@ Grant **Nearby devices** access on Android 13 and later. On Android 11 and 12, g
 
 1. On A, select **Fixed code → Set code → Generate → Save**. Tap **Show** to read the code. You can also enter 16 letters or digits from A–Z and 0–9. The app ignores spaces and letter case.
 2. On B, select **Fixed code → Set code**. Enter the same code and tap **Save**. Android Keystore protects the key used to encrypt each role’s code with AES-GCM.
-3. With the relay running, tap **Allow connections** on A. A waits without an idle timeout and accepts one receiver at a time. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout.
+3. To control the timer, follow [Sharing timer](#sharing-timer). For the regular relay, leave **Use Termux relay with --timer** unchecked and tap **Allow connections** on A. By default A waits indefinitely and accepts one receiver at a time.
+4. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout.
 
 To revoke a shared code, tap **Stop allowing → Change** on A and save a new code. Update only trusted receivers. **Delete** clears the code for the selected role on the current device.
+
+#### Sharing timer
+
+Use the 0.4.4 app and [matching ZIP](#install-or-update) on **A**. Save the same [fixed code](#fixed-code) on A and B. Launching the relay with `--timer` lets you start, change or cancel a countdown during sharing. You can also start with no time limit.
+
+1. Stop any previous relay in Termux on A with **Ctrl+C**. Install Python once with `pkg install python`.
+2. Run this command before each session and leave Termux open.
+
+   ```sh
+   bash "$HOME/wgni-0.4.4/relay.sh" --timer
+   ```
+
+3. The first time, choose an **8-digit Relay PIN** and enter it twice in Termux. The digits stay hidden as you type. Keep this PIN on A. B uses only the 16-character fixed code.
+4. On A, select **A · Provider → Fixed code → Use Termux relay with --timer**. Enter the PIN in **Relay PIN** once. The app saves it encrypted. Next time, leave the field blank to reuse it.
+5. Enable **Sharing timer** and enter **1–1440** whole minutes, or clear the checkbox for unlimited sharing. Tap **Allow connections**. When enabling a timer on Android 12 or later, grant **Alarms & reminders** access if prompted, then return and retry. If pairing times out after five minutes or fails five times, rerun the command with the same PIN.
+6. Check the countdown or **Timer off** on A. Tap **Connect** on B.
+
+| While A is allowing connections | Result |
+| --- | --- |
+| Enter minutes and tap **Apply new time** | Replace the remaining time, counting from now. Setting 30 minutes at 09:20 moves the end to 09:50. |
+| Tap **Turn off timer** | Cancel automatic shutdown. Sharing and the relay continue without a deadline. |
+| Enter minutes and tap **Start timer** | Enable a new countdown on the same connection. |
+| Tap **Stop allowing** or let the timer expire | End sharing and exit the relay script, leaving other Termux sessions open. |
+
+Make changes before expiry and wait for the updated status on A. Standby, screen-off time and reconnection attempts all count. If notifications are enabled, the countdown also appears in the notification. If B missed the stop signal while out of range, tap **Disconnect** on B.
+
+**Change or reset the PIN.** Stop sharing. In Termux run `bash "$HOME/wgni-0.4.4/relay.sh" --set-pin` and enter the new PIN twice. Run `--timer` again and type the new PIN in the app to replace the saved one. **Forget PIN in app** clears only the app’s copy. It leaves the Termux PIN and the fixed code intact.
 
 #### DNS settings
 
@@ -76,14 +107,14 @@ If B shows **DNS response delayed**, eight seconds have passed without a reply t
 
 ### Stop and reconnect
 
-- **End sharing.** In one-time mode, tap **Disconnect**. In fixed mode, tap **Stop allowing** on A. Press **Ctrl+C** in Termux on A to stop the relay.
+- **End sharing.** In one-time mode, tap **Disconnect**. In fixed mode, tap **Stop allowing** on A. If you started the regular relay without `--timer`, also press **Ctrl+C** in Termux on A to stop the relay.
 - **Pause only B.** In fixed mode, tap **Disconnect** on B. A returns to standby. Tap **Connect** on B when you want to resume.
-- **Recover a dropped connection.** With 0.4.2 on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption in fixed mode, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network. One-time mode requires a new code.
-- **Restart the relay.** Run `bash "$HOME/wgni-0.4.2/relay.sh"` on A, or use the original installation directory if you kept an older relay.
+- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption in fixed mode, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network. One-time mode requires a new code.
+- **Restart the regular relay.** Run `bash "$HOME/wgni-0.4.4/relay.sh"` on A, or use the original installation directory if you kept an older relay.
 
 ### Troubleshooting
 
-Check the diagnostic line on **both devices** before retrying. Keep the pairing code private. The [test checklist](docs/aware-test.md#english) covers all diagnostics and the [protocol guide](docs/how-it-works.md#english) explains how sessions recover.
+Check the diagnostic line on **both devices** before retrying. Keep the pairing code and Relay PIN private. If the app loses contact with the `--timer` relay, sharing ends. Run the [timer command](#sharing-timer) again and reuse your PIN. The [test checklist](docs/aware-test.md#english) covers all diagnostics and the [protocol guide](docs/how-it-works.md#english) explains how sessions recover.
 
 | Diagnostic | What to check |
 | --- | --- |
@@ -101,32 +132,35 @@ Check the diagnostic line on **both devices** before retrying. Keep the pairing 
 
 | 设备 | 需要安装的内容 | 用途 |
 | --- | --- | --- |
-| **A · 提供端** | WGNI Aware 0.4.2 APK、[Termux](https://f-droid.org/packages/com.termux/) 和 `wgni-aware-0.4.2.zip` 中的中继程序 | 通过中继程序使用 A 的移动数据上网。A 需要 64 位 ARM 架构，在 Termux 中运行 `uname -m` 应显示 `aarch64`。 |
+| **A · 提供端** | WGNI Aware 0.4.4 APK、[Termux](https://f-droid.org/packages/com.termux/) 和 `wgni-aware-0.4.4.zip` 中的中继程序 | 通过中继程序使用 A 的移动数据上网。A 需要 64 位 ARM 架构，在 Termux 中运行 `uname -m` 应显示 `aarch64`。 |
 | **B · 接收端** | 与 A 相同的 APK | 通过 Android 本地 VPN 将 IPv4 TCP 和 UDP 流量发送到 A。 |
 
 **请只与可信设备共享代码。** B 可以访问 A 的中继程序能访问的私有网络和运营商级 NAT（CGNAT）地址，支持所有 TCP 和 UDP 端口。上网会消耗 A 的移动数据流量。
 
 ### 安装或更新
 
-**如果已安装 0.2.0 至 0.4.1 版或 0.5.0 预览版**，请先在 B 上断开连接，在 A 上停止共享，再在两台设备上用签名相同的 0.4.2 APK 覆盖安装。原来的中继程序、已保存的代码和 DNS 设置均可保留。使用 0.1.0 版的用户请先阅读[迁移指南](docs/clean-install.md#简体中文)。
+**如果已安装 0.2.0 至 0.4.3 版或 0.5.0 预览版**，请先在 B 上断开连接，在 A 上停止共享，再在两台设备上用签名相同的 0.4.4 APK 覆盖安装。已保存的代码和 DNS 设置会保留。普通中继仍可使用。要使用 `--timer`，请按下面的第 2、3 步在 A 上安装配套的 0.4.4 版 ZIP，即使之前已使用 0.4.3 版计时器也需更新。使用 0.1.0 版的用户请先阅读[迁移指南](docs/clean-install.md#简体中文)。
 
-1. 在两台设备上安装相同的 `WGNI-Aware-0.4.2-release.apk` 或[自行构建](#build)的 `WGNI-Aware-0.4.2-debug.apk`。中继压缩包内也有对应的 APK。GitHub 的 **Code → Download ZIP** 只包含源码。
-2. 在 A 上安装 Termux，将 `wgni-aware-0.4.2.zip` 保存到下载目录。在 Termux 中运行以下命令，并按提示授予文件访问权限。
+1. 在两台设备上安装相同的 `WGNI-Aware-0.4.4-release.apk` 或[自行构建](#build)的 `WGNI-Aware-0.4.4-debug.apk`。中继压缩包内也有对应的 APK。GitHub 的 **Code → Download ZIP** 只包含源码。
+2. 在 A 上安装 Termux，将 `wgni-aware-0.4.4.zip` 保存到下载目录。在 Termux 中运行以下命令，并按提示授予文件访问权限。
 
    ```sh
    test -d "$HOME/storage/downloads" || termux-setup-storage
    ```
 
-3. 在 A 的 Termux 主目录中解压并启动中继程序。直接从共享存储运行可能会遇到权限错误。
+3. 将 ZIP 解压到 A 的 Termux 主目录。直接从共享存储运行可能会遇到权限错误。
 
    ```sh
    pkg install unzip
    cd "$HOME"
-   unzip -n "$HOME/storage/downloads/wgni-aware-0.4.2.zip"
-   bash "$HOME/wgni-0.4.2/relay.sh"
+   unzip -n "$HOME/storage/downloads/wgni-aware-0.4.4.zip"
    ```
 
-看到 `gnirehtet: OK` 和 **正在启动中继程序** 后，请保持 Termux 运行。中继程序停止后才会重新显示命令提示符。请只启动一个实例。
+4. 如需在共享期间调整计时器，请先设置两台设备并保存固定代码，再按[共享计时器](#共享计时器)的步骤操作。其他情况下，只需运行一次以下命令。看到 `gnirehtet: OK` 和 **正在启动中继程序** 后，请保持 Termux 运行。
+
+   ```sh
+   bash "$HOME/wgni-0.4.4/relay.sh"
+   ```
 
 ### 连接设备
 
@@ -144,9 +178,37 @@ Android 13 及以上版本需要授予 **附近的设备** 权限。Android 11 �
 
 1. 在 A 上依次选择 **固定代码 → 设置代码 → 随机生成 → 保存**，再点按 **查看** 读取代码。也可以手动输入由 A–Z 和 0–9 组成的 16 位代码。输入时不区分大小写，空格会被忽略。
 2. 在 B 上选择 **固定代码 → 设置代码**，输入相同代码后点按 **保存**。应用使用 Android Keystore 保护的密钥，通过 AES-GCM 分别加密各角色的代码。
-3. 确认中继程序正在运行，在 A 上点按 **允许连接**。A 可以一直待机，每次只接受一台设备连接。在 B 上点按 **连接**，按提示批准 VPN 请求并打开一个新的 HTTPS 网页。首次连接的超时时间为两分钟。
+3. 如需控制计时器，请按[共享计时器](#共享计时器)的步骤操作。使用普通中继程序时，无需勾选 **使用带 --timer 参数的 Termux 中继**，直接在 A 上点按 **允许连接**。默认情况下，A 可以一直待机，每次只接受一台设备连接。
+4. 在 B 上点按 **连接**，按提示批准 VPN 请求并打开一个新的 HTTPS 网页。首次连接的超时时间为两分钟。
 
 如需撤销已共享的代码，请在 A 上依次点按 **停止允许连接 → 修改**，保存新代码，并仅在可信的接收端更新代码。**删除** 只会清除当前设备上所选角色的代码。
+
+#### 共享计时器
+
+在 **A** 上使用 0.4.4 版应用及[配套的 ZIP](#安装或更新)，在 A 和 B 上保存相同的[固定代码](#固定代码)。使用 `--timer` 启动中继后，既可以不限时开始共享，也可以在共享期间启动、调整或关闭计时器。
+
+1. 在 A 的 Termux 中按 **Ctrl+C** 停止之前的中继。首次使用时，运行 `pkg install python` 安装 Python。
+2. 每次共享前运行以下命令并保持 Termux 开启。
+
+   ```sh
+   bash "$HOME/wgni-0.4.4/relay.sh" --timer
+   ```
+
+3. 首次运行时，请在 Termux 中设置 **8 位中继 PIN 码**，连续输入两次。输入时屏幕不会显示数字。PIN 码仅在 A 上使用，B 只需使用 16 位固定代码。
+4. 在 A 上选择 **A · 提供端 → 固定代码 → 使用带 --timer 参数的 Termux 中继**。在 **中继 PIN 码** 中输入一次，应用会加密保存。下次留空即可使用已保存的 PIN 码。
+5. 勾选 **共享计时器** 并输入 **1 至 1440** 之间的整数分钟数，或取消勾选以不限时共享。点按 **允许连接**。在 Android 12 及以上版本中启用计时器时，如有提示，请授予 **闹钟和提醒** 权限，然后返回重试。如果等待配对超过 5 分钟或验证失败 5 次，请重新运行命令，PIN 码保持不变。
+6. 在 A 上确认倒计时或 **计时器已关闭** 状态，再在 B 上点按 **连接**。
+
+| A 允许连接期间的操作 | 结果 |
+| --- | --- |
+| 输入分钟数并点按 **应用新时长** | 从现在起重新计时。例如，在 09:20 设置 30 分钟，共享将在 09:50 结束。 |
+| 点按 **关闭计时器** | 取消自动结束，共享和中继继续运行，不限时长。 |
+| 输入分钟数并点按 **启动计时器** | 保持当前连接，开始新的倒计时。 |
+| 点按 **停止允许连接** 或等待计时结束 | 结束共享并退出中继脚本，其他 Termux 会话不受影响。 |
+
+请在到期前完成更改并确认 A 上的状态已更新。待机、熄屏和重连所用的时间都算在内。如果已开启通知，通知中也会显示倒计时。如果 B 在范围外错过了停止信号，请在 B 上点按 **断开连接**。
+
+**修改或重设 PIN 码。** 先停止共享。在 Termux 中运行 `bash "$HOME/wgni-0.4.4/relay.sh" --set-pin` 并输入两次新 PIN 码。再次运行 `--timer`，在应用中输入新 PIN 码以替换旧值。**删除应用中保存的 PIN 码** 只会清除应用中的副本，Termux 中的 PIN 码和固定代码保持不变。
 
 #### DNS 设置
 
@@ -156,14 +218,14 @@ Android 13 及以上版本需要授予 **附近的设备** 权限。Android 11 �
 
 ### 停止共享与重新连接
 
-- **结束共享。** 使用一次性代码时，点按 **断开连接**。使用固定代码时，在 A 上点按 **停止允许连接**。最后在 A 的 Termux 中按 **Ctrl+C** 停止中继程序。
+- **结束共享。** 使用一次性代码时，点按 **断开连接**。使用固定代码时，在 A 上点按 **停止允许连接**。如果启动普通中继时未使用 `--timer`，还需在 A 的 Termux 中按 **Ctrl+C** 停止中继程序。
 - **仅暂停 B 的连接。** 使用固定代码时，在 B 上点按 **断开连接**。A 会恢复待机。需要再次上网时，在 B 上点按 **连接**。
-- **恢复意外中断的连接。** 两台设备都运行 0.4.2 版时，WGNI 会通过 `PING` 和 `PONG` 检查空闲链路。使用固定代码时，如果连接意外中断，B 会保留 VPN 和 DNS 设置并尝试恢复原会话。如需使用 B 自己的网络，请点按 **断开连接**。使用一次性代码时，需要用新代码重新连接。
-- **重启中继程序。** 在 A 上运行 `bash "$HOME/wgni-0.4.2/relay.sh"`。如果保留了旧版中继程序，请从原安装目录启动。
+- **恢复意外中断的连接。** 两台设备都运行 0.4.2 或更高版本时，WGNI 会通过 `PING` 和 `PONG` 检查空闲链路。使用固定代码时，如果连接意外中断，B 会保留 VPN 和 DNS 设置并尝试恢复原会话。如需使用 B 自己的网络，请点按 **断开连接**。使用一次性代码时，需要用新代码重新连接。
+- **重启普通中继程序。** 在 A 上运行 `bash "$HOME/wgni-0.4.4/relay.sh"`。如果保留了旧版中继程序，请从原安装目录启动。
 
 ### 故障排查
 
-重试前请查看 **两台设备** 上的诊断信息，并妥善保管连接代码。[真机测试清单](docs/aware-test.md#简体中文)列出了所有诊断代码，[工作原理](docs/how-it-works.md#简体中文)介绍了会话恢复过程。
+重试前请查看 **两台设备** 上的诊断信息，并妥善保管连接代码和中继 PIN 码。应用与 `--timer` 中继失去联系时，共享也会结束。请再次运行[定时共享命令](#共享计时器)并使用原 PIN 码。[真机测试清单](docs/aware-test.md#简体中文)列出了所有诊断代码，[工作原理](docs/how-it-works.md#简体中文)介绍了会话恢复过程。
 
 | 诊断代码 | 检查方法 |
 | --- | --- |
@@ -188,14 +250,14 @@ rustup toolchain install 1.85.1
 export RUSTUP_TOOLCHAIN=1.85.1
 rustup target add aarch64-linux-android
 bash scripts/package.sh
-(cd dist && sha256sum -c SHA256SUMS-0.4.2)
+(cd dist && sha256sum -c SHA256SUMS-0.4.4)
 ```
 
 | Output / 构建产物 | Use / 用途 |
 | --- | --- |
-| `dist/WGNI-Aware-0.4.2-debug.apk` | Install on both devices / 在两台设备上安装 |
-| `dist/wgni-aware-0.4.2.zip` | Relay for A, APK, guides and licenses / 供 A 使用的中继程序、APK、指南和许可证 |
-| `dist/SHA256SUMS-0.4.2` | SHA-256 checksums for both files / 两个文件的 SHA-256 校验值 |
+| `dist/WGNI-Aware-0.4.4-debug.apk` | Install on both devices / 在两台设备上安装 |
+| `dist/wgni-aware-0.4.4.zip` | Relay for A, APK, guides and licenses / 供 A 使用的中继程序、APK、指南和许可证 |
+| `dist/SHA256SUMS-0.4.4` | SHA-256 checksums for both files / 两个文件的 SHA-256 校验值 |
 
 The package script signs the APK with a local debug key. Keep the same key for in-place updates. To build just the debug APK, run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) in GitHub Actions and download the `wgni-aware-apk` artifact.
 

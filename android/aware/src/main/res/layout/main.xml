@@ -51,6 +51,7 @@
                         android:textColor="#9D3434"/>
                 </LinearLayout>
             </LinearLayout>
+            <include layout="@layout/timer_controls"/>
             <LinearLayout android:id="@+id/dns_controls" android:visibility="gone"
                 android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="12dp"
                 android:layout_width="match_parent" android:layout_height="wrap_content">

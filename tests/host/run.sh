@@ -11,3 +11,4 @@ if [[ -z ${GNIREHTET_LINUX:-} ]]; then
 fi
 python3 relay_smoke.py
 python3 test_cleanup.py
+python3 test_timed_relay.py

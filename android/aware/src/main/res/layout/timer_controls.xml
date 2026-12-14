@@ -1,0 +1,40 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/timer_controls" android:orientation="vertical" android:visibility="gone"
+    android:layout_width="match_parent" android:layout_height="wrap_content">
+    <CheckBox android:id="@+id/timer_managed" android:text="@string/timer_managed"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"/>
+    <LinearLayout android:id="@+id/timer_fields" android:orientation="vertical" android:visibility="gone"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:importantForAutofill="noExcludeDescendants">
+        <LinearLayout android:id="@+id/timer_setup_fields" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView style="@style/Body" android:text="@string/timer_setup"/>
+            <TextView style="@style/Label" android:text="@string/timer_command" android:layout_marginTop="4dp"
+                android:fontFamily="monospace" android:textIsSelectable="true"/>
+            <TextView style="@style/Label" android:text="@string/timer_pin_label"
+                android:layout_marginTop="12dp"/>
+            <EditText android:id="@+id/timer_pin" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:singleLine="true"
+                android:inputType="numberPassword" android:saveEnabled="false" android:importantForAutofill="no"
+                android:hint="@string/timer_pin_hint"/>
+            <Button android:id="@+id/timer_forget" style="?android:attr/borderlessButtonStyle"
+                android:text="@string/timer_forget" android:textAllCaps="false" android:textColor="#006C5D"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:visibility="gone"/>
+            <CheckBox android:id="@+id/timer_enabled" android:text="@string/timer_label" android:checked="true"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/timer_status" style="@style/Body" android:visibility="gone"/>
+        <LinearLayout android:id="@+id/timer_duration_fields" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView style="@style/Label" android:text="@string/timer_duration" android:layout_marginTop="8dp"/>
+            <EditText android:id="@+id/timer_minutes" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="48dp" android:singleLine="true"
+                android:inputType="number" android:hint="@string/timer_range" android:imeOptions="actionDone"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/timer_actions" android:orientation="horizontal" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:id="@+id/timer_apply" style="@style/CodeButton" android:text="@string/timer_apply"/>
+            <Button android:id="@+id/timer_disable" style="@style/CodeButton" android:text="@string/timer_disable"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

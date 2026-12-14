@@ -44,6 +44,9 @@ internal object Link {
         private set
     var activeSince: Long? = null
         private set
+    var deadlineMs: Long? = null
+    var changeTimer: ((Int) -> Unit)? = null
+    var timerPending = false
     var lastResponse: (() -> Long?)? = null
     var listener: (() -> Unit)? = null
 
@@ -66,6 +69,11 @@ internal object Link {
 
     fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null, fixed: Boolean = false) {
         val active = host != null && (status == R.string.active || status == R.string.dns_delay)
+        if (host != true || !fixed) {
+            deadlineMs = null
+            changeTimer = null
+            timerPending = false
+        }
         if (host == null || host != provider) {
             recoveries = 0
             recoveryReason = null
@@ -96,6 +104,7 @@ class MainActivity : Activity() {
     private val options by lazy { getSharedPreferences("choices", MODE_PRIVATE) }
     private val dns by lazy { DnsDialog(this, options) }
     private lateinit var codes: FixedCodes
+    private lateinit var timer: TimerControls
     private val dialogs by lazy { CodeDialogs(this, codes) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
@@ -119,6 +128,7 @@ class MainActivity : Activity() {
             insets
         }
         codes = FixedCodes(this)
+        timer = TimerControls(this, { codes }, ::render)
         roles.check(if (options.getBoolean("host", true)) R.id.provider else R.id.receiver)
         modes.check(if (options.getBoolean("fixed", false)) R.id.fixed else R.id.once)
         val selection = RadioGroup.OnCheckedChangeListener { _, _ ->
@@ -186,6 +196,7 @@ class MainActivity : Activity() {
     private fun launch() {
         val intent = Intent(this, LinkService::class.java)
             .putExtra("host", host).putExtra("fixed", fixed)
+        if (host && fixed && timer.selected && !timer.prepare(intent)) return
         if (!fixed) {
             val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
             if (secret == null) {
@@ -196,6 +207,7 @@ class MainActivity : Activity() {
         }
         try {
             startForegroundService(intent)
+            timer.clearPin()
             input.text.clear()
         } catch (_: RuntimeException) {
             Link.show(R.string.failed)
@@ -217,6 +229,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         resumed = false
         timing.removeCallbacks(tick)
+        timer.dismiss()
         dialogs.dismiss()
         dns.dismiss()
         super.onPause()
@@ -231,17 +244,30 @@ class MainActivity : Activity() {
     private fun renderTiming() {
         timing.removeCallbacks(tick)
         val since = Link.activeSince
-        if (!resumed || since == null) {
+        val deadline = Link.deadlineMs
+        if (!resumed || (since == null && deadline == null)) {
             timing.visibility = View.GONE
             timing.text = ""
             return
         }
-        val elapsed = DateUtils.formatElapsedTime((SystemClock.elapsedRealtime() - since) / 1000)
-        val age = Link.lastResponse?.invoke()
-        timing.text = if (age == null) getString(R.string.link_duration, elapsed)
+        val now = SystemClock.elapsedRealtime()
+        val connection = since?.let {
+            val elapsed = DateUtils.formatElapsedTime((now - it) / 1000)
+            val age = Link.lastResponse?.invoke()
+            if (age == null) getString(R.string.link_duration, elapsed)
             else getString(R.string.link_response, elapsed, age.coerceAtLeast(0) / 1000)
+        }
+        val countdown = deadline?.let {
+            val seconds = ((it - now).coerceAtLeast(0) + 999) / 1000
+            getString(R.string.timer_remaining, DateUtils.formatElapsedTime(seconds))
+        }
+        timing.text = listOfNotNull(connection, countdown).joinToString("\n")
         timing.visibility = View.VISIBLE
-        timing.postDelayed(tick, 1000)
+        // Align the next tick with the deadline even after a late UI refresh.
+        // 即使界面刷新延迟，下次刷新也对齐截止时间的整秒边界。
+        val remaining = deadline?.minus(SystemClock.elapsedRealtime())
+        if (remaining == null) timing.postDelayed(tick, 1000)
+        else if (remaining > 0) timing.postDelayed(tick, (remaining - 1) % 1000 + 1)
     }
 
     private fun channel(mhz: Int): String {
@@ -281,6 +307,7 @@ class MainActivity : Activity() {
         for (group in listOf(roles, modes)) {
             for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = !running
         }
+        timer.render(host && fixed, running)
         val saved = fixed && codes.exists(host)
         findViewById<View>(R.id.fixed_controls).visibility = if (fixed) View.VISIBLE else View.GONE
         text(R.id.saved_status).setText(when {
@@ -297,7 +324,8 @@ class MainActivity : Activity() {
         text(R.id.safety).setText(if (fixed) R.string.fixed_notice else R.string.safety)
         val unavailable = if (running) null else awareError()
         val hasDiagnostic = Link.diagnostic != null
-        text(R.id.state).setText(if (hasDiagnostic) Link.message else unavailable ?: Link.message)
+        val showResult = hasDiagnostic || Link.message == R.string.timer_expired || Link.message == R.string.timer_relay_lost
+        text(R.id.state).setText(if (showResult) Link.message else unavailable ?: Link.message)
         renderDetails()
         text(R.id.diagnostic).apply {
             text = Link.diagnostic
@@ -319,7 +347,8 @@ class MainActivity : Activity() {
         text(R.id.help).apply {
             visibility = if (running) View.GONE else View.VISIBLE
             setText(when {
-                hasDiagnostic && unavailable != null -> unavailable
+                showResult && unavailable != null -> unavailable
+                fixed && host && timer.selected -> R.string.timer_help
                 fixed && host -> R.string.fixed_provider_help
                 fixed -> R.string.fixed_receiver_help
                 host -> R.string.provide_help

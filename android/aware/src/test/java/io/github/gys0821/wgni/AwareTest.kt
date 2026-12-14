@@ -1,6 +1,9 @@
 package io.github.gys0821.wgni
 
+import android.app.AlarmManager
 import android.app.AlertDialog
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -13,6 +16,7 @@ import android.net.wifi.aware.PeerHandle
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Binder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -25,8 +29,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.time.Duration
 import javax.crypto.KeyGenerator
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -39,7 +46,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowSystemClock
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowVpnService
 import org.robolectric.shadows.ShadowWifiAwareManager
@@ -230,6 +239,317 @@ class AwareTest {
         main.idleFor(Duration.ofMinutes(3))
         assertNull(Link.provider)
         assertEquals(saved, codes.read(true))
+    }
+
+    private fun timedIntent() = Intent(start).putExtra("fixed", true)
+        .putExtra(ShareTimer.MINUTES, 1)
+
+    private val alarms get() = shadowOf(requireNotNull(app.getSystemService(AlarmManager::class.java)))
+
+    // Robolectric 4.14 has no getter for the scheduled PendingIntent.
+    // Robolectric 4.14 尚未提供读取已设置 PendingIntent 的方法。
+    @Suppress("DEPRECATION")
+    private fun alarmIntent() = shadowOf(alarms.scheduledAlarms.single().operation).savedIntent
+
+    private fun notificationCountsDown(): Boolean {
+        val manager = requireNotNull(app.getSystemService(NotificationManager::class.java))
+        return shadowOf(manager).getNotification(1).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER)
+    }
+
+    private fun withTimedProvider(minutes: Int = 1, block: (LinkService, Socket) -> Unit) {
+        enableProvider()
+        shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        ShadowAlarmManager.setCanScheduleExactAlarms(minutes > 0)
+        codes.savePin("00123456")
+        val saved = PairCode.generate()
+        codes.save(true, saved)
+        ServerSocket(ShareTimer.PORT, 1, InetAddress.getByName("127.0.0.1")).use { listener ->
+            listener.soTimeout = 3000
+            val controller = Robolectric.buildService(LinkService::class.java, timedIntent().putExtra(ShareTimer.MINUTES, minutes)).create()
+            val service = controller.get()
+            ReflectionHelpers.setField(service, "codes", codes)
+            try {
+                val startMs = SystemClock.elapsedRealtime()
+                controller.startCommand(0, 1)
+                assertEquals(R.string.timer_starting, Link.message)
+                assertEquals(if (minutes == 0) null else startMs + minutes * 60_000L, Link.deadlineMs)
+                assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+                listener.accept().use { control ->
+                    control.soTimeout = 3000
+                    assertNull(Link.changeTimer)
+                    assertNull(Link.code)
+                    block(service, control)
+                }
+            } finally {
+                controller.destroy()
+                main.idle()
+            }
+            assertNull(Link.provider)
+            assertNull(Link.deadlineMs)
+            assertTrue(alarms.scheduledAlarms.isEmpty())
+            assertEquals(saved, codes.read(true))
+        }
+    }
+
+    private fun Socket.confirmRelay() {
+        val input = DataInputStream(getInputStream())
+        val hello = ByteArray(36).also(input::readFully)
+        assertEquals("WGT2", hello.decodeToString(0, 4))
+        val challenge = ByteArray(48) { it.toByte() }
+        // Python hashlib.pbkdf2_hmac for PIN 00123456 and salt bytes 0..15.
+        // 使用 Python hashlib.pbkdf2_hmac、PIN 码 00123456 和盐值字节 0 至 15 计算。
+        val key = "a8b1ea7adc54efec27e46b8b430662f61827307cdc3a10883ad465d72cd8e3da"
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key, "HmacSHA256"))
+        val transcript = hello + challenge
+        getOutputStream().write(challenge + mac.doFinal("S".toByteArray() + transcript))
+        val value = ByteArray(8).also(input::readFully)
+        assertEquals(Link.deadlineMs ?: 0L, ByteBuffer.wrap(value).long)
+        val proof = ByteArray(32).also(input::readFully)
+        assertArrayEquals(mac.doFinal("C".toByteArray() + transcript + value), proof)
+        getOutputStream().write(value)
+        awaitState(R.string.fixed_waiting)
+        assertNotNull(Link.changeTimer)
+    }
+
+    private fun Socket.change(minutes: Int) {
+        val previous = Link.deadlineMs
+        val expected = if (minutes == 0) 0L else SystemClock.elapsedRealtime() + minutes * 60_000L
+        requireNotNull(Link.changeTimer)(minutes)
+        assertTrue(Link.timerPending)
+        assertEquals(previous, Link.deadlineMs)
+        assertEquals(expected, DataInputStream(getInputStream()).readLong())
+        DataOutputStream(getOutputStream()).writeLong(expected)
+        repeat(150) {
+            main.idle()
+            if (!Link.timerPending) {
+                assertEquals(expected.takeIf { it > 0 }, Link.deadlineMs)
+                return
+            }
+            Thread.sleep(10)
+        }
+        fail("No timer confirmation / 未收到计时器确认")
+    }
+
+    @Test fun unlimitedRelayCanStartTimerWithoutReconnecting() = withTimedProvider(0) { service, control ->
+        control.confirmRelay()
+        val original = service.path()
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        main.idleFor(Duration.ofMinutes(2))
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        control.change(1)
+        assertSame(original, service.path())
+        main.idleFor(Duration.ofMinutes(1))
+        assertEquals(R.string.timer_expired, Link.message)
+        assertNull(Link.changeTimer)
+        assertEquals(-1, control.getInputStream().read())
+    }
+
+    @Test fun extendDisableAndRestartIgnoreOldAlarms() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        val original = service.path()
+        val first = alarmIntent()
+        main.idleFor(Duration.ofSeconds(45))
+        control.change(3)
+        assertTrue(notificationCountsDown())
+        val extended = alarmIntent()
+        main.idleFor(Duration.ofSeconds(20))
+        service.onStartCommand(first, 0, 2)
+        assertEquals(R.string.fixed_waiting, Link.message)
+        control.change(0)
+        assertFalse(notificationCountsDown())
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        main.idleFor(Duration.ofMinutes(5))
+        service.onStartCommand(extended, 0, 3)
+        assertSame(original, service.path())
+        control.change(10)
+        assertTrue(notificationCountsDown())
+        control.change(1)
+        assertEquals(Link.deadlineMs, alarms.scheduledAlarms.single().triggerAtMs)
+        main.idleFor(Duration.ofMinutes(1))
+        assertEquals(R.string.timer_expired, Link.message)
+        assertNull(Link.changeTimer)
+    }
+
+    @Test fun pendingChangeCannotOutliveOriginalDeadline() = withTimedProvider { _, control ->
+        control.confirmRelay()
+        main.idleFor(Duration.ofSeconds(59))
+        val change = requireNotNull(Link.changeTimer)
+        change(0)
+        assertEquals(0L, DataInputStream(control.getInputStream()).readLong())
+        assertTrue(Link.timerPending)
+        main.idleFor(Duration.ofSeconds(1))
+        change(30)
+        assertNull(Link.changeTimer)
+        assertFalse(Link.timerPending)
+        assertEquals(R.string.timer_expired, Link.message)
+        assertEquals(-1, control.getInputStream().read())
+    }
+
+    @Test fun expiredTimerCannotBeCancelledAfterSleep() = withTimedProvider { _, control ->
+        control.confirmRelay()
+        ShadowSystemClock.simulateDeepSleep(Duration.ofMinutes(1))
+        requireNotNull(Link.changeTimer)(0)
+        assertEquals(R.string.timer_expired, Link.message)
+        assertNull(Link.provider)
+        assertEquals(-1, control.getInputStream().read())
+    }
+
+    @Test fun invalidConfirmationEndsRelayInsteadOfSilentlyDisablingTimer() = withTimedProvider { _, control ->
+        control.confirmRelay()
+        requireNotNull(Link.changeTimer)(10)
+        assertTrue(DataInputStream(control.getInputStream()).readLong() > 0)
+        DataOutputStream(control.getOutputStream()).writeLong(0)
+        awaitState(R.string.timer_relay_lost)
+        assertNull(Link.provider)
+        assertFalse(Link.timerPending)
+        assertEquals(-1, control.getInputStream().read())
+    }
+
+    @Test fun unconfirmedChangesFailClosed() = withTimedProvider { _, control ->
+        control.confirmRelay()
+        requireNotNull(Link.changeTimer)(0)
+        assertEquals(0L, DataInputStream(control.getInputStream()).readLong())
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(R.string.timer_relay_lost, Link.message)
+        assertNull(Link.provider)
+        assertFalse(Link.timerPending)
+        assertEquals(-1, control.getInputStream().read())
+    }
+
+    @Test @Config(sdk = [30, 35])
+    fun timerIncludesStandbyAndRetriesAndCannotReopenSharing() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        val deadline = Link.deadlineMs
+        val alarm = alarms.scheduledAlarms.single()
+        assertEquals(AlarmManager.ELAPSED_REALTIME_WAKEUP, alarm.getType())
+        assertEquals(deadline, alarm.triggerAtMs)
+        assertTrue(alarm.isAllowWhileIdle)
+        assertEquals(0L, alarm.windowLengthMs)
+        val old = service.path()
+        main.idleFor(Duration.ofSeconds(45))
+        service.activate()
+        old.lost(Fault.DATA_LOST)
+        assertEquals(R.string.fixed_restarting, Link.message)
+        enableAware()
+        main.idleFor(Duration.ofSeconds(14))
+        assertEquals(R.string.fixed_waiting, Link.message)
+        assertEquals(deadline, Link.deadlineMs)
+        assertNotSame(old, service.path())
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(-1, control.getInputStream().read())
+        assertTrue(shadowOf(service).isStoppedBySelf)
+        assertEquals(R.string.timer_expired, Link.message)
+        assertNull(Link.provider)
+        old.lost(Fault.DATA_LOST)
+        main.idleFor(Duration.ofMinutes(3))
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+    }
+
+    @Test fun alarmExpiresDuringDeepSleepWithoutWaitingForUptime() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        val expiry = alarmIntent()
+        assertEquals(ShareTimer.EXPIRE, expiry.action)
+        service.onStartCommand(expiry, 0, 2)
+        assertEquals(R.string.fixed_waiting, Link.message)
+        ShadowSystemClock.simulateDeepSleep(Duration.ofMinutes(1))
+        service.onStartCommand(expiry, 0, 3)
+        assertEquals(R.string.timer_expired, Link.message)
+        assertNull(Link.deadlineMs)
+        assertEquals(-1, control.getInputStream().read())
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+    }
+
+    @Test fun timerStopsConnectedPeerBeforeClosingRelay() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        val local = InetAddress.getByName("::1") as Inet6Address
+        ServerSocket(31416, 1, InetAddress.getByName("127.0.0.1")).use { relay ->
+            relay.soTimeout = 3000
+            val link = service.path()
+            ReflectionHelpers.setField(link, "enhanced", true)
+            val ready = ReflectionHelpers.getField<(Network, Inet6Address, Inet6Address) -> Unit>(link, "ready")
+            ready(network, local, local)
+            connectToProvider(local).use { peer ->
+                peer.soTimeout = 3000
+                val input = DataInputStream(peer.getInputStream())
+                assertEquals(0x57473031, input.readInt())
+                input.readLong()
+                peer.getOutputStream().write(1)
+                relay.accept().use { connection ->
+                    DataOutputStream(connection.getOutputStream()).writeInt(12)
+                    assertEquals(12, input.readInt())
+                    awaitState(R.string.active)
+                    val connected = Link.activeSince
+                    control.change(0)
+                    control.change(1)
+                    assertEquals(connected, Link.activeSince)
+                    assertSame(link, service.path())
+                    main.idleFor(Duration.ofMinutes(1))
+                    assertEquals(3, input.readUnsignedByte())
+                    main.idleFor(Duration.ofMillis(300))
+                    assertEquals(-1, control.getInputStream().read())
+                    assertEquals(R.string.timer_expired, Link.message)
+                    assertTrue(shadowOf(service).isStoppedBySelf)
+                }
+            }
+        }
+    }
+
+    @Test fun manualStopEndsTimedRelayAndCancelsStaleAlarms() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        val old = alarmIntent()
+        service.onStartCommand(Intent(LinkService.STOP), 0, 2)
+        assertEquals(-1, control.getInputStream().read())
+        assertNull(Link.deadlineMs)
+        assertTrue(alarms.scheduledAlarms.isEmpty())
+        enableProvider()
+        service.onStartCommand(Intent(start).putExtra("fixed", true), 0, 3)
+        main.idleFor(Duration.ofMinutes(2))
+        service.onStartCommand(old, 0, 4)
+        assertEquals(R.string.fixed_waiting, Link.message)
+        assertNull(Link.deadlineMs)
+    }
+
+    @Test fun failedRelayHandshakeNeverAdvertises() = withTimedProvider { service, control ->
+        DataInputStream(control.getInputStream()).readFully(ByteArray(36))
+        control.getOutputStream().write(ByteArray(80))
+        assertEquals(-1, control.getInputStream().read())
+        awaitState(R.string.timer_relay_error)
+        assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+        assertNull(Link.provider)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test fun timedRelayExitDuringStandbyStopsSharing() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        control.close()
+        awaitState(R.string.timer_relay_lost)
+        assertNull(Link.provider)
+        assertTrue(shadowOf(service).isStoppedBySelf)
+    }
+
+    @Test fun malformedTimerOrMissingPermissionCannotStartUnlimitedSharing() {
+        enableProvider()
+        codes.save(true, PairCode.generate())
+        ShadowAlarmManager.setCanScheduleExactAlarms(false)
+        for ((intent, expected) in listOf(
+            timedIntent().putExtra(ShareTimer.MINUTES, -1) to R.string.timer_invalid,
+            timedIntent().putExtra(ShareTimer.MINUTES, 1441) to R.string.timer_invalid,
+            timedIntent() to R.string.timer_invalid,
+            timedIntent() to R.string.timer_alarm_error
+        )) {
+            if (expected == R.string.timer_alarm_error) codes.savePin("00123456")
+            val controller = Robolectric.buildService(LinkService::class.java, intent).create()
+            ReflectionHelpers.setField(controller.get(), "codes", codes)
+            controller.startCommand(0, 1)
+            assertEquals(expected, Link.message)
+            assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+            assertNull(Link.provider)
+            assertNull(Link.deadlineMs)
+            assertTrue(alarms.scheduledAlarms.isEmpty())
+            controller.destroy()
+        }
     }
 
     @Test fun providerStopWhileRetryPendingCannotReopenAccess() {

@@ -1,0 +1,179 @@
+package io.github.gys0821.wgni
+
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Handler
+import android.os.SystemClock
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.security.SecureRandom
+import javax.crypto.Mac
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
+
+// One control connection per sharing session. A null deadline keeps the relay
+// running without a timer. Only the main thread changes the alarm and UI state.
+// 每次共享建立一条控制连接。截止时间为空时不计时，中继仍在运行。只有主线程可以更改闹钟和界面状态。
+internal class ShareTimer(
+    private val context: Context,
+    private val main: Handler,
+    minutes: Int,
+    private val onChanged: () -> Unit,
+    private val onStop: (Int) -> Unit
+) : Closeable {
+    private fun deadline(duration: Int) =
+        if (duration == 0) null else SystemClock.elapsedRealtime() + duration * 60_000L
+
+    var deadlineMs = deadline(minutes)
+        private set
+    val expired get() = deadlineMs?.let { SystemClock.elapsedRealtime() >= it } == true
+    private var pending: Long? = null
+    val updating get() = pending != null
+    private val alarms = requireNotNull(context.getSystemService(AlarmManager::class.java))
+    private var alarm: PendingIntent? = null
+    private val expire = Runnable { if (!closed && expired) onStop(R.string.timer_expired) }
+    private val timeout = Runnable { if (!closed && updating) onStop(R.string.timer_relay_lost) }
+    private val control = Socket()
+    private var closed = false
+
+    fun matches(intent: Intent) = expired && intent.getLongExtra(DEADLINE, -1) == deadlineMs
+
+    private fun cancelAlarm() {
+        main.removeCallbacks(expire)
+        alarm?.let {
+            alarms.cancel(it)
+            it.cancel()
+        }
+        alarm = null
+    }
+
+    fun schedule(): Boolean {
+        cancelAlarm()
+        val end = deadlineMs ?: return true
+        if (Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms()) return false
+        val operation = PendingIntent.getService(context, 2,
+            Intent(context, LinkService::class.java).setAction(EXPIRE).putExtra(DEADLINE, end),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT)
+        alarm = operation
+        try {
+            alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, end, operation)
+        } catch (_: SecurityException) {
+            return false
+        }
+        // The handler also covers consecutive short timers when Android limits idle alarms.
+        // 连续使用短计时器时，Android 可能会限制空闲闹钟。设备唤醒时也通过主线程结束共享。
+        main.postDelayed(expire, end - SystemClock.elapsedRealtime())
+        return true
+    }
+
+    private fun authenticate(input: DataInputStream, pin: String, initial: Long) {
+        val output = control.getOutputStream()
+        val hello = "WGT2".toByteArray() + ByteArray(32).also { SecureRandom().nextBytes(it) }
+        output.write(hello)
+        val challenge = ByteArray(48).also(input::readFully)
+        val proof = ByteArray(32).also(input::readFully)
+        val spec = PBEKeySpec(pin.toCharArray(), challenge.copyOf(16), 120_000, 256)
+        val key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec)
+        spec.clearPassword()
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(key.encoded, "HmacSHA256"))
+        val transcript = hello + challenge
+        check(MessageDigest.isEqual(proof, mac.doFinal("S".toByteArray() + transcript)))
+        val value = ByteBuffer.allocate(8).putLong(initial).array()
+        output.write(value + mac.doFinal("C".toByteArray() + transcript + value))
+        check(input.readLong() == initial)
+    }
+
+    fun connect(pin: String, onReady: () -> Unit) {
+        val initial = deadlineMs ?: 0L
+        thread(name = "WGNI timer", isDaemon = true) {
+            var ready = false
+            try {
+                control.connect(InetSocketAddress("127.0.0.1", PORT), 1500)
+                control.soTimeout = 10_000
+                val input = DataInputStream(control.getInputStream())
+                authenticate(input, pin, initial)
+                ready = true
+                main.post {
+                    if (!closed) {
+                        if (expired) onStop(R.string.timer_expired) else onReady()
+                    }
+                }
+                // Block until a confirmation or EOF. No polling or keepalive is needed.
+                // 阻塞等待确认或连接关闭，无需轮询或发送心跳。
+                control.soTimeout = 0
+                while (true) {
+                    val confirmed = input.readLong()
+                    main.post { confirm(confirmed) }
+                }
+            } catch (_: Exception) {
+                // Report only the phase. The connection details and PIN stay private.
+                // 只报告出错阶段，不显示连接详情和 PIN 码。
+            } finally {
+                runCatching { control.close() }
+                main.post {
+                    if (!closed) onStop(when {
+                        expired -> R.string.timer_expired
+                        ready -> R.string.timer_relay_lost
+                        else -> R.string.timer_relay_error
+                    })
+                }
+            }
+        }
+    }
+
+    fun change(minutes: Int) {
+        if (closed || updating || minutes !in 0..MAX_MINUTES) return
+        if (expired) return onStop(R.string.timer_expired)
+        val requested = deadline(minutes) ?: 0L
+        pending = requested
+        onChanged()
+        main.postDelayed(timeout, 5000)
+        thread(name = "WGNI timer update", isDaemon = true) {
+            try {
+                DataOutputStream(control.getOutputStream()).writeLong(requested)
+            } catch (_: Exception) {
+                runCatching { control.close() }
+            }
+        }
+    }
+
+    // The old alarm stays armed until Termux confirms the replacement.
+    // 在 Termux 确认更改之前保留原来的闹钟。
+    private fun confirm(confirmed: Long) {
+        if (closed) return
+        if (expired) return onStop(R.string.timer_expired)
+        if (confirmed != pending) return onStop(R.string.timer_relay_lost)
+        main.removeCallbacks(timeout)
+        pending = null
+        deadlineMs = confirmed.takeIf { it != 0L }
+        if (expired) return onStop(R.string.timer_expired)
+        if (!schedule()) return onStop(R.string.timer_alarm_error)
+        onChanged()
+    }
+
+    override fun close() {
+        closed = true
+        main.removeCallbacks(timeout)
+        cancelAlarm()
+        runCatching { control.close() }
+    }
+
+    companion object {
+        const val MINUTES = "timerMinutes"
+        const val MAX_MINUTES = 1440
+        const val EXPIRE = "io.github.gys0821.wgni.EXPIRE"
+        private const val DEADLINE = "deadlineMs"
+        const val PORT = 31418
+    }
+}

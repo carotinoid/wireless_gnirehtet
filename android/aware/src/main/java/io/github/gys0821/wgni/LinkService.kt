@@ -11,6 +11,7 @@ import android.net.wifi.aware.WifiAwareManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import java.net.InetAddress
 import java.security.SecureRandom
 
@@ -44,7 +45,9 @@ class LinkService : VpnService() {
     private var lastIssue: String? = null
     private var recoveryReason: String? = null
     private val retry = Runnable { if (running && !stopping && link == null) startAttempt() }
-    private val stop = Runnable { finish(R.string.idle) }
+    private var timer: ShareTimer? = null
+    private var stopMessage = R.string.idle
+    private val stop = Runnable { finish(stopMessage) }
     private val timeout = Runnable { endAttempt(if (fixed) R.string.fixed_timeout else R.string.timeout) }
     private fun current(attempt: Long) = running && !stopping && generation == attempt
 
@@ -86,18 +89,10 @@ class LinkService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) {
+        if (intent?.action == STOP || intent?.action == ShareTimer.EXPIRE) {
             if (!running) stopSelf()
-            else if (!stopping) {
-                if (host && active && link?.enhanced == true) {
-                    // Send outside the main thread and bound the grace period
-                    // even when a stalled TCP write already owns the socket.
-                    // 在主线程外发送。即使 TCP 写入阻塞并占用套接字，也要限制等待时间。
-                    stopping = true
-                    transfer?.requestStop()
-                    main.postDelayed(stop, 300)
-                } else finish(R.string.idle)
-            }
+            else if (intent.action == STOP) requestStop(R.string.idle)
+            else if (timer?.matches(intent) == true) requestStop(R.string.timer_expired)
             return START_NOT_STICKY
         }
         if (running) return START_NOT_STICKY
@@ -124,9 +119,10 @@ class LinkService : VpnService() {
                     finish(R.string.mobile)
                     return START_NOT_STICKY
                 }
-                cm.registerDefaultNetworkCallback(monitor, main)
-                monitoring = true
-                window = SecureRandom().nextLong()
+                if (accepting && intent?.hasExtra(ShareTimer.MINUTES) == true) {
+                    startManagedRelay(intent)
+                    return START_NOT_STICKY
+                }
             } else {
                 // Freeze the selection across discovery retries for this B session.
                 // B 在本次会话中重试发现时沿用同一组 DNS 设置。
@@ -148,6 +144,60 @@ class LinkService : VpnService() {
                 }
                 tunnel = session
             }
+            beginSession()
+        } catch (_: SecurityException) {
+            finish(R.string.permission)
+        } catch (_: RuntimeException) {
+            finish(R.string.failed)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startManagedRelay(intent: Intent) {
+        val minutes = intent.getIntExtra(ShareTimer.MINUTES, -1)
+        if (minutes !in 0..ShareTimer.MAX_MINUTES || !codes.hasPin()) {
+            finish(R.string.timer_invalid)
+            return
+        }
+        val pin = try {
+            codes.readPin()
+        } catch (_: Exception) {
+            finish(R.string.timer_pin_error)
+            return
+        }
+        val session = ShareTimer(this, main, minutes, ::timerChanged, ::requestStop)
+        timer = session
+        if (!session.schedule()) {
+            finish(R.string.timer_alarm_error)
+            return
+        }
+        Link.deadlineMs = session.deadlineMs
+        Link.show(R.string.timer_starting, true, fixed = true)
+        updateNotification(recovering = false)
+        // Advertise and enable changes only after the relay confirms ownership.
+        // 中继确认接管本次会话后，才开始发布服务并允许更改计时器。
+        session.connect(pin) {
+            Link.changeTimer = session::change
+            beginSession()
+        }
+    }
+
+    private fun timerChanged() {
+        val session = timer ?: return
+        if (!running || stopping) return
+        Link.timerPending = session.updating
+        Link.deadlineMs = session.deadlineMs
+        if (!session.updating) updateNotification(recovering = false)
+        Link.listener?.invoke()
+    }
+
+    private fun beginSession() {
+        try {
+            if (host) {
+                cm.registerDefaultNetworkCallback(monitor, main)
+                monitoring = true
+                window = SecureRandom().nextLong()
+            }
             if (fixed) {
                 val filter = IntentFilter(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
                 if (Build.VERSION.SDK_INT >= 33) registerReceiver(availability, filter, RECEIVER_NOT_EXPORTED)
@@ -161,7 +211,20 @@ class LinkService : VpnService() {
         } catch (_: RuntimeException) {
             finish(R.string.failed)
         }
-        return START_NOT_STICKY
+    }
+
+    private fun requestStop(message: Int) {
+        if (!running || stopping) return
+        if (host && active && link?.enhanced == true) {
+            // Allow the peer to receive STOP before closing the relay and the Aware link.
+            // 先给对端留出接收 STOP 的时间，再关闭中继和 Aware 链路。
+            stopping = true
+            Link.changeTimer = null
+            Link.listener?.invoke()
+            stopMessage = message
+            transfer?.requestStop()
+            main.postDelayed(stop, 300)
+        } else finish(message)
     }
 
     internal fun vpnBuilder(network: Network, servers: List<InetAddress>): Builder {
@@ -175,6 +238,10 @@ class LinkService : VpnService() {
     }
 
     private fun startAttempt() {
+        if (timer?.expired == true) {
+            requestStop(R.string.timer_expired)
+            return
+        }
         val code = secret ?: return
         main.removeCallbacks(retry)
         if (accepting && waitingFor != 0) lastIssue = null
@@ -204,8 +271,8 @@ class LinkService : VpnService() {
                 frequencies = { if (current(attempt)) Link.updateFrequencies(it) },
                 progress = {
                     if (current(attempt)) {
-                        // No idle time limit for A. Bound setup once B is selected.
-                        // A 可无限期等待。选定 B 后才开始计时。
+                        // The peer setup timeout is independent of A’s sharing timer.
+                        // 选定对端后的连接超时与 A 的共享计时器相互独立。
                         if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
                         if (!resumable) Link.show(R.string.connecting, host, fixed = fixed)
                     }
@@ -381,9 +448,18 @@ class LinkService : VpnService() {
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(when {
                 recovering -> R.string.recovery_notification
+                timer?.deadlineMs != null -> R.string.timer_notification
                 accepting -> R.string.fixed_notification
                 else -> R.string.notification
             }))
+            .apply {
+                timer?.deadlineMs?.let { end ->
+                    setWhen(System.currentTimeMillis() + end - SystemClock.elapsedRealtime())
+                    setShowWhen(true)
+                    setUsesChronometer(true)
+                    setChronometerCountDown(true)
+                }
+            }
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null,
                 getString(if (accepting) R.string.stop_allowing else R.string.stop), close).build())
@@ -423,6 +499,8 @@ class LinkService : VpnService() {
         running = false
         stopping = false
         main.removeCallbacks(stop)
+        timer?.close()
+        timer = null
         closeAttempt()
         tunnel?.close()
         tunnel = null

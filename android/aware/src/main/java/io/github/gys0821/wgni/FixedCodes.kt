@@ -11,9 +11,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-// One encrypted credential per role. Neither the secret nor its discovery hash
+// Separate encrypted credentials for each role and the relay PIN. No secret or discovery hash
 // is stored in preferences, Intent extras, logs or backup-eligible files.
-// 每个角色单独加密保存一份凭据。固定代码及用于发现服务的哈希值均不写入偏好设置、Intent 附加数据、日志或可备份的文件。
+// 分别加密保存两个角色的凭据及中继 PIN 码。凭据及用于发现服务的哈希值均不写入偏好设置、Intent 附加数据、日志或可备份的文件。
 internal class FixedCodes(
     context: Context,
     private val key: () -> SecretKey = ::deviceKey
@@ -24,15 +24,34 @@ internal class FixedCodes(
 
     fun exists(host: Boolean) = file(host).baseFile.isFile
 
-    fun save(host: Boolean, input: String) {
-        val code = requireNotNull(PairCode.parseFixed(input))
+    private val pin = AtomicFile(File(dir, "relay.pin"))
+    private val pinContext = byteArrayOf(1, 2)
+
+    fun validPin(input: String) = input.length == 8 && input.all { it in '0'..'9' }
+    fun hasPin() = pin.baseFile.isFile
+    fun savePin(input: String) {
+        require(validPin(input))
+        encrypt(pin, pinContext, input)
+    }
+    fun readPin() = decrypt(pin, pinContext, 8).also { check(validPin(it)) }
+    fun forgetPin() {
+        pin.delete()
+        check(!hasPin())
+    }
+
+    fun save(host: Boolean, input: String) =
+        encrypt(file(host), contextBytes(host), requireNotNull(PairCode.parseFixed(input)))
+
+    fun read(host: Boolean) =
+        requireNotNull(PairCode.parseFixed(decrypt(file(host), contextBytes(host), 16)))
+
+    private fun encrypt(target: AtomicFile, aad: ByteArray, code: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
-        cipher.updateAAD(contextBytes(host))
+        cipher.updateAAD(aad)
         val iv = cipher.iv
         check(iv.size == 12)
         val encrypted = iv + cipher.doFinal(code.toByteArray())
-        val target = file(host)
         val stream = target.startWrite()
         try {
             stream.write(encrypted)
@@ -46,14 +65,14 @@ internal class FixedCodes(
         check(target.readFully().contentEquals(encrypted))
     }
 
-    fun read(host: Boolean): String {
-        val bytes = file(host).readFully()
-        check(bytes.size == 12 + 16 + 16)
+    private fun decrypt(target: AtomicFile, aad: ByteArray, size: Int): String {
+        val bytes = target.readFully()
+        check(bytes.size == 12 + 16 + size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        cipher.updateAAD(contextBytes(host))
+        cipher.updateAAD(aad)
         val plain = cipher.doFinal(bytes, 12, bytes.size - 12)
-        return requireNotNull(PairCode.parseFixed(plain.decodeToString()))
+        return plain.decodeToString()
     }
 
     fun forget(host: Boolean) {

@@ -1,10 +1,10 @@
-# WGNI Aware 0.4.2 · Device test checklist / 真机测试清单
+# WGNI Aware 0.4.4 · Device test checklist / 真机测试清单
 
 [English](#english) · [简体中文](#简体中文)
 
 ## English
 
-**A** shares its mobile connection. **B** receives it. **C** is a third device that only scans for Wi-Fi networks. A successful connection between two devices was reported for 0.2.1. Repeat these checks on physical devices running 0.4.2.
+**A** shares its mobile connection. **B** receives it. **C** is a third device that only scans for Wi-Fi networks. A successful connection between two devices was reported for 0.2.1. Repeat these checks on physical devices running 0.4.4. For sections 1–6, leave **Sharing timer** off and run the regular relay.
 
 ### 1. Check the Wi-Fi network list
 
@@ -33,7 +33,7 @@ On A and B, leave Wi-Fi on and turn off mobile hotspots and Wi-Fi Direct. Before
 
 ### 3. Diagnose a disconnect after code entry
 
-1. Install the 0.4.2 APK on both devices and select **One-time code**. Run just one relay in Termux on A. Tap **Start sharing** on A, enter the new code on B and tap **Connect**. Approve the VPN if prompted.
+1. Install the 0.4.4 APK on both devices and select **One-time code**. Run just one relay in Termux on A. Tap **Start sharing** on A, enter the new code on B and tap **Connect**. Approve the VPN if prompted.
 2. When B shows the VPN icon, open a new HTTPS page with all other internet connections on B disabled.
 3. If the test fails, press and hold the diagnostic text on each device to copy it before retrying. Record both models, Android versions and whether the VPN icon appeared on B. **Never record the 16-character code.**
 
@@ -79,13 +79,13 @@ If you deleted the fixed code in section 4, save a matching code on both devices
 - [ ] Disconnect B, select **Cloudflare** and save. Reopen the app and reconnect with the existing fixed code. Verify that the saved DNS choice persists and that editing is disabled while connected.
 - [ ] Choose **Custom**. Test one IPv4 address, then two. Enter `001.001.001.001` for **DNS 1** and `1.1.1.1` for **DNS 2**. Verify that only one copy of `1.1.1.1` is saved.
 - [ ] Check that the app rejects a blank **DNS 1**, octets above 255, `10.0.0.2`, `10.0.2.2`, loopback and link-local addresses, IPv6, hostnames and addresses with a port.
-- [ ] With both devices on 0.4.2, test private and carrier-grade NAT (CGNAT) DNS addresses separately on B. Use test servers reachable from A’s relay. Verify that the servers receive queries from B without another prompt on A. If A’s relay can reach an internal test server through a VPN while WGNI still uses mobile data as its default network, also check HTTPS access from B.
+- [ ] With both devices on 0.4.4, test private and carrier-grade NAT (CGNAT) DNS addresses separately on B. Use test servers reachable from A’s relay. Verify that the servers receive queries from B without another prompt on A. If A’s relay can reach an internal test server through a VPN while WGNI still uses mobile data as its default network, also check HTTPS access from B.
 - [ ] If you manage a test DNS server, save only its address. Connect and confirm that it receives a query. Pause replies on UDP port 53 and send another query from B. After about eight seconds, B should show **Connected · DNS response delayed** and stay connected. Restore replies and verify that the warning clears when B receives a response to a new query.
 - [ ] Restore **Default** on B and reconnect. If the app reports a DNS configuration error, save a valid address and try again. A successful HTTPS request alone cannot identify which resolver handled the query.
 
 ### 6. Test idle connections and automatic recovery
 
-Install 0.4.2 on both devices and connect with a fixed code. Open a fresh HTTPS page on B before and after each test. For any failure, record the time, messages on both devices, screen and power-saving states, and any displayed frequency and retry count. Record whether the connection stayed up or recovered after a break.
+Install 0.4.4 on both devices and connect with a fixed code. Open a fresh HTTPS page on B before and after each test. For any failure, record the time, messages on both devices, screen and power-saving states, and any displayed frequency and retry count. Record whether the connection stayed up or recovered after a break.
 
 - [ ] Leave the devices side by side for 10 minutes without downloads or streaming. Check that **Last reply** updates regularly. Then leave both screens off for at least 30 minutes. Wake the devices and check internet access without reconnecting manually. Check **Automatic recoveries** on B. The count appears after the first successful recovery.
 - [ ] Take B out of range. Verify that B shows **Reconnecting** and the VPN icon. After more than two minutes, return to range and verify that B reconnects automatically with the same DNS settings. On B, turn Wi-Fi off briefly and back on to test recovery again.
@@ -94,11 +94,26 @@ Install 0.4.2 on both devices and connect with a fixed code. Open a fresh HTTPS 
 - [ ] During recovery, tap **Disconnect** on B. The VPN icon should disappear and B should stay disconnected when back in range. Reconnect and repeat by revoking WGNI’s VPN permission in B’s Android settings.
 - [ ] While connected, tap **Stop allowing** on A and check that B disconnects when it receives the signal. Reconnect, move B out of range and stop allowing connections on A. Allow connections again with the same code. When B returns, it should detect the new session and stop recovery. Tap **Connect** on B to join the new session.
 - [ ] Attempt the first connection on B before A allows connections. Verify that B times out after two minutes with no VPN left running. Separately, connect with a one-time code, move B out of range and return. B should stay disconnected.
-- [ ] If a device running 0.4.1 is available, pair it with a device running 0.4.2 and test both role assignments. HTTPS should work. Automatic recovery should stay disabled.
+- [ ] If a device running 0.4.1 is available, pair it with a device running 0.4.4 and test both role assignments. HTTPS should work. Automatic recovery should stay disabled.
+
+### 7. Test timed sharing
+
+On A, stop the regular relay and follow the [sharing timer instructions](../README.md#sharing-timer). Keep both the PIN and the fixed code out of test notes.
+
+- [ ] Verify that only **A · Provider → Fixed code** offers the timer. With the timer enabled, a blank or invalid duration, a wrong PIN or a missing relay must prevent sharing.
+- [ ] Choose an 8-digit PIN starting with zero. Reopen the app and restart the script. Check that the saved PIN works with the input blank. Use `--set-pin` to change it. Verify that the previous PIN fails and the new one works. Forget the PIN in the app and confirm that the fixed code remains.
+- [ ] Start `--timer` with **Sharing timer** unchecked. Connect B, then start a one-minute timer. Extend it to three minutes and verify that B can still open a new page after the first deadline. Shorten it to one minute and check the new countdown.
+- [ ] Before expiry, tap **Turn off timer**. Check that the countdown disappears from the app and notification. Wait past the last deadline. Verify that B is still connected and the same relay is running. Restart the timer and verify automatic shutdown.
+- [ ] On Android 12 or later, deny **Alarms & reminders** access and verify that timed sharing stays off. Grant access, return and tap **Allow connections** again.
+- [ ] Set one minute, lock A and leave B disconnected. After expiry, verify that A has stopped waiting, the notification is gone, Termux shows the prompt and B cannot connect.
+- [ ] Set three minutes. Connect B, disconnect it, then reconnect it. Check that A’s countdown keeps running. Lock A and confirm that sharing still ends at the original deadline. Check that B receives the stop signal and closes its VPN.
+- [ ] Repeat with mobile data off on A during expiry. Restore data and check that A stays idle. If B missed the stop signal, tap **Disconnect** on B.
+- [ ] Tap **Stop allowing** in A’s notification before expiry. Verify that the timed relay exits and an unrelated Termux session stays open. Start a new timed session and check that the previous deadline cannot stop it.
+- [ ] Press **Ctrl+C** in the timed Termux session. Verify that A stops allowing connections. Start another timed session, force-stop WGNI on A and verify that the relay exits.
 
 ## 简体中文
 
-**A** 共享移动网络，**B** 接收共享的网络，**C** 是仅用于扫描 Wi-Fi 网络的第三台设备。已有用户报告两台设备在 0.2.1 版上成功连接。请在安装了 0.4.2 版的真机上重新测试以下项目。
+**A** 共享移动网络，**B** 接收共享的网络，**C** 是仅用于扫描 Wi-Fi 网络的第三台设备。已有用户报告两台设备在 0.2.1 版上成功连接。请在安装了 0.4.4 版的真机上重新测试以下项目。测试第 1 至 6 节时，请关闭 **共享计时器** 并使用普通中继。
 
 ### 1. 检查 Wi-Fi 网络列表
 
@@ -127,7 +142,7 @@ Install 0.4.2 on both devices and connect with a fixed code. Open a fresh HTTPS 
 
 ### 3. 排查输入代码后断开连接的问题
 
-1. 在两台设备上安装 0.4.2 版 APK，选择**一次性代码**。在 A 的 Termux 中只运行一个中继进程。点按 A 上的**开始共享**，在 B 上输入新代码并点按**连接**。如果系统提示，请批准 VPN 连接。
+1. 在两台设备上安装 0.4.4 版 APK，选择**一次性代码**。在 A 的 Termux 中只运行一个中继进程。点按 A 上的**开始共享**，在 B 上输入新代码并点按**连接**。如果系统提示，请批准 VPN 连接。
 2. 当 B 显示 VPN 图标时，确保 B 没有其他互联网连接，然后打开新的 HTTPS 网页。
 3. 如果测试失败，请在重试前长按两台设备上的诊断信息并复制。记录设备型号、Android 版本和 B 是否显示 VPN 图标。**请勿记录 16 位代码。**
 
@@ -173,13 +188,13 @@ Install 0.4.2 on both devices and connect with a fixed code. Open a fresh HTTPS 
 - [ ] 在 B 上断开连接，选择 **Cloudflare** 并保存。重新打开应用，使用原有固定代码连接。确认 DNS 设置仍然生效，且连接期间无法修改。
 - [ ] 选择**自定义**，分别测试一个和两个 IPv4 地址。在 **DNS 1** 中输入 `001.001.001.001`，在 **DNS 2** 中输入 `1.1.1.1`，确认只保存了一个 `1.1.1.1`。
 - [ ] 确认 **DNS 1** 留空或 IPv4 地址中有任何一段大于 255 时无法保存。应用还应拒绝 `10.0.0.2`、`10.0.2.2`、环回地址、链路本地地址、IPv6 地址、主机名和带端口号的地址。
-- [ ] 将两台设备都更新至 0.4.2 版，在 B 上分别测试私有地址和运营商级 NAT（CGNAT）共享地址的 DNS 服务器。选择 A 的中继可访问的测试服务器，确认服务器能收到 B 的查询，且 A 无需额外确认。如果 A 上的 WGNI 仍以移动数据为默认网络，而中继能通过 VPN 访问内部测试服务器，还应在 B 上测试 HTTPS 访问。
+- [ ] 将两台设备都更新至 0.4.4 版，在 B 上分别测试私有地址和运营商级 NAT（CGNAT）共享地址的 DNS 服务器。选择 A 的中继可访问的测试服务器，确认服务器能收到 B 的查询，且 A 无需额外确认。如果 A 上的 WGNI 仍以移动数据为默认网络，而中继能通过 VPN 访问内部测试服务器，还应在 B 上测试 HTTPS 访问。
 - [ ] 如果有自行管理的测试 DNS 服务器，请只保存该服务器的地址。连接后确认服务器收到查询。暂停响应 UDP 53 端口上的请求，再从 B 发起新查询。约 8 秒后，B 应显示**已连接 · DNS 响应延迟**并保持连接。恢复响应，再次查询，确认 B 收到响应后提示消失。
 - [ ] 在 B 上恢复**默认**设置并重新连接。如果应用提示 DNS 设置错误，请重新保存有效地址并重试。仅凭 HTTPS 请求成功无法判断实际使用了哪台 DNS 服务器。
 
 ### 6. 测试空闲连接和自动恢复
 
-在两台设备上安装 0.4.2 版，使用固定代码连接。每项测试前后都在 B 上打开新的 HTTPS 网页。遇到问题时，记录时间、两台设备上的提示、屏幕和省电状态，以及应用显示的频率和重试次数。区分连接始终正常和中断后自动恢复这两种情况。
+在两台设备上安装 0.4.4 版，使用固定代码连接。每项测试前后都在 B 上打开新的 HTTPS 网页。遇到问题时，记录时间、两台设备上的提示、屏幕和省电状态，以及应用显示的频率和重试次数。区分连接始终正常和中断后自动恢复这两种情况。
 
 - [ ] 将两台设备并排放置 10 分钟，期间不下载文件或播放流媒体。确认**上次响应**时间定期更新。再将两台设备的屏幕关闭至少 30 分钟。唤醒设备后，确认无需手动重连即可上网，并查看 B 上的**自动恢复**次数。首次成功恢复连接后才会显示次数。
 - [ ] 将 B 移出连接范围，确认 B 显示**正在恢复连接**和 VPN 图标。等待超过两分钟再回到连接范围内，确认 B 使用原有的 DNS 设置自动重连。再短暂关闭 B 的 Wi-Fi，重新开启后检查恢复情况。
@@ -188,4 +203,19 @@ Install 0.4.2 on both devices and connect with a fixed code. Open a fresh HTTPS 
 - [ ] 在恢复期间点按 B 上的**断开连接**。VPN 图标应消失，B 回到连接范围内后应保持断开。重新连接，再通过 B 的 Android 设置撤销 WGNI 的 VPN 权限，重复测试。
 - [ ] 连接期间点按 A 上的**停止允许连接**，确认 B 收到停止信号后也断开。重新连接后将 B 移出连接范围，在 A 上停止允许连接，再用相同代码重新允许连接。B 回到连接范围内时，应检测到会话已变更并停止自动恢复。在 B 上点按**连接**以加入新会话。
 - [ ] 在 A 允许连接前，先在 B 上尝试首次连接。确认两分钟后连接超时且 VPN 未运行。另用一次性代码连接，将 B 移出连接范围再移回，确认 B 保持断开。
-- [ ] 如果有安装了 0.4.1 版的设备，请与 0.4.2 版设备配对，交换 A、B 角色各测试一次。HTTPS 应能正常使用，混用这两个版本时应停用自动恢复。
+- [ ] 如果有安装了 0.4.1 版的设备，请与 0.4.4 版设备配对，交换 A、B 角色各测试一次。HTTPS 应能正常使用，混用这两个版本时应停用自动恢复。
+
+### 7. 测试定时共享
+
+在 A 上停止普通中继，再按[共享计时器](../README.md#共享计时器)的步骤操作。测试记录中请勿包含 PIN 码或固定代码。
+
+- [ ] 确认只有 **A · 提供端 → 固定代码** 下提供计时器。启用计时器时，时长为空或无效、PIN 码错误或中继未运行都应阻止共享。
+- [ ] 设置以零开头的 8 位 PIN 码。重新打开应用并重启脚本，确认留空可以使用已保存的 PIN 码。使用 `--set-pin` 修改 PIN 码后，确认旧 PIN 码失效，新 PIN 码可用。在应用中删除 PIN 码，确认固定代码仍然保留。
+- [ ] 使用 `--timer` 启动中继，取消勾选 **共享计时器**。连接 B 后启动 1 分钟计时器，再延长至 3 分钟。确认超过首次截止时间后 B 仍可打开新网页。缩短至 1 分钟并检查新倒计时。
+- [ ] 在到期前点按 **关闭计时器**，确认应用和通知中的倒计时消失。等待原截止时间过去，确认 B 仍保持连接且原中继进程继续运行。再次启动计时器并确认到期后自动停止。
+- [ ] 在 Android 12 及以上版本上拒绝授予 **闹钟和提醒** 权限，确认定时共享没有启动。授予权限后返回并再次点按 **允许连接**。
+- [ ] 设置 1 分钟，锁定 A，保持 B 断开。计时结束后，确认 A 已停止等待，通知已消失，Termux 重新显示命令提示符，B 无法连接。
+- [ ] 设置 3 分钟。在 B 上连接、断开再重新连接，确认 A 的倒计时一直在运行。锁定 A，确认共享仍按原定时间结束。检查 B 是否收到停止信号并关闭 VPN。
+- [ ] 再测试一次，让 A 的移动数据在到期时保持关闭。恢复移动数据，检查 A 是否仍处于空闲状态。如果 B 错过了停止信号，请在 B 上点按 **断开连接**。
+- [ ] 提前在 A 的通知中点按 **停止允许连接**，确认定时中继退出，其他 Termux 会话仍在运行。启动新的定时会话，确认旧会话到期时，新会话不受影响。
+- [ ] 在运行定时中继的 Termux 会话中按 **Ctrl+C**，确认 A 停止允许连接。再次启动定时共享，在 A 上强行停止 WGNI，确认中继退出。
