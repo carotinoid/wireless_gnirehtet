@@ -308,4 +308,78 @@ class TransferSessionTest {
             }
         }
     }
+
+    @Test fun bluetoothCoalescesHandshakeAndAckBursts() {
+        val acks = List(20) { index ->
+            ByteArray(40).apply {
+                this[0] = 0x45
+                this[3] = 40
+                this[9] = 6
+                this[16] = 8
+                this[21] = index.toByte()
+                this[32] = 0x50
+            }
+        }
+        for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
+            val hostRecords = java.util.Collections.synchronizedList(mutableListOf<Int>())
+            val guestRecords = java.util.Collections.synchronizedList(mutableListOf<Int>())
+            fun tracked(socket: Socket, records: MutableList<Int>) = PeerStream(
+                Closeable { socket.close() }, socket.getInputStream(),
+                object : java.io.FilterOutputStream(socket.getOutputStream()) {
+                    override fun write(b: Int) {
+                        records.add(1)
+                        out.write(b)
+                    }
+                    override fun write(b: ByteArray, off: Int, len: Int) {
+                        records.add(len)
+                        out.write(b, off, len)
+                    }
+                }
+            )
+            val tun = TestTun()
+            TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
+                session.attempt().use { it.attach({ tun }) { _, _ -> } }
+                provider(true).use { host ->
+                    receiver(true, null, session).use { guest ->
+                        listener().use { server ->
+                            val outbound = Socket(local, server.localPort)
+                            val inbound = server.accept()
+                            guest.bluetooth(tracked(outbound, guestRecords), false, transport, code, true)
+                            host.bluetooth(tracked(inbound, hostRecords), true, transport, code, true, server.localPort)
+                            server.accept().use { relay ->
+                                relay.soTimeout = 3000
+                                DataOutputStream(relay.getOutputStream()).writeInt(0x01020304)
+                                assertEquals("active", a.next())
+                                assertEquals(window.toString(), b.next())
+                                assertEquals("active", b.next())
+                                // Hello(37) + Proof(32) + WG01&Window(2+12+16=30) + RelayId(2+4+16=22).
+                                assertEquals(listOf(37, 32, 30, 22), hostRecords.toList())
+                                hostRecords.clear()
+                                guestRecords.clear()
+
+                                relay.getOutputStream().write(acks.fold(byteArrayOf()) { acc, pkt -> acc + pkt })
+                                for (expected in acks) assertArrayEquals(expected, tun.incoming.next())
+                                assertTrue(hostRecords.size < acks.size)
+                                val maxWire = (if (transport == Transport.CODED) 972 else 3942) + 18
+                                assertTrue(hostRecords.all { it <= maxWire })
+
+                                acks.forEach(tun::send)
+                                val upstream = ByteArray(acks.sumOf { it.size })
+                                DataInputStream(relay.getInputStream()).readFully(upstream)
+                                assertArrayEquals(acks.fold(byteArrayOf()) { acc, pkt -> acc + pkt }, upstream)
+                                assertTrue(guestRecords.size < acks.size)
+                                assertTrue(guestRecords.all { it <= maxWire })
+                                assertEquals(800L, host.sample().sent)
+                                assertEquals(800L, guest.sample().sent)
+                                host.requestStop()
+                                host.close()
+                                assertEquals("REMOTE_STOP", b.next())
+                                assertNull(a.poll())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

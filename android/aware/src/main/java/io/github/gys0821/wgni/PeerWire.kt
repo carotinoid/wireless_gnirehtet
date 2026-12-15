@@ -13,7 +13,9 @@ import java.util.concurrent.TimeUnit.MILLISECONDS
 
 // RFCOMM and LE CoC provide streams but no IP socket or Android Network.
 // The service bounds Bluetooth setup by closing the socket on timeout.
-internal class PeerStream(val socket: Closeable, input: InputStream, output: OutputStream) {
+internal class PeerStream(
+    val socket: Closeable, input: InputStream, output: OutputStream, val buffered: Boolean = false
+) {
     constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
     val input = DataInputStream(input)
     val output = DataOutputStream(output)
@@ -71,7 +73,7 @@ internal class PeerWire(
     private enum class State { OPEN, STOPPING, REMOTE_STOP, CLOSED }
     private enum class Phase { QUEUED, WRITING, SENT, REQUESTED, ACCEPTED }
     private class Switch(val target: Transport, var phase: Phase)
-    private val input = DataInputStream(peer.input.buffered())
+    private val input = if (peer.buffered) peer.input else DataInputStream(peer.input.buffered())
     private val output = peer.output
     private val writeLock = Any()
     private val switchWrite = Any()
@@ -101,7 +103,6 @@ internal class PeerWire(
     // returns -1. An EOF, including mid-frame, remains a transport failure.
     fun read(buf: ByteArray): Int {
         while (true) {
-            input.mark(1)
             when (val first = input.readUnsignedByte()) {
                 PING, PONG -> received(first)
                 SWITCH, SWITCH_ACK, SWITCH_REJECT -> readSwitch(first)
@@ -110,8 +111,7 @@ internal class PeerWire(
                     return -1
                 }
                 in 0x45..0x4f -> {
-                    input.reset()
-                    val n = Frames.read(input, buf)
+                    val n = Frames.read(input, buf, first)
                     validate(buf, n)
                     received(first)
                     return n
@@ -210,11 +210,7 @@ internal class PeerWire(
     }
 
     private fun validate(buf: ByteArray, n: Int) {
-        if (n !in 20..buf.size || buf[0].toInt() !in 0x45..0x4f ||
-            (buf[0].toInt() and 15) * 4 > n ||
-            (buf[2].toInt() and 255) * 256 + (buf[3].toInt() and 255) != n) {
-            throw IOException("Invalid IPv4 frame")
-        }
+        if (Frames.frameSize(buf, 0, n) != n) throw IOException("Invalid IPv4 frame")
     }
 
     fun write(buf: ByteArray, n: Int): Boolean {
@@ -222,6 +218,18 @@ internal class PeerWire(
         synchronized(writeLock) {
             if (state != State.OPEN) return false
             output.write(buf, 0, n)
+            return true
+        }
+    }
+
+    fun writeBatch(buf: ByteArray, off: Int, len: Int): Boolean {
+        if (off < 0 || len < 20 || off > buf.size - len) throw IOException("Invalid IPv4 frame")
+        var pos = off
+        val end = off + len
+        while (pos < end) pos += Frames.frameSize(buf, pos, end)
+        synchronized(writeLock) {
+            if (state != State.OPEN) return false
+            output.write(buf, off, len)
             return true
         }
     }

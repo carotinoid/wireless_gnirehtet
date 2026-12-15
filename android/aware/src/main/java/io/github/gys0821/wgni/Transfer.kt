@@ -9,16 +9,38 @@ import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.util.concurrent.Executors
+import kotlin.concurrent.thread
 
 // The upstream protocol starts with a 4-byte relay ID, then bare IPv4 packets.
 // Validate lengths before forwarding a peer's stream to the local relay.
 internal object Frames {
     private fun byte(b: Byte) = b.toInt() and 255
-    private fun length(buf: ByteArray) = byte(buf[2]) * 256 + byte(buf[3])
+    private fun length(buf: ByteArray, off: Int = 0) = byte(buf[off + 2]) * 256 + byte(buf[off + 3])
+
+    fun frameSize(buf: ByteArray, off: Int, end: Int): Int {
+        if (off < 0 || end > buf.size || end - off < 20) throw IOException("Invalid IPv4 frame")
+        val first = byte(buf[off])
+        val size = length(buf, off)
+        if (first !in 0x45..0x4f || (first and 15) * 4 > size || size !in 20..(end - off)) {
+            throw IOException("Invalid IPv4 frame")
+        }
+        return size
+    }
 
     fun read(input: DataInputStream, buf: ByteArray): Int {
         input.readFully(buf, 0, 20)
+        return readPayload(input, buf)
+    }
+
+    fun read(input: DataInputStream, buf: ByteArray, first: Int): Int {
+        buf[0] = first.toByte()
+        input.readFully(buf, 1, 19)
+        return readPayload(input, buf)
+    }
+
+    private fun readPayload(input: DataInputStream, buf: ByteArray): Int {
         val size = length(buf)
         if (byte(buf[0]) shr 4 != 4 || size !in 20..buf.size) throw IOException("IPv4 length")
         input.readFully(buf, 20, size - 20)
@@ -49,6 +71,11 @@ private const val WINDOW_HELLO = 0x57473031
 private const val WINDOW_OFFERS = 0x57473032
 private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
+// Coalesce queued Bluetooth IPv4 frames into one AES-GCM record (+18B overhead).
+// Classic aligns with four 990B RFCOMM frames; Coded stays near 1KB for low S=8 latency.
+private const val CLASSIC_BATCH = 3942
+private const val CODED_BATCH = 972
+private const val COALESCE_NS = 1_500_000L
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
 // peer stream, excluding handshakes, record overhead and control signals.
@@ -89,6 +116,8 @@ internal class Transfer(
     private val attempt = vpn.attempt()
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
+    @Volatile private var batcher: PacketBatcher? = null
+    private var batchLimit = 0
 
     // Each field has a single writer. The UI can sample without acquiring any
     // socket or TUN locks, even if a packet has been blocked for several seconds.
@@ -126,6 +155,7 @@ internal class Transfer(
     @Synchronized fun requestStop() {
         if (ended) return
         ended = true
+        batcher?.close()
         wire?.requestStop()
     }
 
@@ -134,6 +164,7 @@ internal class Transfer(
     @Synchronized private fun fail(fault: Fault, error: Exception? = null) {
         if (ended) return
         ended = true
+        batcher?.close()
         failure(fault, error)
     }
 
@@ -157,6 +188,7 @@ internal class Transfer(
         ended = true
         dnsMonitor?.close()
         attempt.close()
+        batcher?.close()
         wire?.close()
         resources.forEach { runCatching { it.close() } }
         workers.shutdownNow()
@@ -175,6 +207,7 @@ internal class Transfer(
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
         peer.start()
+        if (batchLimit > 0) batcher = PacketBatcher(stream, batchLimit)
     }
 
     private fun tcp(socket: Socket): PeerStream {
@@ -184,14 +217,106 @@ internal class Transfer(
     }
 
     private fun PeerStream.write(packet: ByteArray, size: Int) {
+        val queue = batcher
+        if (queue != null) queue.enqueue(packet, size)
+        else writeChunk(packet, 0, size, batch = false)
+    }
+
+    private fun PeerStream.writeChunk(buf: ByteArray, off: Int, size: Int, batch: Boolean) {
         writingSince = nowMs()
         try {
             val peer = wire
-            if (peer == null) output.write(packet, 0, size)
-            else if (!peer.write(packet, size)) return
+            if (peer == null) output.write(buf, off, size)
+            else if (batch) {
+                if (!peer.writeBatch(buf, off, size)) return
+            } else if (!peer.write(buf, size)) return
             sent += size
         } finally {
             writingSince = Long.MIN_VALUE
+        }
+    }
+
+    private inner class PacketBatcher(private val peer: PeerStream, private val maxBatch: Int) : Closeable {
+        private val lock = Object()
+        private var staging = ByteArray(65535)
+        private var sending = ByteArray(65535)
+        private var staged = 0
+        private var flushNow = false
+        private var closed = false
+
+        init {
+            thread(name = "WGNI Batch", isDaemon = true) { loop() }
+        }
+
+        fun enqueue(packet: ByteArray, size: Int) {
+            if (Frames.frameSize(packet, 0, size) != size) throw IOException("Invalid IPv4 frame")
+            synchronized(lock) {
+                if (!closed && staged > 0 && staged + size > staging.size) {
+                    flushNow = true
+                    lock.notifyAll()
+                    while (!closed && staged > 0 && staged + size > staging.size) lock.wait()
+                }
+                if (closed) return
+                val wasEmpty = staged == 0
+                packet.copyInto(staging, staged, 0, size)
+                staged += size
+                if (wasEmpty || staged >= maxBatch) lock.notifyAll()
+            }
+        }
+
+        private fun loop() {
+            var fromIdle = true
+            try {
+                while (true) {
+                    val total: Int
+                    synchronized(lock) {
+                        while (!closed && staged == 0) {
+                            fromIdle = true
+                            lock.wait()
+                        }
+                        if (fromIdle && !closed && !flushNow && staged < maxBatch) {
+                            val deadline = System.nanoTime() + COALESCE_NS
+                            while (!closed && !flushNow && staged < maxBatch) {
+                                val remain = deadline - System.nanoTime()
+                                if (remain <= 0L) break
+                                lock.wait(remain / 1_000_000L, (remain % 1_000_000L).toInt())
+                            }
+                        }
+                        if (closed || staged == 0) return
+                        total = staged
+                        staged = 0
+                        flushNow = false
+                        val swap = staging
+                        staging = sending
+                        sending = swap
+                        fromIdle = false
+                        lock.notifyAll()
+                    }
+                    var pos = 0
+                    while (pos < total && !ended) {
+                        var end = pos
+                        while (end < total) {
+                            val pktLen = Frames.frameSize(sending, end, total)
+                            if (end > pos && end + pktLen - pos > maxBatch) break
+                            end += pktLen
+                        }
+                        peer.writeChunk(sending, pos, end - pos, batch = true)
+                        pos = end
+                    }
+                }
+            } catch (_: InterruptedException) {
+            } catch (e: Exception) {
+                close()
+                fail(Fault.PEER_WRITE, e)
+            }
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                if (closed) return
+                closed = true
+                lock.notifyAll()
+            }
         }
     }
 
@@ -281,6 +406,7 @@ internal class Transfer(
     ) {
         check(enhanced && transport.isBluetooth)
         track(peer.socket)
+        batchLimit = if (transport == Transport.CODED) CODED_BATCH else CLASSIC_BATCH
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
             if (host) serve(encrypted, relayPort) else receive(encrypted)
@@ -291,9 +417,12 @@ internal class Transfer(
         if (enhanced) {
             step = Fault.SEND_ID
             val mask = WireMethods.mask(offers)
-            peer.output.writeInt(if (mask == 0) WINDOW_HELLO else WINDOW_OFFERS)
-            peer.output.writeLong(requireNotNull(window))
-            if (mask != 0) peer.output.writeByte(mask)
+            val hello = ByteBuffer.allocate(if (mask == 0) 12 else 13)
+                .putInt(if (mask == 0) WINDOW_HELLO else WINDOW_OFFERS)
+                .putLong(requireNotNull(window))
+            if (mask != 0) hello.put(mask.toByte())
+            peer.output.write(hello.array())
+            peer.output.flush()
             step = Fault.PEER_READ
             peer.readTimeout(8000)
             if (peer.input.readUnsignedByte() != WINDOW_ACK) throw IOException("Window not accepted")
@@ -313,11 +442,12 @@ internal class Transfer(
         relay.tcpNoDelay = true
         step = Fault.RELAY_ID
         relay.soTimeout = 5000
-        val incoming = DataInputStream(relay.getInputStream())
+        val incoming = DataInputStream(relay.getInputStream().buffered())
         val id = incoming.readInt()
         relay.soTimeout = 0
         step = Fault.SEND_ID
-        peer.output.writeInt(id)
+        peer.output.write(ByteBuffer.allocate(4).putInt(id).array())
+        peer.output.flush()
         startWire(peer, true, offers)
         activate()
         runIo(Fault.RELAY_READ) {

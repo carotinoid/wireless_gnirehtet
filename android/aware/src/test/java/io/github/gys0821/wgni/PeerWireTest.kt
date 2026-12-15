@@ -112,7 +112,25 @@ class PeerWireTest {
             for (invalid in listOf(byteArrayOf(3), packet().copyOf(27), packet() + packet())) {
                 assertThrows(IOException::class.java) { wire.write(invalid, invalid.size) }
             }
+            for (invalid in listOf(byteArrayOf(3), packet() + packet().copyOf(27), packet() + byteArrayOf(1))) {
+                assertThrows(IOException::class.java) { wire.writeBatch(invalid, 0, invalid.size) }
+            }
             assertTrue(peer.sent.isEmpty())
+            val batch = byteArrayOf(9) + packet() + packet(40)
+            assertTrue(wire.writeBatch(batch, 1, batch.size - 1))
+            assertArrayEquals(packet() + packet(40), peer.sent.poll(3, SECONDS))
+        }
+        val unmarkable = object : InputStream() {
+            private val raw = (byteArrayOf(1) + packet() + byteArrayOf(3)).inputStream()
+            override fun read() = raw.read()
+            override fun read(b: ByteArray, off: Int, len: Int) = raw.read(b, off, len)
+        }
+        assertFalse(unmarkable.markSupported())
+        PeerWire(PeerStream(peer, unmarkable, peer.output, buffered = true), {}, {}).use { wire ->
+            val buf = ByteArray(40)
+            assertEquals(28, wire.read(buf))
+            assertArrayEquals(packet(), buf.copyOf(28))
+            assertEquals(-1, wire.read(buf))
         }
     }
 

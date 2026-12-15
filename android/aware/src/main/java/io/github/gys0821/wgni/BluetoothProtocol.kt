@@ -70,21 +70,23 @@ internal object BluetoothProtocol {
             return SecretKeySpec(hmac(prk, info + 1.toByte()), "AES")
         }
         val records = Records(peer)
-        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)))
+        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)), buffered = true)
     }
 
     // Each direction has its own implicit sequence number. Only the big-endian
     // length is sent in clear. Both sequence and length are authenticated.
     private class Direction(private val key: SecretKeySpec, private val mode: Int) {
         private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        private val aad = ByteArray(14)
+        private val header = ByteBuffer.wrap(aad)
         private var sequence = 0L
 
         fun next(size: Int): Cipher {
             if (sequence >= 1L shl 32) throw IOException("Bluetooth key exhausted")
-            val nonce = ByteBuffer.allocate(12).putInt(0).putLong(sequence++).array()
-            cipher.init(mode, key, GCMParameterSpec(TAG_BYTES * 8, nonce))
-            cipher.updateAAD(nonce)
-            cipher.updateAAD(byteArrayOf((size ushr 8).toByte(), size.toByte()))
+            header.putLong(4, sequence++)
+            header.putShort(12, size.toShort())
+            cipher.init(mode, key, GCMParameterSpec(TAG_BYTES * 8, aad, 0, 12))
+            cipher.updateAAD(aad)
             return cipher
         }
     }
@@ -108,61 +110,73 @@ internal object BluetoothProtocol {
 
         fun input(key: SecretKeySpec) = object : InputStream() {
             private val receive = Direction(key, Cipher.DECRYPT_MODE)
-            private var packet = ByteArray(0)
+            private val encrypted = ByteArray(MAX_RECORD + TAG_BYTES)
+            private val packet = ByteArray(MAX_RECORD)
             private var offset = 0
+            private var limit = 0
 
             private fun fill() {
-                if (offset < packet.size) return
+                if (offset < limit) return
                 val size = raw.input.readUnsignedShort()
                 if (size !in 1..MAX_RECORD) throw IOException("Bluetooth record length")
-                val encrypted = ByteArray(size + TAG_BYTES).also(raw.input::readFully)
+                raw.input.readFully(encrypted, 0, size + TAG_BYTES)
                 // Release nothing until the whole record passes authentication.
-                packet = receive.next(size).doFinal(encrypted)
+                limit = receive.next(size).doFinal(encrypted, 0, size + TAG_BYTES, packet, 0)
                 offset = 0
             }
 
-            override fun available() = packet.size - offset
+            override fun available() = synchronized(receive) { if (failed) 0 else limit - offset }
 
-            override fun read() = guarded {
-                fill()
-                packet[offset++].toInt() and 255
+            override fun read() = synchronized(receive) {
+                guarded {
+                    fill()
+                    packet[offset++].toInt() and 255
+                }
             }
 
             override fun read(b: ByteArray, off: Int, len: Int): Int {
                 if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
                 if (len == 0) return 0
-                return guarded {
-                    fill()
-                    val count = minOf(len, available())
-                    packet.copyInto(b, off, offset, offset + count)
-                    offset += count
-                    count
+                return synchronized(receive) {
+                    guarded {
+                        fill()
+                        val count = minOf(len, limit - offset)
+                        packet.copyInto(b, off, offset, offset + count)
+                        offset += count
+                        count
+                    }
                 }
             }
         }
 
         fun output(key: SecretKeySpec) = object : OutputStream() {
             private val send = Direction(key, Cipher.ENCRYPT_MODE)
+            private val frame = ByteArray(2 + MAX_RECORD + TAG_BYTES)
+            private val single = ByteArray(1)
 
-            override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+            override fun write(b: Int) = synchronized(send) {
+                single[0] = b.toByte()
+                write(single, 0, 1)
+            }
 
             override fun write(b: ByteArray, off: Int, len: Int) {
                 if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
-                var offset = off
-                while (offset < off + len) {
-                    val size = minOf(MAX_RECORD, off + len - offset)
-                    guarded {
-                        val frame = ByteArray(2 + size + TAG_BYTES)
-                        frame[0] = (size ushr 8).toByte()
-                        frame[1] = size.toByte()
-                        send.next(size).doFinal(b, offset, size, frame, 2)
-                        raw.output.write(frame)
+                synchronized(send) {
+                    var offset = off
+                    while (offset < off + len) {
+                        val size = minOf(MAX_RECORD, off + len - offset)
+                        guarded {
+                            frame[0] = (size ushr 8).toByte()
+                            frame[1] = size.toByte()
+                            val encrypted = send.next(size).doFinal(b, offset, size, frame, 2)
+                            raw.output.write(frame, 0, 2 + encrypted)
+                        }
+                        offset += size
                     }
-                    offset += size
                 }
             }
 
-            override fun flush() = guarded { raw.output.flush() }
+            override fun flush() = synchronized(send) { guarded { raw.output.flush() } }
         }
     }
 }
