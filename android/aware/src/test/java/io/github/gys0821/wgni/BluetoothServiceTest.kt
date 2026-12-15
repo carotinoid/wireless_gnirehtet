@@ -9,10 +9,14 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.net.wifi.aware.WifiAwareManager
+import android.os.Binder
 import android.os.Looper
 import android.os.ParcelUuid
 import java.io.DataOutputStream
+import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.Socket
 import java.net.ServerSocket
 import java.time.Duration
 import javax.crypto.KeyGenerator
@@ -31,6 +35,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowVpnService
+import org.robolectric.shadows.ShadowWifiAwareManager
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 import org.robolectric.util.ReflectionHelpers.getField
@@ -142,6 +147,143 @@ class BluetoothServiceTest {
         }
     }
 
+    // Use the real encrypted stream in both directions. Only the Bluetooth
+    // controller and Android's TUN file descriptor are substituted.
+    private fun asProvider(method: Transport, key: String, fixed: Boolean, mask: Int = 0): PeerStream {
+        val task = getField<Transfer>(controller.get(), "transfer")
+        val socket = synchronized(task) {
+            getField<List<java.io.Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
+        }
+        val raw = shadowOf(socket)
+        val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
+            true, method, key, fixed)
+        peer.output.writeInt(if (mask == 0) 0x57473031 else 0x57473032)
+        peer.output.writeLong(17)
+        if (mask != 0) peer.output.writeByte(mask)
+        await { raw.outputStreamSink.available() > 0 }
+        assertEquals(1, peer.input.readUnsignedByte())
+        peer.output.writeInt(42)
+        await { Link.message == R.string.active }
+        return peer
+    }
+
+    private fun classicSession(tun: TestTun): PeerStream {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        start()
+        val session = getField<TunnelSession>(controller.get(), "tunnel")
+        session.attempt().use { it.attach({ tun }) { _, _ -> } }
+        discovered()
+        return asProvider(Transport.CLASSIC, code, false, 6)
+    }
+
+    private fun requestLongRange(peer: PeerStream, reply: Int) {
+        requireNotNull(Link.switchTransport)(Transport.CODED)
+        assertNull(Link.switchTransport)
+        await { shadowOf(peer.socket as BluetoothSocket).outputStreamSink.available() > 0 }
+        assertEquals(4, peer.input.readUnsignedByte())
+        assertEquals(4, peer.input.readUnsignedByte())
+        peer.output.write(byteArrayOf(reply.toByte(), 4))
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun receiverSelectsLongRangeAfterRejectionRetainsVpnAndIgnoresOldCallback() {
+        val service = controller.get()
+        val tun = TestTun()
+        val peer = classicSession(tun)
+        val session = getField<TunnelSession>(service, "tunnel")
+        assertEquals(setOf(Transport.CLASSIC, Transport.CODED), Link.switchOptions)
+        val stale = requireNotNull(Link.switchTransport)
+        stale(Transport.AWARE) // Not offered.
+        assertSame(stale, Link.switchTransport)
+        requestLongRange(peer, 6)
+        await { history.last().event == LogEvent.SWITCH_FAILED }
+        assertEquals(Transport.CLASSIC, Link.transport)
+        assertFalse(tun.closed)
+        requestLongRange(peer, 5)
+        await { Link.message == R.string.switching }
+        main.idleFor(Duration.ofMillis(610))
+        assertEquals(Transport.CODED, Link.transport)
+        assertFalse(tun.closed)
+        val link = getField<CodedLink>(service, "link")
+        val socket = device.createInsecureL2capChannel(0x81)
+        socket.connect()
+        getField<() -> Unit>(link, "progress")()
+        getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+        val key = TransportSwitch(Transport.CLASSIC, Transport.CODED, code, 17).secret
+        val next = asProvider(Transport.CODED, key, false, 6)
+        assertSame(session, getField<TunnelSession>(service, "tunnel"))
+        assertEquals(LogEvent.SWITCHED, history.last().event)
+        assertEquals(Transport.CODED, history.last().transport)
+        assertTrue(history.all { it.session == history.first().session && !it.fixed })
+        assertEquals(listOf(emptyList<Network>(), null), Shadow.extract<Routes>(service).updates)
+        val current = requireNotNull(Link.switchTransport)
+        stale(Transport.CODED)
+        assertSame(current, Link.switchTransport)
+        assertFalse(LogText(app).export(history).contains(key))
+        next.output.writeByte(3)
+        await { Link.provider == null }
+        assertTrue(tun.closed)
+        assertNull(Link.switchTransport)
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun stalledDestinationRollsBackToAuthenticatedProviderBeforeDeadline() {
+        val tun = TestTun()
+        val peer = classicSession(tun)
+        requestLongRange(peer, 5)
+        await { Link.message == R.string.switching }
+        main.idleFor(Duration.ofSeconds(46))
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+        assertEquals(Transport.CLASSIC, Link.transport)
+        assertFalse(adapter.isDiscovering)
+        assertFalse(tun.closed)
+        val key = TransportSwitch(Transport.CLASSIC, Transport.CODED, code, 17).secret
+        val restored = asProvider(Transport.CLASSIC, key, false, 6)
+        assertEquals(LogEvent.SWITCH_FAILED, history.last().event)
+        assertEquals(Stage.ACTIVE, history.last().snapshot?.stage)
+        assertNotNull(Link.switchTransport)
+        main.idleFor(Duration.ofSeconds(50))
+        assertEquals(R.string.active, Link.message)
+        restored.output.writeByte(3)
+        await { Link.provider == null }
+        assertTrue(tun.closed)
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun receiverKeepsItsCurrentConnectionWhenSwitchReplyIsTooLate() {
+        val tun = TestTun()
+        val peer = classicSession(tun)
+        requireNotNull(Link.switchTransport)(Transport.CODED)
+        await { shadowOf(peer.socket as BluetoothSocket).outputStreamSink.available() > 0 }
+        assertEquals(4, peer.input.readUnsignedByte())
+        assertEquals(4, peer.input.readUnsignedByte())
+        main.idleFor(Duration.ofSeconds(11))
+        assertEquals(LogEvent.SWITCH_FAILED, history.last().event)
+        assertNotNull(Link.switchTransport)
+        peer.output.write(byteArrayOf(6, 4, 1))
+        await { shadowOf(peer.socket as BluetoothSocket).outputStreamSink.available() > 0 }
+        assertEquals(2, peer.input.readUnsignedByte())
+        assertEquals(R.string.active, Link.message)
+        assertEquals(Transport.CLASSIC, Link.transport)
+        assertFalse(tun.closed)
+        peer.output.writeByte(3)
+        await { tun.closed }
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun stoppingDuringSwitchCancelsRollbackAndClosesVpn() {
+        val tun = TestTun()
+        requestLongRange(classicSession(tun), 5)
+        await { Link.message == R.string.switching }
+        controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
+        main.idleFor(Duration.ofMinutes(3))
+        assertTrue(tun.closed)
+        assertNull(Link.provider)
+        assertNull(Link.switchTransport)
+        assertFalse(adapter.isDiscovering)
+        assertEquals(LogEvent.STOPPED, history.last().event)
+    }
+
     @Test @Config(shadows = [Routes::class])
     fun classicRestoresOnlyAnAuthenticatedFixedSessionWithoutRepeatingInquiry() {
         shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
@@ -158,24 +300,8 @@ class BluetoothServiceTest {
         discovered(fixed = true)
         assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
 
-        fun handshake(): PeerStream {
-            val task = getField<Transfer>(service, "transfer")
-            val socket = synchronized(task) {
-                getField<List<java.io.Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
-            }
-            val raw = shadowOf(socket)
-            val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-                true, Transport.CLASSIC, code, true)
-            peer.output.writeInt(0x57473031)
-            peer.output.writeLong(17)
-            await { raw.outputStreamSink.available() > 0 }
-            assertEquals(1, peer.input.readUnsignedByte())
-            peer.output.writeInt(42)
-            await { Link.message == R.string.active }
-            return peer
-        }
-
-        handshake()
+        asProvider(Transport.CLASSIC, code, true)
+        assertNull(Link.switchTransport)
         assertEquals(device, getField<BluetoothDevice?>(service, "classicProvider"))
         for (state in listOf(BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_ON)) {
             shadowOf(adapter).setState(state)
@@ -184,7 +310,7 @@ class BluetoothServiceTest {
         }
         await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
         assertFalse(adapter.isDiscovering)
-        val restored = handshake()
+        val restored = asProvider(Transport.CLASSIC, code, true)
         assertSame(session, getField<TunnelSession>(service, "tunnel"))
         assertEquals(1, shadowOf(device).fetchUuidsWithSdpCount)
         assertEquals(LogEvent.RECOVERED, history.last().event)
@@ -327,6 +453,148 @@ class BluetoothServiceTest {
         for (secret in listOf(code, device.address, "8.8.8.8", "10.0.0.2")) {
             assertFalse(exported.contains(secret))
             assertFalse(stored.contains(secret))
+        }
+    }
+
+    @Test fun autoStandbyRestartsDiscoveryWithSameCodeAfterRadioReturns() {
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
+        shadowOf(adapter).setIsLeCodedPhySupported(false)
+        shadowOf(app).grantPermissions(BLUETOOTH_ADVERTISE)
+        intent.putExtra("host", true).putExtra("transport", "AUTO")
+        start()
+        assertEquals(setOf(Transport.CLASSIC), Link.offered)
+        val service = controller.get()
+        val provider = getField<AutoProvider>(service, "link")
+        fun radio(state: Int) {
+            shadowOf(adapter).setState(state)
+            app.sendBroadcast(Intent(BluetoothAdapter.ACTION_STATE_CHANGED))
+            main.idle()
+        }
+        radio(BluetoothAdapter.STATE_OFF)
+        assertEquals(R.string.auto_unavailable, Link.message)
+        assertTrue(Link.offered.isEmpty())
+        radio(BluetoothAdapter.STATE_ON)
+        assertSame(provider, getField<AutoProvider>(service, "link"))
+        assertEquals(code, Link.code)
+        assertEquals(R.string.waiting, Link.message)
+        assertEquals(setOf(Transport.CLASSIC), Link.offered)
+        main.idleFor(Duration.ofSeconds(121))
+        assertNull(Link.provider)
+        assertEquals(R.string.timeout, Link.message)
+    }
+
+    @Test @Config(shadows = [AwareTest.Messages::class])
+    fun automaticProviderMovesFromClassicToAwareOnlyOnReceiversConfirmedRequest() {
+        val service = controller.get()
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
+        shadowOf(app.packageManager).apply {
+            setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+            setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, false)
+        }
+        val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
+        val wifi = shadowOf(manager)
+        fun prepareAware() {
+            wifi.setAvailable(true)
+            wifi.setSessionDetached(true)
+            wifi.setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, Binder(), 1))
+            wifi.setDiscoverySessionToPublish(ShadowWifiAwareManager.newPublishDiscoverySession(manager, 1, 2))
+        }
+        fun <T> candidate(method: Transport): T {
+            val auto = getField<AutoProvider>(service, "link")
+            return getField(getField<Map<Transport, Any>>(auto, "candidates").getValue(method), "link")
+        }
+        prepareAware()
+        shadowOf(app).grantPermissions(BLUETOOTH_ADVERTISE, NEARBY_WIFI_DEVICES)
+        ServerSocket(31416, 1, InetAddress.getByName("127.0.0.1")).use { relay ->
+            relay.soTimeout = 3000
+            intent.putExtra("host", true).putExtra("transport", "AUTO")
+            start()
+            main.idle()
+            assertEquals(Transport.AUTO, Link.transport)
+            assertEquals(setOf(Transport.CLASSIC, Transport.AWARE), Link.offered)
+            assertEquals(code, Link.code)
+            val classic = candidate<ClassicLink>(Transport.CLASSIC)
+            val connector = getField<BluetoothConnector>(classic, "connector")
+            fun server() = synchronized(connector) { getField<BluetoothServerSocket?>(connector, "pending") }
+            await { server() != null }
+            val socket = shadowOf(requireNotNull(server())).deviceConnected(device)
+            val raw = shadowOf(socket)
+            await { raw.outputStreamSink.available() > 0 }
+            val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
+                false, Transport.CLASSIC, code, false)
+            assertEquals(0x57473032, peer.input.readInt())
+            val window = peer.input.readLong()
+            assertEquals(3, peer.input.readUnsignedByte())
+            peer.output.writeByte(1)
+            relay.accept().use { client ->
+                DataOutputStream(client.getOutputStream()).writeInt(12)
+                await { Link.message == R.string.active }
+                assertEquals(Transport.CLASSIC, Link.transport)
+                assertEquals(12, peer.input.readInt())
+                // An unused radio can disappear without ending Classic.
+                wifi.setAvailable(false)
+                app.sendBroadcast(Intent(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED))
+                main.idle()
+                assertEquals(R.string.active, Link.message)
+                peer.output.write(byteArrayOf(4, 1))
+                await { raw.outputStreamSink.available() > 0 }
+                assertEquals(6, peer.input.readUnsignedByte())
+                assertEquals(1, peer.input.readUnsignedByte())
+                assertEquals(Transport.CLASSIC, Link.transport)
+                prepareAware()
+                peer.output.write(byteArrayOf(4, 1))
+                await { raw.outputStreamSink.available() > 0 }
+                assertEquals(5, peer.input.readUnsignedByte())
+                assertEquals(1, peer.input.readUnsignedByte())
+                main.idleFor(Duration.ofMillis(300))
+                await { Link.message == R.string.switching }
+            }
+            val next = candidate<AwareLink>(Transport.AWARE)
+            val key = TransportSwitch(Transport.CLASSIC, Transport.AWARE, code, window).secret
+            assertEquals(key, getField<String>(next, "code"))
+            assertNull(Link.code)
+            val address = InetAddress.getByName("::1") as Inet6Address
+            ReflectionHelpers.setField(next, "enhanced", true)
+            getField<() -> Unit>(next, "progress")()
+            getField<(Network, Inet6Address, Inet6Address) -> Unit>(next, "ready")(
+                requireNotNull(cm.activeNetwork), address, address)
+            var opened: Socket? = null
+            await {
+                opened = runCatching { Socket(address, DATA_PORT) }.getOrNull()
+                opened != null
+            }
+            requireNotNull(opened).use { tcp ->
+                tcp.soTimeout = 3000
+                val aware = PeerStream(tcp)
+                assertEquals(0x57473032, aware.input.readInt())
+                assertEquals(window, aware.input.readLong())
+                assertEquals(3, aware.input.readUnsignedByte())
+                aware.output.writeByte(1)
+                relay.accept().use { client ->
+                    DataOutputStream(client.getOutputStream()).writeInt(13)
+                    await { Link.message == R.string.active }
+                    assertEquals(13, aware.input.readInt())
+                    assertEquals(Transport.AWARE, Link.transport)
+                    assertEquals(LogEvent.SWITCHED, history.last().event)
+                    assertTrue(history.all { it.session == history.first().session && it.host })
+                    assertFalse(LogText(app).export(history).contains(key))
+                    controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
+                    assertEquals(3, aware.input.readUnsignedByte())
+                    main.idleFor(Duration.ofMillis(301))
+                    assertNull(Link.provider)
+                    assertTrue(Link.offered.isEmpty())
+                }
+            }
         }
     }
 

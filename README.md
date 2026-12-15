@@ -1,8 +1,8 @@
 # WGNI Aware 0.5.0
 
-Share device A’s LTE or 5G connection with device B over Wi-Fi Aware (default), Bluetooth Classic or Bluetooth LE Long Range. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
+Share device A’s LTE or 5G connection with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
-**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Use the auto-discovery build on both devices. It uses the WGB2 protocol and cannot connect over Bluetooth to the earlier paired build. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. For receiver selection and switching, use the build with **Auto · B chooses** on both devices. The earlier Bluetooth previews do not support switching. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
 
@@ -57,7 +57,9 @@ Tap the **Settings** gear at the top of the main screen. Under **Language**, cho
 
 Keep the devices nearby. Disconnect from access points and turn off hotspots, Wi-Fi Direct and other VPNs. Check that A can open a web page over LTE or 5G. For the first test, disable B’s mobile data so you can verify the shared connection.
 
-Select **A · Provider** on A and **B · Receiver** on B. Choose the same **Connection method** and code type under **Pairing method** on both devices.
+1. Select **A · Provider** and keep **Auto · B chooses**. Turn on the radios you want to offer and grant the relevant permissions. A lists the available methods while waiting. Denying temporary Bluetooth visibility excludes Classic for this session if another method is available.
+2. Select **B · Receiver** on B and choose **Wi-Fi Aware**, **Bluetooth Classic** or **Bluetooth LE Long Range**. Wi-Fi Aware is the initial receiver choice. Each role remembers its own selection.
+3. Choose the same code type under **Pairing method** on both devices and follow the [one-time](#one-time-code) or [fixed code](#fixed-code) steps. A accepts one authenticated connection and closes the other listeners. To restrict A to one method, choose it explicitly on both devices.
 
 | Connection method | Setup |
 | --- | --- |
@@ -67,7 +69,13 @@ Select **A · Provider** on A and **B · Receiver** on B. Choose the same **Conn
 
 For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, B needs **Precise location** and Location services. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. A and B can be unpaired. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
 
-Classic visibility lets other nearby Bluetooth devices see A for up to five minutes. Android controls the duration. Existing connections continue when visibility expires. Long Range requests S=8. Range and throughput depend on the controllers and environment. If setup fails, select another method manually on both devices.
+Classic visibility lets other nearby Bluetooth devices see A for up to five minutes. Android controls the duration. Existing connections continue when visibility expires. Long Range requests S=8. Range and throughput depend on the controllers and environment. If setup fails in Auto mode, choose a different available method on B.
+
+### Switch while connected
+
+With Auto on A and at least two methods offered, tap **Switch connection method** on B. Check that the new radio is enabled on both devices. For Classic, tap **Make A visible again** on A if necessary. A checks the request before either side changes transport. A rejected request leaves the current connection running.
+
+The switch keeps B’s VPN interface, DNS settings, code and sharing deadline. It opens a new relay connection. Traffic pauses and open web or download sessions may need to reconnect. If the new link has not connected after 45 seconds, B tries the previous method. After 90 seconds total, a one-time session ends or fixed mode returns to its existing recovery policy. See **Log → History** on both devices for the result.
 
 ### One-time code
 
@@ -145,7 +153,7 @@ Open **Log → History** on **both devices** before retrying. Keep the pairing c
 | `DISCOVERY_SEND`, `DISCOVERY_REPLY` | Discovery messages failed or a reply timed out. Check that A is still waiting for B and move the devices closer. |
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
 | `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. After a failed LE scan, wait 30 seconds before retrying. |
-| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Verify the build, method, code and code type on both devices. Check that A is sharing. |
+| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same code and code type. Check that A is sharing. |
 | `BT_ADVERTISE`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. |
 | `BT_LOST` | Check Bluetooth and battery settings on both devices and move closer. |
 | `RELAY_CONNECT`, `RELAY_ID` | Verify that the Termux relay is running on A. |

@@ -20,7 +20,7 @@ internal object BluetoothProtocol {
     private const val TAG_BYTES = 16
 
     private fun domain(transport: Transport, fixed: Boolean): String {
-        require(transport != Transport.AWARE)
+        require(transport.isBluetooth)
         val mode = if (fixed) "fixed" else "once"
         return "WGB2/${transport.name}/$mode/"
     }

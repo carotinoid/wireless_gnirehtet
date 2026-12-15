@@ -92,6 +92,7 @@ class AwareTest {
 
     @Test fun unsupportedDeviceCannotStart() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, false)
+        app.getSharedPreferences("choices", 0).edit().putString("provider_transport", "AWARE").apply()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         assertFalse(activity.findViewById<Button>(R.id.toggle).isEnabled)
@@ -105,6 +106,7 @@ class AwareTest {
 
     @Test fun diagnosisSurvivesAwareLossUntilNextAttemptAndDoesNotShowExceptionText() {
         enableAware()
+        app.getSharedPreferences("choices", 0).edit().putString("provider_transport", "AWARE").apply()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         val code = PairCode.generate()
@@ -1065,6 +1067,7 @@ class AwareTest {
 
     @Test fun fixedCodeUiSavesRevealsAndForgetsWithoutLeakingIntoOneTimeMode() {
         enableAware()
+        app.getSharedPreferences("choices", 0).edit().putString("provider_transport", "AWARE").apply()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
         ReflectionHelpers.setField(activity, "codes", codes)

@@ -185,18 +185,102 @@ class ConnectionLogTest {
         val next = ConnectionLog(app)
         val second = next.begin(true, false, Transport.CODED)
         next.record(true, false, LogEvent.FAILED, R.string.bt_permission, session = second, transport = Transport.CODED)
+        val third = next.begin(true, false, Transport.AUTO)
+        next.record(true, false, LogEvent.FAILED, R.string.auto_unavailable, session = third, transport = Transport.AUTO)
         val items = next.entries().reversed()
         assertEquals(listOf(LogEvent.STOPPED, LogEvent.START, LogEvent.RETRY, LogEvent.UNFINISHED,
-            LogEvent.START, LogEvent.FAILED), items.map { it.event })
+            LogEvent.START, LogEvent.FAILED, LogEvent.START, LogEvent.FAILED), items.map { it.event })
         assertEquals(Transport.AWARE, items.first().transport)
         assertEquals(Transport.AWARE, items.first().snapshot?.transport)
         assertTrue(items.filter { it.session == first }.all { it.transport == Transport.CLASSIC })
         assertTrue(items.filter { it.session == second }.all { it.transport == Transport.CODED })
+        assertTrue(items.filter { it.session == third }.all { it.transport == Transport.AUTO })
         assertEquals(Transport.CLASSIC, items[2].snapshot?.transport)
-        assertEquals(R.string.bt_permission, items.last().reason)
+        assertEquals(listOf(R.string.bt_permission, R.string.auto_unavailable),
+            items.filter { it.event == LogEvent.FAILED }.map { it.reason })
         val log = LogText(app).export(items)
         for (transport in Transport.entries) assertTrue(log.contains(app.getString(transport.label)))
         assertTrue(log.contains("5180 MHz"))
+    }
+
+    @Test fun autoStandbyAndIndividualMethodFailuresShareOneSessionWithTheWinningMethod() {
+        val session = history.begin(true, true, Transport.AUTO)
+        val standby = Snapshot(stage = Stage.DISCOVERY, transport = Transport.AUTO)
+        history.record(true, true, LogEvent.SEARCH, session = session, snapshot = standby)
+        history.record(true, true, LogEvent.METHOD_FAILED, fault = Fault.BT_ADVERTISE, session = session,
+            snapshot = standby, transport = Transport.CODED)
+        history.record(true, true, LogEvent.METHOD_FAILED, R.string.bt_visibility, session = session,
+            transport = Transport.CLASSIC)
+        history.record(true, true, LogEvent.CONNECTED, session = session, snapshot = Snapshot(stage = Stage.ACTIVE))
+        val entries = ConnectionLog(app).entries().reversed()
+        assertEquals(listOf(Transport.AUTO, Transport.AUTO, Transport.CODED, Transport.CLASSIC, Transport.AWARE),
+            entries.map { it.transport })
+        assertTrue(entries.all { it.session == session && !it.event.terminal })
+        assertEquals(Transport.CODED, entries[2].snapshot?.transport)
+        assertEquals(Fault.BT_ADVERTISE.message, entries[2].reason)
+        assertEquals(R.string.bt_visibility, entries[3].reason)
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            assertEquals(locale.getString(R.string.stage_auto_discovery), format.title(entries[1]))
+            val issues = entries.filter(format::isIssue)
+            assertEquals(entries.subList(2, 4), issues)
+            for (issue in issues) {
+                assertEquals(locale.getString(R.string.log_method_failed, locale.getString(issue.transport.label)),
+                    format.issueTitle(issue))
+            }
+            val readings = Stage.entries.joinToString { format.readings(standby.copy(stage = it), true, live = true) }
+            assertTrue(readings.contains(locale.getString(Transport.AUTO.label)))
+            assertTrue(readings.contains(format.title(entries[1])))
+            for (channel in listOf("RFCOMM", "LE L2CAP CoC", "Wi-Fi Aware", locale.getString(R.string.stage_bt_transfer))) {
+                assertFalse(readings.contains(channel))
+            }
+        }
+    }
+
+    @Test fun switchHistoryAndExportKeepTheTargetAndFailureWithoutClosingTheSession() {
+        val session = history.begin(false, true)
+        history.record(false, true, LogEvent.SWITCHING, R.string.switching, session = session, transport = Transport.CLASSIC)
+        history.record(false, true, LogEvent.SWITCH_FAILED, R.string.switch_failed, fault = Fault.BT_CONNECT,
+            session = session, transport = Transport.CLASSIC)
+        history.record(false, true, LogEvent.SWITCHING, session = session, transport = Transport.CODED)
+        history.record(false, true, LogEvent.SWITCHED, session = session, transport = Transport.CODED)
+        val reopened = ConnectionLog(app)
+        val switches = reopened.entries().reversed().drop(1)
+        assertEquals(listOf(Transport.CLASSIC, Transport.CLASSIC, Transport.CODED, Transport.CODED),
+            switches.map { it.transport })
+        assertTrue(switches.all { it.session == session && !it.event.terminal })
+        assertEquals(R.string.switching, switches[0].reason)
+        assertEquals(R.string.switch_failed, switches[1].reason)
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            assertEquals(switches[1], switches.single(format::isIssue))
+            assertEquals(format.title(switches[1]), format.issueTitle(switches[1]))
+            val output = format.export(switches)
+            assertTrue(output.contains("BT_CONNECT"))
+            for (entry in switches) {
+                val title = locale.getString(entry.event.title, locale.getString(entry.transport.label))
+                assertTrue(output.contains("${entry.event.name}  $title"))
+            }
+        }
+        reopened.recoverInterrupted()
+        val end = reopened.entries().first()
+        assertEquals(LogEvent.UNFINISHED, end.event)
+        assertEquals(session, end.session)
+        assertEquals(Transport.CODED, end.transport)
+    }
+
+    @Test fun switchTimeoutAndRollbackDoNotMislabelTheRequestedMethod() {
+        history.record(true, false, LogEvent.SWITCH_FAILED, R.string.switch_failed,
+            snapshot = Snapshot(stage = Stage.DISCOVERY, transport = Transport.AUTO))
+        history.record(false, false, LogEvent.SWITCH_FAILED,
+            snapshot = Snapshot(stage = Stage.ACTIVE, transport = Transport.CLASSIC))
+        val (restored, timeout) = history.entries()
+        val format = LogText(app)
+        assertEquals(app.getString(R.string.log_switch_restored, app.getString(Transport.CLASSIC.label)),
+            format.issueTitle(restored))
+        assertEquals(app.getString(R.string.log_switch_timeout), format.title(timeout))
     }
 
     @Test fun bluetoothDiagnosticsAndExportUseLocalLabelsWithoutAddressesOrAwareHints() {
@@ -373,6 +457,17 @@ class ConnectionLogTest {
         history.record(false, true, LogEvent.RECOVERED)
         main.idle()
         assertEquals(View.GONE, result.visibility)
+        history.record(false, true, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 368))
+        main.idle()
+        assertTrue(result.text.contains("368"))
+        history.record(false, true, LogEvent.SWITCHING, transport = Transport.CLASSIC)
+        main.idle()
+        assertEquals(View.GONE, result.visibility)
+        history.record(false, true, LogEvent.SWITCHED, transport = Transport.CLASSIC)
+        history.record(false, true, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 424,
+            transport = Transport.CLASSIC))
+        main.idle()
+        assertTrue(result.text.contains("424"))
         controller.pause().stop().destroy()
     }
 }

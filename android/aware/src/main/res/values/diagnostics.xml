@@ -28,6 +28,7 @@
     <string name="fault_send">Android could not send a discovery message. Check Wi-Fi Aware on both devices.</string>
     <string name="stage_prepare">Preparing</string>
     <string name="stage_discovery">Device discovery</string>
+    <string name="stage_auto_discovery">Waiting for B on available connection methods</string>
     <string name="stage_reply">Waiting for discovery reply</string>
     <string name="stage_path">Wi-Fi Aware data path setup</string>
     <string name="stage_transfer">Relay and VPN setup</string>

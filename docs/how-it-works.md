@@ -2,7 +2,7 @@
 
 [Setup](../README.md) · [DNS](#dns-server-selection-and-response-checks) · [Reconnection](#standby-and-reconnection) · [Sharing timer](#sharing-timer) · [Diagnostics](#connection-log) · [Source](#source)
 
-**When B opens a web page, the Termux relay on A connects to the web server.** The selected wireless link carries packets between the devices. A uses mobile data to reach the internet. The diagram shows Wi-Fi Aware, the default. [Bluetooth setup](#bluetooth-setup) changes how A and B establish the stream before exchanging the session ID.
+**When B opens a web page, the Termux relay on A connects to the web server.** The selected wireless link carries packets between the devices. A uses mobile data to reach the internet. The diagram shows Wi-Fi Aware, the initial method on B. [Bluetooth setup](#bluetooth-setup) changes how A and B establish the stream before exchanging the session ID.
 
 ```mermaid
 sequenceDiagram
@@ -66,6 +66,16 @@ For Wi-Fi Aware, Android supplies link-local IPv6 addresses and identifies the n
 
 A displays **Connected** after sending the client ID. B displays it when TUN is ready. Neither step tests access to a remote server. To check internet access, disable B’s mobile data and other internet connections, then open a fresh HTTPS page on B. See the [device test checklist](aware-test.md) for more checks.
 
+### Receiver selection and switching
+
+A defaults to **Auto · B chooses**. It opens independent listeners for available radios using the same code. An unauthenticated connection, discovery message or failed channel cannot claim the relay. The first peer to finish link authentication and accept the sharing window wins admission. A closes the other listeners. In fixed mode, leaving the session returns A to automatic standby.
+
+Enhanced Auto connections use the WG02 marker, eight-byte sharing window and a byte listing offered methods (Wi-Fi Aware 1, Classic 2, LE Coded 4). A manually selected method retains WG01. The older Wi-Fi Aware format without session controls can still carry data. Use the same new build on both devices for Auto and switching.
+
+B requests a new method over the current encrypted peer stream. A checks availability and replies with acceptance or rejection. The control bytes 4, 5 and 6 each carry a single method bit. A rejected request keeps the current stream. After acceptance, the peers derive a temporary discovery secret with HMAC-SHA256 from the sharing code, the original session ID and the ordered pair of methods. A listens for a move or a return to the previous method using this secret. B still checks the session ID before it accepts the new connection.
+
+The Termux process and timer continue. B detaches its packet pump from the old transport while keeping the VPN open and discarding packets during the gap. A successful switch starts a new relay client, so existing TCP flows can break. If discovery stalls, B attempts the previous method after 45 seconds. At 90 seconds normal fixed-code recovery resumes or a one-time session ends.
+
 ### Bluetooth setup
 
 Bluetooth replaces steps 1 and 2 above. A and B derive a service UUID from the code, code type and selected method using HMAC-SHA256. The UUID is observable and repeats when the same fixed code is reused. Choose a randomly generated code and share it only with the intended peer.
@@ -112,7 +122,7 @@ Since 0.4.2, WGNI enables TCP keepalive (`SO_KEEPALIVE`) on the socket between d
 
 The timeout normally occurs about 50 seconds after the last incoming packet. A blocked local write can prevent queued checks from going out. The diagnostics count completed `PING` writes and received `PONG` signals for this connection, so a timeout can occur with fewer than three writes. If power saving delays a check, WGNI counts only one interval. If Android ends only discovery, WGNI keeps using the established data path and socket while they remain healthy.
 
-WGNI inserts heartbeat and stop signals only between IPv4 packets on the encrypted TCP stream between A and B. The receiving app consumes these signals locally. They never reach B’s VPN, the Termux relay, DNS resolvers or internet servers. With an older peer, WGNI skips these signals and B’s automatic recovery.
+WGNI inserts heartbeat, switch and stop signals only between IPv4 packets on the encrypted peer stream between A and B. The receiving app consumes these signals locally. They never reach B’s VPN, the Termux relay, DNS resolvers or internet servers. With an older peer, WGNI skips these signals and B’s automatic recovery.
 
 ## Standby and reconnection
 
@@ -190,6 +200,7 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 | [FixedCodes.kt](../android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | Encrypted storage for fixed codes and the relay PIN |
 | [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | Code generation and service name derivation |
 | [AwareLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | Discovery, rediscovery and encrypted data path |
+| [AutoProvider.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AutoProvider.kt) · [TransportSwitch.kt](../android/aware/src/main/java/io/github/gys0821/wgni/TransportSwitch.kt) | Parallel discovery, relay admission and session-bound switching |
 | [ClassicLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicLink.kt) | Bluetooth Classic discovery, SDP filtering and recovery |
 | [BluetoothConnector.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
 | [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID, mutual authentication and encrypted records |

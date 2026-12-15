@@ -34,19 +34,30 @@ class LinkService : VpnService() {
     // A's allowance id lasts until "stop allowing". B pins it only after a
     // successful enhanced handshake AND VPN start. Never persist or advertise it.
     private var window: Long? = null
-    private val resumable get() = !host && fixed && window != null
+    private val resumable get() = !host && window != null && (fixed || switching != null)
     private var secret: String? = null
     private var running = false
     private var stopping = false
     private var monitoring = false
     private var watchingRadio = false
+    // AUTO is a provider policy. The active transport always names one radio.
+    private var auto = false
+    private var autoEnhanced = false
+    private var skipClassic = false
+    private var receivedOffers = emptySet<Transport>()
+    private var pendingSwitch: Transport? = null
+    private var switching: TransportSwitch? = null
     private var transport = Transport.AWARE
     // Only for recovery of an authenticated fixed session. Never persisted.
     private var classicProvider: BluetoothDevice? = null
-    private val bluetooth get() = transport != Transport.AWARE
-    private val unavailable get() = if (bluetooth) R.string.bt_disabled else R.string.unavailable
+    private val bluetooth get() = transport.isBluetooth
+    private val unavailable get() = when {
+        transport == Transport.AUTO -> R.string.auto_unavailable
+        bluetooth -> R.string.bt_disabled
+        else -> R.string.unavailable
+    }
     private var link: Closeable? = null
-    private val enhanced get() = bluetooth || (link as? AwareLink)?.enhanced == true
+    private val enhanced get() = if (auto) autoEnhanced else bluetooth || (link as? AwareLink)?.enhanced == true
     private var transfer: Transfer? = null
     private var tunnel: TunnelSession? = null
     private var dnsServers: List<InetAddress> = emptyList()
@@ -98,8 +109,8 @@ class LinkService : VpnService() {
     }
 
     private fun record(event: LogEvent, reason: Int? = null, fault: Fault? = null, value: Long = 0,
-                       snapshot: Snapshot? = null) {
-        history.record(host, fixed, event, reason, fault, value, logSession, snapshot, transport = transport)
+                       snapshot: Snapshot? = null, method: Transport = transport) {
+        history.record(host, fixed, event, reason, fault, value, logSession, snapshot, transport = method)
     }
 
     private val labels get() = AppLanguage.localized(this)
@@ -149,7 +160,13 @@ class LinkService : VpnService() {
     }
     private var lastRoute: Route? = null
 
+    private fun availableMethods(): Set<Transport> {
+        val all = autoMethods()
+        return if (skipClassic) all - Transport.CLASSIC else all
+    }
+
     private fun radioError(): Int? {
+        if (transport == Transport.AUTO) return if (host && availableMethods().isNotEmpty()) null else R.string.auto_unavailable
         if (bluetooth && !hasTransportPermissions(transport, host)) return R.string.bt_permission
         return transportError(transport, host)
     }
@@ -157,11 +174,29 @@ class LinkService : VpnService() {
     private val availability = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (!running || stopping || !watchingRadio) return
+            // Losing an unused radio must not end a different active link.
+            val provider = link as? AutoProvider
+            if (provider != null && provider.chosen == null) {
+                refreshProvider()
+                return
+            }
+            if (provider != null && active) {
+                Link.offered = provider.offered.intersect(availableMethods())
+                Link.listener?.invoke()
+            }
             // Read the adapter state directly, ignoring the broadcast payload.
             val error = radioError()
             if (error != null) {
-                if (error == unavailable && (accepting || resumable)) pauseUntil(error)
-                else finish(error)
+                if (switching != null && !host && !active) {
+                    if (transport == switching?.to) rollback.run() else endAttempt(error)
+                    return
+                }
+                when {
+                    auto && accepting && active && error == unavailable ->
+                        disconnected(if (bluetooth) Fault.BT_LOST else Fault.AWARE_SESSION)
+                    error == unavailable && (accepting || resumable) -> pauseUntil(error)
+                    else -> finish(error)
+                }
             } else if (waitingFor == unavailable) startAttempt()
         }
     }
@@ -179,6 +214,8 @@ class LinkService : VpnService() {
         running = true
         try {
             transport = intent?.getStringExtra("transport")?.let(Transport::valueOf) ?: Transport.AWARE
+            auto = host && transport == Transport.AUTO
+            skipClassic = auto && intent?.getBooleanExtra("skipClassic", false) == true
             Link.transport = transport
             // On Android 11 Bluetooth scans count as location access, including
             // when reconnecting after the user has left the activity.
@@ -296,12 +333,14 @@ class LinkService : VpnService() {
                 monitoring = true
                 window = SecureRandom().nextLong()
             }
-            if (fixed || bluetooth) {
-                val filter = IntentFilter(if (bluetooth) BluetoothAdapter.ACTION_STATE_CHANGED
-                    else WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
+            if (fixed || bluetooth || auto || !host) {
+                val filter = IntentFilter().apply {
+                    if (auto || !host || bluetooth) addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
+                    if (auto || !host || !bluetooth) addAction(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
+                }
                 if (Build.VERSION.SDK_INT >= 33) {
                     // The Bluetooth state broadcast comes from a separate privileged UID.
-                    registerReceiver(availability, filter, if (bluetooth) RECEIVER_EXPORTED else RECEIVER_NOT_EXPORTED)
+                    registerReceiver(availability, filter, if (bluetooth || auto || !host) RECEIVER_EXPORTED else RECEIVER_NOT_EXPORTED)
                 } else registerReceiver(availability, filter)
                 watchingRadio = true
             }
@@ -344,14 +383,29 @@ class LinkService : VpnService() {
             requestStop(R.string.timer_expired)
             return
         }
-        val code = secret ?: return
+        val move = switching
+        val code = move?.secret ?: secret ?: return
+        if (auto) {
+            transport = Transport.AUTO
+            Link.transport = transport
+            updateNotification(recovering = false)
+        }
         main.removeCallbacks(retry)
         val previousWait = waitingFor
         if (accepting && previousWait != 0) lastIssue = null
         waitingFor = 0
         val attempt = generation
         try {
+            if (!host && move != null && Build.VERSION.SDK_INT == 30) {
+                val types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                    (if (bluetooth) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
+                startForeground(1, notification(), types)
+            }
             radioError()?.let {
+                if (move != null && !host) {
+                    if (transport == move.to) rollback.run() else endAttempt(it)
+                    return
+                }
                 if (it == unavailable && (accepting || resumable)) pauseUntil(it, previousWait) else finish(it)
                 return
             }
@@ -361,7 +415,9 @@ class LinkService : VpnService() {
             }
             stage = Stage.DISCOVERY
             if (!rediscovery) replyTimeouts = 0
-            if (resumable) {
+            if (move != null) {
+                Link.show(R.string.switching, host, fixed = fixed)
+            } else if (resumable) {
                 // Each new scan has its own deadline. A silent publisher cannot
                 // leave discovery stuck forever, even if Android sends no error.
                 main.postDelayed(timeout, SETUP_TIMEOUT)
@@ -373,6 +429,10 @@ class LinkService : VpnService() {
                 else if (!rediscovery) record(LogEvent.SEARCH)
                 Link.show(if (accepting) R.string.fixed_waiting else R.string.waiting, host,
                     if (host && !fixed) code else null, diagnostic = lastIssue, fixed = fixed)
+            }
+            if (auto) {
+                startProvider(attempt, code)
+                return
             }
             val progress = {
                 if (current(attempt)) {
@@ -432,6 +492,175 @@ class LinkService : VpnService() {
         }
     }
 
+    // One failed listener must not tear down another radio's discovery or
+    // authenticated session. Retry missing listeners without resetting B's
+    // setup deadline, the code, the sharing window or the timer.
+    private val reopenMethods = Runnable { refreshProvider() }
+
+    private fun refreshProvider() {
+        val provider = link as? AutoProvider ?: return
+        if (!running || stopping || provider.chosen != null) return
+        val all = availableMethods()
+        val methods = switching?.let { all.intersect(it.methods) } ?: all
+        provider.refresh(methods)
+        if (methods.isEmpty() && currentProvider(provider) && !main.hasCallbacks(reopenMethods)) {
+            main.postDelayed(reopenMethods, 15_000)
+        }
+    }
+
+    private fun currentProvider(provider: AutoProvider) =
+        running && !stopping && link === provider && provider.chosen == null
+
+    private fun startProvider(attempt: Long, code: String) {
+        val all = availableMethods()
+        lateinit var provider: AutoProvider
+        // A normal connection offers the listeners still available after setup.
+        // A handover listens only on two radios, but can offer all for the next move.
+        val extra = if (switching == null) emptySet() else all
+        provider = AutoProvider(this, main, code, fixed, requireNotNull(window), extra,
+            listening = { methods ->
+                if (currentProvider(provider)) {
+                    Link.offered = methods
+                    when {
+                        switching != null -> Link.listener?.invoke()
+                        methods.isEmpty() -> Link.show(R.string.auto_unavailable, true, secret, fixed = fixed)
+                        Link.message == R.string.auto_unavailable -> Link.show(
+                            if (fixed) R.string.fixed_waiting else R.string.waiting, true, secret, fixed = fixed)
+                        else -> Link.listener?.invoke()
+                    }
+                }
+            },
+            progress = { method ->
+                if (currentProvider(provider)) record(LogEvent.CONNECTING, method = method)
+            },
+            selected = { method, task, upgraded ->
+                if (current(attempt)) {
+                    main.removeCallbacks(reopenMethods)
+                    transport = method
+                    Link.transport = method
+                    Link.offered = provider.offered.intersect(availableMethods())
+                    autoEnhanced = upgraded
+                    transfer = task
+                    stage = Stage.TRANSFER
+                    Link.show(if (switching != null) R.string.switching else R.string.connecting,
+                        true, fixed = fixed)
+                }
+            },
+            frequencies = { if (current(attempt)) Link.updateFrequencies(it) },
+            connected = { if (current(attempt)) connected(null, autoEnhanced, null) },
+            checkQuality = { if (current(attempt) && active) checkQuality() },
+            requestSwitch = { if (current(attempt) && active) answerSwitch(it) },
+            failed = { method, reason, fault, error ->
+                if (current(attempt)) {
+                    if (provider.chosen != null) {
+                        if (fault == null) endAttempt(reason, error = error) else disconnected(fault, error)
+                    } else {
+                        record(LogEvent.METHOD_FAILED, reason, fault, snapshot = snapshot(error).copy(transport = method),
+                            method = method)
+                        if (!main.hasCallbacks(reopenMethods)) main.postDelayed(reopenMethods, 5_000)
+                    }
+                }
+            })
+        link = provider
+        provider.start(switching?.let { all.intersect(it.methods) } ?: all)
+    }
+
+    private val replyDeadline = Runnable {
+        val target = pendingSwitch
+        if (target != null && transfer?.cancelSwitch(target) == true) declined(target)
+    }
+
+    private fun enableSwitch(attempt: Long) {
+        if (transport !in receivedOffers || receivedOffers.size < 2 || window == null) return
+        Link.switchOptions = receivedOffers
+        Link.switchTransport = choose@{ target ->
+            if (!current(attempt) || !active || pendingSwitch != null || target == transport ||
+                target !in receivedOffers || target == Transport.AUTO) return@choose
+            val usable = hasTransportPermissions(target, false) && transportError(target, false) == null &&
+                (target != Transport.AWARE || awareLocationEnabled())
+            if (!usable || transfer?.requestSwitch(target) != true) {
+                declined(target)
+                return@choose
+            }
+            pendingSwitch = target
+            Link.switchTransport = null
+            Link.listener?.invoke()
+            main.postDelayed(replyDeadline, 10_000)
+        }
+    }
+
+    private fun declined(target: Transport) {
+        pendingSwitch = null
+        main.removeCallbacks(replyDeadline)
+        record(LogEvent.SWITCH_FAILED, R.string.switch_failed, method = target)
+        enableSwitch(generation)
+        Link.show(R.string.active, false, diagnostic = labels.getString(R.string.switch_failed), fixed = fixed)
+    }
+
+    private fun answerSwitch(target: Transport) {
+        val task = transfer ?: return
+        val attempt = generation
+        if (pendingSwitch != null || target == transport || target !in availableMethods()) {
+            task.rejectSwitch(target)
+            record(LogEvent.SWITCH_FAILED, R.string.switch_failed, method = target)
+            return
+        }
+        // Keep the old stream alive until its serialized writer has sent the
+        // response. If B closes first, disconnected() completes this transition.
+        pendingSwitch = target
+        val queued = task.confirmSwitch(target) {
+            main.postDelayed({
+                if (current(attempt) && active && pendingSwitch == target) beginSwitch(target)
+            }, 200)
+        }
+        if (!queued) pendingSwitch = null
+    }
+
+    private fun beginSwitch(target: Transport) {
+        val move = TransportSwitch(transport, target, requireNotNull(secret), requireNotNull(window))
+        switching = move
+        record(LogEvent.SWITCHING, method = target)
+        // Detach only the old stream. The TUN discards traffic until the new
+        // authenticated channel has proved that it belongs to this window.
+        closeAttempt()
+        transport = if (host) Transport.AUTO else target
+        Link.transport = transport
+        Link.show(R.string.switching, host, fixed = fixed)
+        if (!host) main.postDelayed(rollback, 45_000)
+        main.postDelayed(switchDeadline, 90_000)
+        if (host) startAttempt() else main.postDelayed(retry, 600)
+    }
+
+    private val rollback = Runnable {
+        val move = switching
+        if (move != null && !host && !active && !stopping && transport != move.from) {
+            record(LogEvent.SWITCH_FAILED, R.string.switch_failed, snapshot = snapshot())
+            closeAttempt()
+            transport = move.from
+            Link.transport = transport
+            startAttempt()
+        }
+    }
+
+    private val switchDeadline = Runnable {
+        val move = switching
+        if (move != null && !active && !stopping) {
+            record(LogEvent.SWITCH_FAILED, R.string.switch_failed, snapshot = snapshot().copy(transport = move.to),
+                method = move.to)
+            clearSwitch()
+            if (fixed) endAttempt(R.string.switch_failed)
+            else finish(R.string.switch_failed)
+        }
+    }
+
+    private fun clearSwitch() {
+        main.removeCallbacks(rollback)
+        main.removeCallbacks(switchDeadline)
+        main.removeCallbacks(replyDeadline)
+        pendingSwitch = null
+        switching = null
+    }
+
     private fun startBluetooth(attempt: Long, code: String, progress: () -> Unit) {
         val serviceId = BluetoothProtocol.serviceId(transport, code, fixed)
         fun failed(fault: Fault, error: Exception?) {
@@ -489,6 +718,13 @@ class LinkService : VpnService() {
             enhanced = enhanced,
             window = window,
             accepted = { acceptedWindow = it },
+            onOffers = { methods -> main.post { if (current(attempt)) receivedOffers = methods } },
+            onSwitch = { target -> main.post {
+                if (current(attempt) && active && !host && pendingSwitch == target) beginSwitch(target)
+            } },
+            onRejected = { target -> main.post {
+                if (current(attempt) && active && pendingSwitch == target) declined(target)
+            } },
             dnsMonitor = dnsMonitor,
             checkQuality = { main.post { if (current(attempt) && active) checkQuality() } },
             active = { main.post {
@@ -519,12 +755,14 @@ class LinkService : VpnService() {
                 disconnected(Fault.VPN_ROUTE, e)
                 return
             }
-            recoveries++
+            if (switching == null) recoveries++
             updateNotification(recovering = false)
         }
         val restored = resumable
+        val move = switching
+        clearSwitch()
         if (!host && enhanced) window = acceptedWindow
-        if (!host && fixed) classicProvider = (link as? ClassicLink)?.provider
+        if (!host && transport == Transport.CLASSIC) classicProvider = (link as? ClassicLink)?.provider
         active = true
         stage = Stage.ACTIVE
         quality = QualityWatch()
@@ -541,14 +779,33 @@ class LinkService : VpnService() {
                 record(event, snapshot = snapshot().copy(probe = result, probeMs = ms))
             }
         }
-        Link.show(R.string.active, host, diagnostic = if (enhanced) null else labels.getString(R.string.legacy_peer), fixed = fixed)
+        if (!host) enableSwitch(attempt)
+        val returned = move != null && transport == move.from
+        val notice = when {
+            returned -> labels.getString(R.string.switch_failed)
+            !enhanced -> labels.getString(R.string.legacy_peer)
+            else -> null
+        }
+        Link.show(R.string.active, host, diagnostic = notice, fixed = fixed)
         if (resumable) Link.updateRecovery(recoveries, recoveryReason)
-        record(if (restored) LogEvent.RECOVERED else LogEvent.CONNECTED,
-            reason = if (enhanced) null else R.string.legacy_peer, snapshot = snapshot())
+        val event = when {
+            returned -> LogEvent.SWITCH_FAILED
+            move != null -> LogEvent.SWITCHED
+            restored -> LogEvent.RECOVERED
+            else -> LogEvent.CONNECTED
+        }
+        record(event, reason = if (enhanced) null else R.string.legacy_peer, snapshot = snapshot())
+        if (auto || move != null) updateNotification(recovering = false)
         if (transfer != null) poll.run()
     }
 
     private fun disconnected(fault: Fault, error: Exception? = null) {
+        // B can detach as soon as it reads our acknowledgement, before the
+        // writer completion reaches the main queue.
+        if (host && active && pendingSwitch != null && fault != Fault.REMOTE_STOP) {
+            beginSwitch(requireNotNull(pendingSwitch))
+            return
+        }
         when (fault) {
             Fault.BT_PERMISSION -> {
                 finish(fault.message, fault, error)
@@ -583,12 +840,18 @@ class LinkService : VpnService() {
         waitingFor = reason
         lastIssue = labels.getString(reason)
         Link.show(if (host) reason else R.string.recovering, host,
-            diagnostic = if (host) null else lastIssue, fixed = true)
+            diagnostic = if (host) null else lastIssue, fixed = fixed)
         main.postDelayed(retry, 30_000L)
     }
 
     private fun endAttempt(message: Int, fault: Fault? = null, error: Exception? = null, left: Boolean = false) {
         if (!running || stopping) return
+        if (switching != null && !active) {
+            record(LogEvent.METHOD_FAILED, message, fault, snapshot = snapshot(error))
+            closeAttempt()
+            main.postDelayed(retry, 1500)
+            return
+        }
         if ((!accepting && !resumable) || message == transport.permissionError || message == R.string.unsupported) {
             finish(message, fault, error)
             return
@@ -629,7 +892,7 @@ class LinkService : VpnService() {
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(labels.getString(R.string.app_name))
-            .apply { if (bluetooth) setSubText(labels.getString(transport.label)) }
+            .apply { if (bluetooth || auto || switching != null) setSubText(labels.getString(transport.label)) }
             .setContentText(labels.getString(when {
                 recovering -> R.string.recovery_notification
                 timer?.deadlineMs != null -> R.string.timer_notification
@@ -664,6 +927,14 @@ class LinkService : VpnService() {
     private fun closeAttempt() {
         generation++
         main.removeCallbacks(poll)
+        main.removeCallbacks(reopenMethods)
+        main.removeCallbacks(replyDeadline)
+        pendingSwitch = null
+        Link.switchTransport = null
+        Link.switchOptions = emptySet()
+        Link.offered = emptySet()
+        receivedOffers = emptySet()
+        autoEnhanced = false
         Link.reportProbe = null
         dnsMonitor = null
         stage = Stage.WAITING
@@ -700,6 +971,7 @@ class LinkService : VpnService() {
         timer?.close()
         timer = null
         closeAttempt()
+        clearSwitch()
         tunnel?.close()
         tunnel = null
         window = null

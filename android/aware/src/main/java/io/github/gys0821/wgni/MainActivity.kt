@@ -6,7 +6,6 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -23,6 +22,9 @@ import android.widget.*
 // Main-thread state. Keep the code out of notifications, saved instance state and logs.
 internal object Link {
     var transport = Transport.AWARE
+    var offered: Set<Transport> = emptySet()
+    var switchOptions: Set<Transport> = emptySet()
+    var switchTransport: ((Transport) -> Unit)? = null
     var message = R.string.idle
         private set
     var provider: Boolean? = null
@@ -71,6 +73,11 @@ internal object Link {
             changeTimer = null
             timerPending = false
         }
+        if (host == null) {
+            offered = emptySet()
+            switchOptions = emptySet()
+            switchTransport = null
+        }
         if (host == null || host != provider) {
             recoveries = 0
             recoveryReason = null
@@ -96,9 +103,17 @@ class MainActivity : WgniActivity() {
     private companion object {
         const val START_VISIBLE = 3
         const val RENEW_VISIBLE = 4
+        const val SWITCH_PERMISSIONS = 5
         const val PENDING_CLASSIC = "classic_start"
     }
 
+    private data class SwitchRequest(
+        val source: Transport,
+        val target: Transport,
+        val action: (Transport) -> Unit
+    )
+
+    private var pendingSwitch: SwitchRequest? = null
     private var pendingClassic: Bundle? = null
     private val roles by lazy { findViewById<RadioGroup>(R.id.roles) }
     private val host get() = roles.checkedRadioButtonId == R.id.provider
@@ -112,7 +127,13 @@ class MainActivity : WgniActivity() {
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
     private val picker by lazy { findViewById<Button>(R.id.transport_picker) }
-    private var transport = Transport.AWARE
+    private val preferenceKey get() = if (host) "provider_transport" else "transport"
+    private val transport: Transport get() {
+        if (Link.provider != null) return Link.transport
+        val name = options.getString(preferenceKey, null)
+        return Transport.entries.firstOrNull { it.name == name && (host || it != Transport.AUTO) }
+            ?: if (host) Transport.AUTO else Transport.AWARE
+    }
     private var chooser: AlertDialog? = null
     private fun text(id: Int) = findViewById<TextView>(id)
     private val timing by lazy { text(R.id.link_timing) }
@@ -133,9 +154,10 @@ class MainActivity : WgniActivity() {
         }
         codes = FixedCodes(this)
         timer = TimerControls(this, { codes }, ::render)
-        val saved = options.getString("transport", null)
-        transport = Transport.entries.firstOrNull { it.name == saved } ?: Transport.AWARE
-        picker.setOnClickListener { chooseTransport() }
+        picker.setOnClickListener { if (Link.provider == null) chooseTransport() }
+        text(R.id.switch_transport).setOnClickListener {
+            if (Link.provider == false) Link.switchTransport?.let { chooseTransport(it) }
+        }
         val config = resources.configuration
         if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
             findViewById<View>(R.id.brand).visibility = View.GONE
@@ -164,12 +186,7 @@ class MainActivity : WgniActivity() {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
                 startService(Intent(this, LinkService::class.java).setAction(LinkService.STOP))
-            } else if (!hasTransportPermissions(transport, host)) {
-                val required = transport.permissions(host).toMutableList()
-                if (ACCESS_FINE_LOCATION in required) required.add(ACCESS_COARSE_LOCATION)
-                if (Build.VERSION.SDK_INT >= 33) required.add(POST_NOTIFICATIONS)
-                requestPermissions(required.toTypedArray(), 1)
-            } else begin()
+            } else if (!requestAccess(transport, 1)) begin()
         }
     }
 
@@ -177,8 +194,26 @@ class MainActivity : WgniActivity() {
         for (id in buttons) text(id).setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
     }
 
+    private fun requestAccess(method: Transport, requestCode: Int): Boolean {
+        val required = if (method == Transport.AUTO) {
+            autoMethods(requireGrants = false).flatMap { it.permissions(true) }.distinct()
+        } else method.permissions(host)
+        val missing = required.filterTo(mutableListOf()) { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) return false
+        if (ACCESS_FINE_LOCATION in missing) missing.add(ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33 && requestCode != SWITCH_PERMISSIONS) missing.add(POST_NOTIFICATIONS)
+        requestPermissions(missing.toTypedArray(), requestCode)
+        return true
+    }
+
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        if (code == SWITCH_PERMISSIONS) {
+            val request = pendingSwitch ?: return
+            pendingSwitch = null
+            switchMethod(request, ask = false)
+            return
+        }
         if (code != 1 || Link.provider != null) return
         if (hasTransportPermissions(transport, host)) begin()
         else rejected(transport.permissionError)
@@ -191,8 +226,7 @@ class MainActivity : WgniActivity() {
 
     private fun begin() {
         transportError(transport, host)?.let { rejected(it); return }
-        if (transport == Transport.AWARE && Build.VERSION.SDK_INT < 33 &&
-            getSystemService(LocationManager::class.java)?.isLocationEnabled != true) {
+        if (transport == Transport.AWARE && !awareLocationEnabled()) {
             rejected(R.string.permission)
             return
         }
@@ -218,18 +252,25 @@ class MainActivity : WgniActivity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (code == START_VISIBLE) {
-            val pending = pendingClassic ?: return
-            pendingClassic = null
-            if (Link.provider != null || transport != Transport.CLASSIC || !host ||
-                pending.getBoolean("fixed") != fixed) return
             // Android returns the approved duration in seconds. A renewal never starts a session.
-            if (result <= 0) return rejected(R.string.bt_visibility)
-            if (!hasTransportPermissions(transport, host)) return rejected(R.string.bt_permission)
-            transportError(transport, host)?.let { return rejected(it) }
-            startLink(Intent(this, LinkService::class.java).putExtras(pending))
+            completeVisibility(if (result > 0) null else R.string.bt_visibility)
         } else if (code == 2 && Link.provider == null) {
             if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
         }
+    }
+
+    private fun completeVisibility(error: Int?) {
+        val pending = pendingClassic ?: return
+        pendingClassic = null
+        if (Link.provider != null || !host || pending.getString("transport") != transport.name ||
+            pending.getBoolean("fixed") != fixed) return
+        if (error != null) {
+            if (transport != Transport.AUTO || autoMethods().none { it != Transport.CLASSIC }) return rejected(error)
+            pending.putBoolean("skipClassic", true)
+        }
+        if (!hasTransportPermissions(transport, host)) return rejected(transport.permissionError)
+        transportError(transport, host)?.let { return rejected(it) }
+        startLink(Intent(this, LinkService::class.java).putExtras(pending))
     }
 
     private fun showChooser(dialog: AlertDialog) {
@@ -239,22 +280,57 @@ class MainActivity : WgniActivity() {
         dialog.show()
     }
 
-    private fun chooseTransport() {
-        val labels = Transport.entries.map { getString(it.label) }
-        showChooser(AlertDialog.Builder(this).setTitle(R.string.transport_method)
-            .setSingleChoiceItems(labels.toTypedArray(), transport.ordinal) { dialog, index ->
+    private fun chooseTransport(switch: ((Transport) -> Unit)? = null) {
+        val current = transport
+        val choices = Transport.entries.filter { method ->
+            if (switch != null) method != Transport.AUTO && (method == current || method in Link.switchOptions)
+            else host || method != Transport.AUTO
+        }
+        val labels = choices.map { getString(it.label) }
+        val title = if (switch == null) R.string.transport_method else R.string.switch_transport
+        showChooser(AlertDialog.Builder(this).setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), choices.indexOf(current)) { dialog, index ->
                 dialog.dismiss()
-                if (Link.provider == null && index != transport.ordinal) {
-                    transport = Transport.entries[index]
-                    options.edit().putString("transport", transport.name).apply()
-                    Link.show(R.string.idle)
+                val target = choices[index]
+                if (target != current) {
+                    if (switch != null) switchMethod(SwitchRequest(current, target, switch), ask = true)
+                    else if (Link.provider == null) {
+                        options.edit().putString(preferenceKey, target.name).apply()
+                        Link.show(R.string.idle)
+                    }
                 }
             }
             .setNegativeButton(android.R.string.cancel, null).create())
     }
 
-    private fun canRenew() = Link.provider == true && Link.transport == Transport.CLASSIC &&
-        Link.fixed && Link.message == R.string.fixed_waiting
+    // An older permission prompt must never move a new receiver session.
+    private fun switchMethod(request: SwitchRequest, ask: Boolean) {
+        val (source, target, action) = request
+        if (Link.provider != false || Link.switchTransport !== action || source != Link.transport ||
+            target !in Link.switchOptions) return
+        try {
+            transportError(target, false)?.let { return Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+            if (target == Transport.AWARE && !awareLocationEnabled()) {
+                return Toast.makeText(this, R.string.permission, Toast.LENGTH_LONG).show()
+            }
+            if (ask) {
+                pendingSwitch = request
+                if (requestAccess(target, SWITCH_PERMISSIONS)) return
+                pendingSwitch = null
+            }
+            if (hasTransportPermissions(target, false)) action(target)
+            else Toast.makeText(this, target.permissionError, Toast.LENGTH_LONG).show()
+        } catch (_: RuntimeException) {
+            pendingSwitch = null
+            Toast.makeText(this, R.string.switch_failed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun canRenew() = Link.provider == true &&
+        ((Link.transport == Transport.CLASSIC && Link.fixed && Link.message == R.string.fixed_waiting) ||
+            (Transport.CLASSIC in Link.offered && (Link.message == R.string.waiting ||
+                Link.message == R.string.fixed_waiting || Link.message == R.string.active ||
+                Link.message == R.string.switching)))
 
     private fun discoverable(): Boolean {
         // Only B needs to scan. On Android 12+ A may query visibility if it already has that grant.
@@ -276,10 +352,8 @@ class MainActivity : WgniActivity() {
             startActivityForResult(intent, request)
         } catch (e: RuntimeException) {
             val reason = if (e is SecurityException) R.string.bt_permission else R.string.bt_visibility
-            if (request == START_VISIBLE) {
-                pendingClassic = null
-                rejected(reason)
-            } else Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            if (request == START_VISIBLE) completeVisibility(reason)
+            else Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -288,7 +362,9 @@ class MainActivity : WgniActivity() {
         val intent = Intent(this, LinkService::class.java)
             .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
         if (host && fixed && timer.selected && !timer.prepare(intent)) return
-        if (host && transport == Transport.CLASSIC && !discoverable()) {
+        val classic = transport == Transport.CLASSIC ||
+            (transport == Transport.AUTO && Transport.CLASSIC in autoMethods())
+        if (host && classic && !discoverable()) {
             // Only the role, mode, transport and optional timer duration survive recreation.
             pendingClassic = intent.extras
             requestVisibility(START_VISIBLE)
@@ -404,7 +480,11 @@ class MainActivity : WgniActivity() {
         if (running) {
             roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
             modes.check(if (Link.fixed) R.id.fixed else R.id.once)
-            transport = Link.transport
+            // Persist the receiver's working radio, never an unconfirmed switch target.
+            if (!host && Link.activeSince != null && transport != Transport.AUTO &&
+                options.getString(preferenceKey, null) != transport.name) {
+                options.edit().putString(preferenceKey, transport.name).apply()
+            }
         }
         picker.isEnabled = !running
         picker.setText(transport.label)
@@ -440,15 +520,25 @@ class MainActivity : WgniActivity() {
             textSize = if (ready) 23f else if (brief) 20f else 17f
         }
         renderTiming()
+        text(R.id.auto_methods).apply {
+            val offered = Link.offered
+            visibility = if (running && host && offered.isNotEmpty()) View.VISIBLE else View.GONE
+            text = getString(R.string.auto_methods, offered.joinToString(" · ") { getString(it.label) })
+        }
+        val change = !host && running && Link.switchTransport != null &&
+            Link.switchOptions.any { it != Transport.AUTO && it != Link.transport }
+        text(R.id.switch_transport).visibility = if (change) View.VISIBLE else View.GONE
         val renew = canRenew()
         text(R.id.bt_renew).visibility = if (renew) View.VISIBLE else View.GONE
         text(R.id.help).apply {
             visibility = when {
-                renew || status == R.string.active -> View.VISIBLE
+                renew || change || status == R.string.active -> View.VISIBLE
                 running || status == unavailable -> View.GONE
                 else -> View.VISIBLE
             }
             setText(when {
+                status == R.string.active && Link.diagnostic == getString(R.string.switch_failed) -> R.string.switch_failed
+                change -> R.string.switch_hint
                 renew -> R.string.bt_renew_help
                 status == R.string.active -> R.string.active_hint
                 showResult && unavailable != null -> unavailable

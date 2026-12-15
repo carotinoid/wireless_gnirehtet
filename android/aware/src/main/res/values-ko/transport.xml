@@ -1,5 +1,13 @@
 <resources>
     <string name="transport_method">무선 통신 방식</string>
+    <string name="transport_auto">자동 · B가 선택</string>
+    <string name="auto_intro">A에서 사용 가능한 통신 방식 중 B가 하나를 선택합니다. 두 기기에서 같은 코드를 사용하세요. 블루투스 클래식을 쓰려면 Android에서 A를 최대 5분 동안 공개하도록 허용하세요.</string>
+    <string name="auto_methods">A에서 사용 가능 · %1$s</string>
+    <string name="auto_unavailable">사용 가능한 통신 방식이 없습니다. Wi-Fi와 블루투스, 앱 권한을 확인하세요. Android 11과 12에서는 Wi-Fi Aware를 사용하려면 위치 기능도 켜세요.</string>
+    <string name="switch_transport">통신 방식 전환</string>
+    <string name="switch_hint">통신 방식을 바꾸면 A에 다시 연결하는 동안 인터넷이 잠시 끊길 수 있습니다.</string>
+    <string name="switching">통신 방식 전환 중 · 다시 연결하는 중…</string>
+    <string name="switch_failed">통신 방식을 바꾸지 못했습니다. 두 기기의 상태를 확인하세요.</string>
     <string name="transport_classic">블루투스 클래식</string>
     <string name="transport_coded">장거리 블루투스 LE</string>
     <string name="aware_intro">두 기기에서 Wi-Fi를 켜세요. WGNI가 핫스팟 없이 상대 기기를 찾습니다.</string>

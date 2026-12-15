@@ -28,6 +28,7 @@
     <string name="fault_send">Android 无法发送发现消息，请检查两台设备的 Wi-Fi Aware。</string>
     <string name="stage_prepare">准备中</string>
     <string name="stage_discovery">发现设备</string>
+    <string name="stage_auto_discovery">正在通过可用的连接方式等待 B</string>
     <string name="stage_reply">等待发现响应</string>
     <string name="stage_path">建立 Wi-Fi Aware 数据路径</string>
     <string name="stage_transfer">设置中继和 VPN</string>

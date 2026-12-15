@@ -10,6 +10,10 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     STANDBY(R.string.log_standby),
     CONNECTING(R.string.log_connecting),
     CONNECTED(R.string.active, R.color.focus),
+    SWITCHING(R.string.log_switching),
+    SWITCHED(R.string.log_switched, R.color.focus),
+    SWITCH_FAILED(R.string.log_switch_failed, R.color.status_warn),
+    METHOD_FAILED(R.string.log_method_failed, R.color.status_warn),
     DNS_SLOW(R.string.log_dns_slow, R.color.status_warn),
     DNS_OK(R.string.log_dns_ok, R.color.focus),
     DNS_ERROR(R.string.log_dns_error, R.color.status_warn),
@@ -38,6 +42,7 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     STOPPED(R.string.log_stopped);
 
     val issue get() = when (this) {
+        SWITCH_FAILED, METHOD_FAILED,
         DNS_SLOW, DNS_ERROR, REPLY_DELAY, PEER_SLOW, WRITE_STALL, DATA_STALL, VPN_DROP,
         PROBE_FAILED, ROUTE_CHANGED, SERVICE_ENDED, UNFINISHED, PAUSED, RETRY, RETURN, FAILED, LOST -> true
         else -> false
@@ -56,6 +61,7 @@ internal class ConnectionLog(context: Context) {
             R.string.permission, R.string.vpn_permission, R.string.unsupported, R.string.unavailable,
             R.string.bt_permission, R.string.bt_pair_first, R.string.bt_visibility, R.string.bt_disabled,
             R.string.bt_unsupported, R.string.coded_unsupported,
+            R.string.auto_unavailable, R.string.switching, R.string.switch_failed,
             R.string.invalid_key, R.string.storage_error, R.string.mobile, R.string.mobile_wait,
             R.string.relay_wait, R.string.timeout, R.string.fixed_timeout, R.string.failed,
             R.string.timer_invalid, R.string.timer_pin_error, R.string.timer_alarm_error,

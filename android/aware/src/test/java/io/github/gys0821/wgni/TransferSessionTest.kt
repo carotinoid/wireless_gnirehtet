@@ -19,20 +19,25 @@ class TransferSessionTest {
     private val a = LinkedBlockingQueue<String>()
     private val b = LinkedBlockingQueue<String>()
     private val quality = LinkedBlockingQueue<Boolean>()
+    private val methods = setOf(Transport.AWARE, Transport.CLASSIC)
     private fun listener() = ServerSocket(0, 2, local).apply { soTimeout = 3000 }
     private fun <T> LinkedBlockingQueue<T>.next() = poll(3, TimeUnit.SECONDS)
 
-    private fun provider(enhanced: Boolean) = Transfer(
+    private fun provider(
+        enhanced: Boolean, offers: Set<Transport> = emptySet(), admit: () -> Boolean = { true }
+    ) = Transfer(
         protect = { false }, establish = { null },
         active = { a.add("active") }, failure = { fault, _ -> a.add(fault.name) },
-        enhanced = enhanced, window = if (enhanced) window else null
+        enhanced = enhanced, window = if (enhanced) window else null,
+        admit = admit, offers = offers, onSwitch = { a.add("request $it") }
     )
 
     private fun receiver(enhanced: Boolean, previous: Long?, session: TunnelSession? = null) = Transfer(
         protect = { true }, establish = { b.add("unexpected VPN"); null },
         active = { b.add("active") }, failure = { fault, _ -> b.add(fault.name) },
         enhanced = enhanced, window = previous, accepted = { b.add(it.toString()) }, tunnel = session,
-        checkQuality = { quality.add(true) }
+        checkQuality = { quality.add(true) }, onOffers = { b.add("offers $it") },
+        onSwitch = { b.add("accepted $it") }, onRejected = { b.add("rejected $it") }
     )
 
     private val udp = ByteArray(31).apply {
@@ -60,6 +65,30 @@ class TransferSessionTest {
         for (transport in listOf(Transport.CLASSIC, Transport.CODED)) exchange(true, transport)
     }
 
+    @Test fun switchingFromAwareToBluetoothKeepsTheVpnAndWindow() = exchange(true, auto = true)
+
+    private fun negotiate(host: Transfer, guest: Transfer, target: Transport) {
+        assertFalse(host.requestSwitch(target))
+        assertFalse(guest.requestSwitch(Transport.CODED))
+        assertFalse(host.rejectSwitch(target))
+        assertTrue(guest.requestSwitch(target))
+        assertFalse(guest.requestSwitch(target))
+        assertEquals("request $target", a.next())
+        assertNull(b.poll())
+        assertFalse(host.confirmSwitch(methods.single { it != target }) { a.add("wrong") })
+        assertTrue(host.rejectSwitch(target))
+        assertEquals("rejected $target", b.next())
+
+        // A rejection leaves the stream usable. Only a matching ACK commits B.
+        assertTrue(guest.requestSwitch(target))
+        assertEquals("request $target", a.next())
+        assertTrue(host.confirmSwitch(target) { a.add("sent") })
+        assertEquals("sent", a.next())
+        assertEquals("accepted $target", b.next())
+        assertFalse(host.rejectSwitch(target))
+        assertFalse(guest.requestSwitch(target))
+    }
+
     // Expose only Bluetooth-like streams with short reads, no TCP socket options.
     private fun stream(socket: Socket) = PeerStream(Closeable { socket.close() },
         object : FilterInputStream(socket.getInputStream()) {
@@ -68,13 +97,14 @@ class TransferSessionTest {
 
     private val code = "ABCDEFGHJKLMNPQR"
 
-    private fun exchange(enhanced: Boolean, transport: Transport? = null) {
+    private fun exchange(enhanced: Boolean, initial: Transport? = null, auto: Boolean = false) {
         val tun = TestTun()
         TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
             session.attempt().use { it.attach({ tun }) { _, _ -> } }
             repeat(if (enhanced) 2 else 1) { round ->
                 val previous = if (round == 0) null else window
-                provider(enhanced).use { host ->
+                val transport = if (auto && round == 1) Transport.CLASSIC else initial
+                provider(enhanced, if (auto) methods else emptySet()).use { host ->
                     receiver(enhanced, previous, session).use { guest ->
                         listener().use { server ->
                             lateinit var outbound: Socket
@@ -93,8 +123,11 @@ class TransferSessionTest {
                                 relay.soTimeout = 3000
                                 DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)
                                 assertEquals("active", a.next())
+                                if (auto) assertEquals("offers $methods", b.next())
                                 if (enhanced) assertEquals(window.toString(), b.next())
                                 assertEquals("active", b.next())
+                                if (auto) negotiate(host, guest, if (round == 0) Transport.CLASSIC else Transport.AWARE)
+                                else assertFalse(guest.requestSwitch(Transport.CLASSIC))
                                 for (socket in listOf(outbound, inbound)) {
                                     assertEquals(transport == null, socket.keepAlive)
                                     assertEquals(transport == null, socket.tcpNoDelay)
@@ -159,8 +192,56 @@ class TransferSessionTest {
         assertNull(b.poll())
     }
 
+    @Test fun deniedAdmissionClosesOnlyThatCandidateBeforeOpeningTheRelay() {
+        for (enhanced in listOf(false, true)) {
+            provider(enhanced, methods) { a.add("admit"); false }.use { host ->
+                listener().use { server ->
+                    Socket(local, server.localPort).use { socket ->
+                        socket.soTimeout = 3000
+                        host.bridge(server.accept(), server.localPort)
+                        val input = DataInputStream(socket.getInputStream())
+                        if (enhanced) {
+                            assertEquals(0x57473032, input.readInt())
+                            assertEquals(window, input.readLong())
+                            assertEquals(3, input.readUnsignedByte())
+                            assertNull(a.poll())
+                            socket.getOutputStream().write(1)
+                        }
+                        assertEquals("admit", a.next())
+                        assertEquals(-1, input.read())
+                        server.soTimeout = 100
+                        assertThrows(java.net.SocketTimeoutException::class.java) { server.accept() }
+                        assertNull(a.poll())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun invalidSwitchMasksCannotStartVpnOrReceiveAnAck() {
+        for (invalid in listOf(0, 8, 255)) {
+            receiver(true, null).use { guest ->
+                listener().use { server ->
+                    guest.connect(InetSocketAddress(local, server.localPort)) {}
+                    server.accept().use { host ->
+                        host.soTimeout = 3000
+                        DataOutputStream(host.getOutputStream()).apply {
+                            writeInt(0x57473032)
+                            writeLong(window)
+                            writeByte(invalid)
+                        }
+                        assertEquals("RECEIVE_ID", b.next())
+                        guest.close()
+                        assertEquals(-1, host.getInputStream().read())
+                        assertNull(b.poll())
+                    }
+                }
+            }
+        }
+    }
+
     @Test fun wrongBluetoothCodeFailsBeforeTheRelayOrVpnOpens() {
-        provider(true).use { host ->
+        provider(true, methods) { a.add("unexpected admit"); true }.use { host ->
             receiver(true, null).use { guest ->
                 listener().use { server ->
                     val socket = Socket(local, server.localPort)
@@ -197,7 +278,7 @@ class TransferSessionTest {
     }
 
     @Test fun changedWindowCannotStartEitherEndpointOrContactRelay() {
-        provider(true).use { host ->
+        provider(true, methods) { a.add("unexpected admit"); true }.use { host ->
             receiver(true, window + 1).use { guest ->
                 listener().use { server ->
                     guest.connect(InetSocketAddress(local, server.localPort)) {}

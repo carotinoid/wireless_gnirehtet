@@ -1,5 +1,13 @@
 <resources>
     <string name="transport_method">Connection method</string>
+    <string name="transport_auto">Auto · B chooses</string>
+    <string name="auto_intro">A offers the available methods. B selects one using the same code. For Bluetooth Classic, let Android make A visible for up to 5 minutes.</string>
+    <string name="auto_methods">Available on A · %1$s</string>
+    <string name="auto_unavailable">No sharing method is ready. Check Wi-Fi, Bluetooth and app permissions. On Android 11 and 12, turn on Location for Wi-Fi Aware.</string>
+    <string name="switch_transport">Switch connection method</string>
+    <string name="switch_hint">Switching reconnects to A and may briefly interrupt internet access.</string>
+    <string name="switching">Switching connection method · Reconnecting…</string>
+    <string name="switch_failed">Could not switch connection methods. Check both devices.</string>
     <string name="transport_classic">Bluetooth Classic</string>
     <string name="transport_coded">Bluetooth LE Long Range</string>
     <string name="aware_intro">Turn on Wi-Fi on both devices. WGNI finds the other device without a hotspot.</string>

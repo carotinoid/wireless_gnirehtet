@@ -1,6 +1,6 @@
 # WGNI Aware 0.5.0 · Device test checklist
 
-**A** shares its mobile connection. **B** receives it. **C** is a third device that only scans for Wi-Fi networks. Run these checks on physical devices with 0.5.0 (version code 11). For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log.
+**A** shares its mobile connection. **B** receives it. **C** is a third device that only scans for Wi-Fi networks. Run these checks on physical devices with 0.5.0 (version code 11). On the Bluetooth test branch, explicitly select **Wi-Fi Aware** on A and B for these Wi-Fi-only tests. See [receiver selection and switching](bluetooth-test.md) to test Auto. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log.
 
 ## 1. Check the Wi-Fi network list
 

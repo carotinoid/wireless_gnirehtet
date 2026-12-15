@@ -12,6 +12,12 @@
     <string name="log_standby">Waiting for a receiver</string>
     <string name="log_search">Searching for a peer</string>
     <string name="log_connecting">Establishing a secure link</string>
+    <string name="log_switching">Switching to %1$s</string>
+    <string name="log_switched">Switched to %1$s</string>
+    <string name="log_switch_failed">Could not switch to %1$s</string>
+    <string name="log_switch_restored">Switch failed · Back on %1$s</string>
+    <string name="log_switch_timeout">Connection method switch timed out</string>
+    <string name="log_method_failed">Could not use %1$s</string>
     <string name="log_reconnecting">Reconnection attempt %1$d</string>
     <string name="log_recovered">Connection restored</string>
     <string name="log_retry">Retrying in %1$d s</string>

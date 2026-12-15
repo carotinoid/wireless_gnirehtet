@@ -16,12 +16,14 @@ internal class LogText(private val context: Context) {
     fun time(entry: ConnectionLog.Entry): String = local(entry.time).format(clock)
 
     private fun discovery(transport: Transport, host: Boolean) = when (transport) {
+        Transport.AUTO -> R.string.stage_auto_discovery
         Transport.AWARE -> R.string.stage_discovery
         Transport.CLASSIC -> if (host) R.string.stage_rfcomm_listen else R.string.stage_classic_scan
         Transport.CODED -> if (host) R.string.stage_coded_advertise else R.string.stage_coded_scan
     }
 
     private fun path(transport: Transport, host: Boolean) = when (transport) {
+        Transport.AUTO -> R.string.log_connecting
         Transport.AWARE -> R.string.stage_path
         Transport.CLASSIC -> if (host) R.string.stage_rfcomm_connect else R.string.stage_rfcomm_match
         Transport.CODED -> R.string.stage_coded_channel
@@ -32,6 +34,13 @@ internal class LogText(private val context: Context) {
             else discovery(entry.transport, entry.host))
         LogEvent.CONNECTING -> text(if (entry.transport == Transport.AWARE) entry.event.title
             else path(entry.transport, entry.host))
+        LogEvent.SWITCHING, LogEvent.SWITCHED, LogEvent.METHOD_FAILED ->
+            text(entry.event.title, text(entry.transport.label))
+        LogEvent.SWITCH_FAILED -> when {
+            entry.transport == Transport.AUTO -> text(R.string.log_switch_timeout)
+            entry.snapshot?.stage == Stage.ACTIVE -> text(R.string.log_switch_restored, text(entry.transport.label))
+            else -> text(entry.event.title, text(entry.transport.label))
+        }
         LogEvent.PAUSED -> text(if (entry.reason == R.string.bt_disabled) R.string.log_bt_wait else entry.event.title)
         LogEvent.TIMER_SET -> {
             val end = local(entry.value)
@@ -62,7 +71,12 @@ internal class LogText(private val context: Context) {
     fun isIssue(entry: ConnectionLog.Entry) = entry.fault != Fault.REMOTE_STOP &&
         entry.event.issue
 
-    fun issueTitle(entry: ConnectionLog.Entry): String = when (entry.fault) {
+    fun issueTitle(entry: ConnectionLog.Entry): String = when (entry.event) {
+        LogEvent.SWITCH_FAILED, LogEvent.METHOD_FAILED -> title(entry)
+        else -> faultTitle(entry)
+    }
+
+    private fun faultTitle(entry: ConnectionLog.Entry): String = when (entry.fault) {
         Fault.BT_PERMISSION, Fault.BT_PAIR, Fault.BT_LISTEN, Fault.BT_CONNECT,
         Fault.BT_ADVERTISE -> text(R.string.log_bt_setup)
         Fault.BT_SCAN -> text(R.string.log_bt_scan)
@@ -88,10 +102,13 @@ internal class LogText(private val context: Context) {
             entry.event == LogEvent.DATA_STALL -> R.string.hint_stall
             entry.event == LogEvent.PROBE_FAILED -> R.string.hint_probe
             entry.event == LogEvent.ROUTE_CHANGED -> R.string.hint_route
-            entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 ->
-                if (entry.transport == Transport.AWARE) R.string.hint_write else R.string.hint_bt_write
+            entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 -> when (entry.transport) {
+                Transport.AWARE -> R.string.hint_write
+                Transport.CLASSIC, Transport.CODED -> R.string.hint_bt_write
+                Transport.AUTO -> return null
+            }
             entry.event == LogEvent.PEER_SLOW || entry.fault == Fault.HEARTBEAT -> R.string.hint_missed
-            entry.transport != Transport.AWARE && (entry.fault == Fault.BT_SCAN || entry.fault == Fault.BT_CONNECT ||
+            entry.transport.isBluetooth && (entry.fault == Fault.BT_SCAN || entry.fault == Fault.BT_CONNECT ||
                 entry.reason == R.string.timeout || entry.reason == R.string.fixed_timeout) -> when {
                 data?.stage == Stage.TRANSFER -> R.string.hint_bt_transfer
                 entry.transport == Transport.CLASSIC -> R.string.hint_rfcomm
@@ -142,12 +159,12 @@ internal class LogText(private val context: Context) {
             Stage.DISCOVERY -> discovery(s.transport, host)
             Stage.REPLY -> R.string.stage_reply
             Stage.PATH -> path(s.transport, host)
-            Stage.TRANSFER -> if (aware) R.string.stage_transfer else R.string.stage_bt_transfer
+            Stage.TRANSFER -> if (s.transport.isBluetooth) R.string.stage_bt_transfer else R.string.stage_transfer
             Stage.ACTIVE -> R.string.stage_active
             Stage.WAITING -> R.string.stage_waiting
         }
         if (!live || s.stage != Stage.ACTIVE) add(text(R.string.diag_stage, text(stage)))
-        if (!aware && (s.stage == Stage.TRANSFER || s.stage == Stage.ACTIVE)) {
+        if (s.transport.isBluetooth && (s.stage == Stage.TRANSFER || s.stage == Stage.ACTIVE)) {
             add(text(R.string.diag_bt_channel, if (s.transport == Transport.CLASSIC) "RFCOMM" else "LE L2CAP CoC"))
             // Only B reads the actual PHY over GATT, before opening the LE channel.
             if (!host && s.transport == Transport.CODED && s.stage == Stage.ACTIVE) add(text(R.string.diag_coded_phy))

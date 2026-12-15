@@ -11,11 +11,18 @@ import android.os.Build
 internal enum class Transport(val label: Int, val intro: Int) {
     AWARE(R.string.transport_name, R.string.aware_intro),
     CLASSIC(R.string.transport_classic, R.string.classic_intro),
-    CODED(R.string.transport_coded, R.string.coded_intro);
+    CODED(R.string.transport_coded, R.string.coded_intro),
+    AUTO(R.string.transport_auto, R.string.auto_intro);
 
-    val permissionError get() = if (this == AWARE) R.string.permission else R.string.bt_permission
+    val isBluetooth get() = this == CLASSIC || this == CODED
+    val permissionError get() = when (this) {
+        AUTO -> R.string.auto_unavailable
+        AWARE -> R.string.permission
+        else -> R.string.bt_permission
+    }
 
     fun permissions(host: Boolean): List<String> = when {
+        this == AUTO -> if (host) AWARE.permissions(true) + CLASSIC.permissions(true) else emptyList()
         this == AWARE -> listOf(if (Build.VERSION.SDK_INT >= 33) NEARBY_WIFI_DEVICES else ACCESS_FINE_LOCATION)
         Build.VERSION.SDK_INT < 31 -> if (host) emptyList() else listOf(ACCESS_FINE_LOCATION)
         host -> listOf(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
@@ -23,8 +30,21 @@ internal enum class Transport(val label: Int, val intro: Int) {
     }
 }
 
-internal fun Context.hasTransportPermissions(transport: Transport, host: Boolean) =
-    transport.permissions(host).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+internal fun Context.hasTransportPermissions(transport: Transport, host: Boolean): Boolean {
+    if (transport == Transport.AUTO) return host && autoMethods().isNotEmpty()
+    return transport.permissions(host).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+}
+
+// Offer only radios that are usable now. Before prompting, check hardware and
+// settings independently of runtime permissions so one denial cannot block the others.
+internal fun Context.autoMethods(requireGrants: Boolean = true): Set<Transport> =
+    Transport.entries.filterTo(linkedSetOf()) { method ->
+        method != Transport.AUTO && (!requireGrants || hasTransportPermissions(method, true)) &&
+            transportError(method, true) == null && (method != Transport.AWARE || awareLocationEnabled())
+    }
+
+internal fun Context.awareLocationEnabled() = Build.VERSION.SDK_INT >= 33 ||
+    getSystemService(LocationManager::class.java)?.isLocationEnabled == true
 
 internal fun Context.awareError(): Int? = when {
     !packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) -> R.string.unsupported
@@ -33,6 +53,9 @@ internal fun Context.awareError(): Int? = when {
 }
 
 internal fun Context.transportError(transport: Transport, host: Boolean): Int? {
+    if (transport == Transport.AUTO) {
+        return if (host && autoMethods(requireGrants = false).isNotEmpty()) null else R.string.auto_unavailable
+    }
     if (transport == Transport.AWARE) return awareError()
     val coded = transport == Transport.CODED
     val feature = if (coded) PackageManager.FEATURE_BLUETOOTH_LE else PackageManager.FEATURE_BLUETOOTH

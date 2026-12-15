@@ -12,6 +12,12 @@
     <string name="log_standby">수신 기기 연결 대기 중</string>
     <string name="log_search">상대 기기 검색 중</string>
     <string name="log_connecting">보안 연결 설정 중</string>
+    <string name="log_switching">%1$s 방식으로 전환 중</string>
+    <string name="log_switched">%1$s 방식으로 전환됨</string>
+    <string name="log_switch_failed">%1$s 방식으로 전환 실패</string>
+    <string name="log_switch_restored">전환 실패 · 기존 %1$s 연결 복구됨</string>
+    <string name="log_switch_timeout">통신 방식 전환 시간 초과</string>
+    <string name="log_method_failed">%1$s 방식 사용 실패</string>
     <string name="log_reconnecting">재연결 시도 %1$d회차</string>
     <string name="log_recovered">연결 복구 완료</string>
     <string name="log_retry">%1$d초 후 재시도</string>

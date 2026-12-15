@@ -44,8 +44,9 @@ internal object Frames {
             !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
 }
 
-// WG01, only on enhanced links
+// Enhanced links use WG01 unless the provider offers transport switching.
 private const val WINDOW_HELLO = 0x57473031
+private const val WINDOW_OFFERS = 0x57473032
 private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
 
@@ -74,8 +75,14 @@ internal class Transfer(
     private val window: Long? = null,
     private val accepted: (Long) -> Unit = {},
     private val tunnel: TunnelSession? = null,
-    private val checkQuality: () -> Unit = {}
+    private val checkQuality: () -> Unit = {},
+    private val admit: () -> Boolean = { true },
+    offers: Set<Transport> = emptySet(),
+    private val onOffers: (Set<Transport>) -> Unit = {},
+    private val onSwitch: (Transport) -> Unit = {},
+    private val onRejected: (Transport) -> Unit = {}
 ) : Closeable {
+    private val offers = offers.toSet()
     private val workers = Executors.newFixedThreadPool(2)
     private val resources = mutableListOf<Closeable>()
     private val vpn = tunnel ?: TunnelSession(::fail)
@@ -106,6 +113,15 @@ internal class Transfer(
     }
 
     fun lastResponseMs(): Long? = wire?.lastResponseMs()
+
+    fun requestSwitch(target: Transport) = !ended && wire?.requestSwitch(target) == true
+
+    fun cancelSwitch(target: Transport) = !ended && wire?.cancelSwitch(target) == true
+
+    fun confirmSwitch(target: Transport, done: () -> Unit) =
+        !ended && wire?.answerSwitch(target) { if (!ended) done() } == true
+
+    fun rejectSwitch(target: Transport) = !ended && wire?.answerSwitch(target, null) == true
 
     @Synchronized fun requestStop() {
         if (ended) return
@@ -149,11 +165,12 @@ internal class Transfer(
 
     // The relay ID and window handshake are unbuffered. Only after both are
     // complete may heartbeat/control bytes appear between whole IPv4 packets.
-    @Synchronized private fun startWire(stream: PeerStream) {
+    @Synchronized private fun startWire(stream: PeerStream, host: Boolean, methods: Set<Transport>) {
         if (ended) throw IOException("Closed")
         if (!enhanced) return
         val peer = PeerWire(stream, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) },
-            onLate = checkQuality)
+            onLate = checkQuality, host = host, offers = methods,
+            onSwitch = { if (!ended) onSwitch(it) }, onRejected = { if (!ended) onRejected(it) })
         wire = peer
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
@@ -262,7 +279,7 @@ internal class Transfer(
         peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean,
         relayPort: Int = RELAY_PORT
     ) {
-        check(enhanced)
+        check(enhanced && transport.isBluetooth)
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
@@ -273,12 +290,22 @@ internal class Transfer(
     private fun Io.serve(peer: PeerStream, relayPort: Int) {
         if (enhanced) {
             step = Fault.SEND_ID
-            peer.output.writeInt(WINDOW_HELLO)
+            val mask = WireMethods.mask(offers)
+            peer.output.writeInt(if (mask == 0) WINDOW_HELLO else WINDOW_OFFERS)
             peer.output.writeLong(requireNotNull(window))
+            if (mask != 0) peer.output.writeByte(mask)
             step = Fault.PEER_READ
             peer.readTimeout(8000)
             if (peer.input.readUnsignedByte() != WINDOW_ACK) throw IOException("Window not accepted")
             peer.readTimeout(0)
+        }
+        // Competing transports must authenticate and finish the window handshake
+        // before claiming the sole relay connection. A losing candidate exits quietly.
+        if (ended) return
+        step = Fault.PEER_CHECK
+        if (!admit()) {
+            close()
+            return
         }
         step = Fault.RELAY_CONNECT
         val relay = track(Socket())
@@ -291,7 +318,7 @@ internal class Transfer(
         relay.soTimeout = 0
         step = Fault.SEND_ID
         peer.output.writeInt(id)
-        startWire(peer)
+        startWire(peer, true, offers)
         activate()
         runIo(Fault.RELAY_READ) {
             val buf = ByteArray(65535)
@@ -319,9 +346,12 @@ internal class Transfer(
     private fun Io.receive(peer: PeerStream) {
         step = Fault.RECEIVE_ID
         peer.readTimeout(8000)
+        var methods = emptySet<Transport>()
         val id = if (enhanced) {
-            if (peer.input.readInt() != WINDOW_HELLO) throw IOException("Invalid window header")
+            val header = peer.input.readInt()
+            if (header != WINDOW_HELLO && header != WINDOW_OFFERS) throw IOException("Invalid window header")
             val offered = peer.input.readLong()
+            if (header == WINDOW_OFFERS) methods = WireMethods.decode(peer.input.readUnsignedByte())
             if (window != null && window != offered) {
                 // No ACK: A cannot start its relay or mark the link active.
                 peer.socket.close()
@@ -334,7 +364,8 @@ internal class Transfer(
         // Unmodified gnirehtet client ID.
         peer.input.readInt()
         peer.readTimeout(0)
-        startWire(peer)
+        startWire(peer, false, methods)
+        if (methods.isNotEmpty() && !ended) onOffers(methods.toSet())
         step = Fault.VPN_START
         attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
             if (ended) return@attach

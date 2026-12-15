@@ -49,8 +49,7 @@ class DiagnosticsTest {
         )
         assertEquals("IOException · ECONNRESET", full.error?.label())
         val empty = Snapshot(traffic = TrafficSample(), dns = DnsSample())
-        for (snapshot in listOf(full, empty, Snapshot(), empty.copy(transport = Transport.CLASSIC),
-            empty.copy(transport = Transport.CODED))) {
+        for (snapshot in listOf(full, Snapshot()) + Transport.entries.map { empty.copy(transport = it) }) {
             val encoded = snapshot.json().toString()
             assertFalse(encoded.contains("private"))
             assertFalse(encoded.contains("secret"))

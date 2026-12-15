@@ -28,6 +28,7 @@
     <string name="fault_send">Android에서 탐색 메시지를 보내지 못했습니다. 양쪽 기기의 Wi-Fi Aware 상태를 확인하세요.</string>
     <string name="stage_prepare">시작 준비</string>
     <string name="stage_discovery">기기 탐색</string>
+    <string name="stage_auto_discovery">사용 가능한 통신 방식으로 B의 연결 대기 중</string>
     <string name="stage_reply">탐색 응답 대기</string>
     <string name="stage_path">Wi-Fi Aware 경로 설정</string>
     <string name="stage_transfer">릴레이 및 VPN 설정</string>

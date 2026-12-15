@@ -139,7 +139,8 @@ class ConnectionLogActivity : WgniActivity() {
         }
         // A result from a previous connection does not describe the current one.
         val probe = rows.items.asSequence().takeWhile {
-            !it.event.terminal && it.event != LogEvent.CONNECTED && it.event != LogEvent.RECOVERED
+            !it.event.terminal && it.event != LogEvent.CONNECTED && it.event != LogEvent.RECOVERED &&
+                it.event != LogEvent.SWITCHING && it.event != LogEvent.SWITCHED
         }.firstOrNull { it.snapshot?.probe != null }
         text(R.id.probe_result).showText(probe?.let { "${format.time(it)}  ·  ${format.reason(it)}" })
         renderLive()

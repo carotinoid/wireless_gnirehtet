@@ -1,5 +1,13 @@
 <resources>
     <string name="transport_method">连接方式</string>
+    <string name="transport_auto">自动 · 由 B 选择</string>
+    <string name="auto_intro">A 提供可用的连接方式，B 使用相同的代码选择其中一种。使用经典蓝牙时，请允许 Android 让 A 在最多 5 分钟内可被发现。</string>
+    <string name="auto_methods">A 上可用的方式 · %1$s</string>
+    <string name="auto_unavailable">暂无可用的连接方式。请检查 Wi-Fi、蓝牙和应用权限。使用 Wi-Fi Aware 时，Android 11 和 12 还需要开启定位服务。</string>
+    <string name="switch_transport">切换连接方式</string>
+    <string name="switch_hint">切换时会重新连接 A，上网可能短暂中断。</string>
+    <string name="switching">正在切换连接方式 · 正在重新连接…</string>
+    <string name="switch_failed">无法切换连接方式。请检查两台设备的状态。</string>
     <string name="transport_classic">经典蓝牙</string>
     <string name="transport_coded">低功耗蓝牙长距离模式</string>
     <string name="aware_intro">请在两台设备上开启 Wi-Fi。WGNI 会直接查找另一台设备，无需开启热点。</string>

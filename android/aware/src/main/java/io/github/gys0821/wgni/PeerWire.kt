@@ -23,21 +23,45 @@ internal class PeerStream(val socket: Closeable, input: InputStream, output: Out
     }
 }
 
+// WG02 uses explicit bits, independent of enum order. AUTO is a local policy.
+internal object WireMethods {
+    private val bits = mapOf(Transport.AWARE to 1, Transport.CLASSIC to 2, Transport.CODED to 4)
+
+    fun mask(methods: Set<Transport>) = methods.sumOf { bits.getValue(it) }
+
+    fun decode(value: Int): Set<Transport> {
+        val methods = bits.filterValues { it and value != 0 }.keys
+        if (methods.isEmpty() || mask(methods) != value) throw IOException("Invalid transport mask")
+        return methods
+    }
+
+    fun bit(target: Transport): Int? = bits[target]
+    fun target(bit: Int) = bits.entries.singleOrNull { it.value == bit }?.key
+        ?: throw IOException("Invalid transport target")
+}
+
 // Only used after both peers have negotiated controls on an encrypted link.
 // At a frame boundary, a valid IPv4 header starts with 0x45..0x4f. Other byte
-// values in a packet (including the three controls below) are always opaque.
+// values in a packet (including the controls below) are always opaque.
 internal class PeerWire(
     private val peer: PeerStream,
     private val onTimeout: () -> Unit,
     private val onError: (Exception) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val timer: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
-    private val onLate: () -> Unit = {}
+    private val onLate: () -> Unit = {},
+    private val host: Boolean = false,
+    private val offers: Set<Transport> = emptySet(),
+    private val onSwitch: (Transport) -> Unit = {},
+    private val onRejected: (Transport) -> Unit = {}
 ) : Closeable {
     private companion object {
         const val PING = 1
         const val PONG = 2
         const val STOP = 3
+        const val SWITCH = 4
+        const val SWITCH_ACK = 5
+        const val SWITCH_REJECT = 6
         const val IDLE_MS = 20_000L
         const val RESPONSE_MS = 10_000L
         const val MAX_MISSES = 3
@@ -45,13 +69,18 @@ internal class PeerWire(
     }
 
     private enum class State { OPEN, STOPPING, REMOTE_STOP, CLOSED }
+    private enum class Phase { QUEUED, WRITING, SENT, REQUESTED, ACCEPTED }
+    private class Switch(val target: Transport, var phase: Phase)
     private val input = DataInputStream(peer.input.buffered())
     private val output = peer.output
     private val writeLock = Any()
+    private val switchWrite = Any()
     private val writer = Executors.newSingleThreadExecutor()
     private val pending = mutableSetOf<Int>()
     @Volatile private var state = State.OPEN
     private var started = false
+    private var switching: Switch? = null
+    private val expired = mutableSetOf<Transport>()
     private var lastReceived = clock()
     private var deadline = lastReceived + IDLE_MS
     @Volatile private var probes = 0
@@ -75,6 +104,7 @@ internal class PeerWire(
             input.mark(1)
             when (val first = input.readUnsignedByte()) {
                 PING, PONG -> received(first)
+                SWITCH, SWITCH_ACK, SWITCH_REJECT -> readSwitch(first)
                 STOP -> {
                     synchronized(this) { if (state == State.OPEN) state = State.REMOTE_STOP }
                     return -1
@@ -88,6 +118,94 @@ internal class PeerWire(
                 }
                 else -> throw IOException("Invalid peer frame")
             }
+        }
+    }
+
+    // Only one outstanding request. The peer may reply before write() returns,
+    // so serialize this read with switch writes, without blocking the service
+    // thread, the watchdog or the reader during ordinary packet writes.
+    private fun readSwitch(signal: Int) {
+        if (offers.isEmpty() || host != (signal == SWITCH)) throw IOException("Unexpected switch")
+        val target = WireMethods.target(input.readUnsignedByte())
+        if (target !in offers) throw IOException("Transport not offered")
+        synchronized(switchWrite) {
+            synchronized(this) {
+                if (state != State.OPEN) return
+                val current = switching
+                if (host) {
+                    if (current != null) throw IOException("Duplicate switch")
+                    switching = Switch(target, Phase.REQUESTED)
+                } else {
+                    // A late reply to a timed-out request cannot complete a newer one.
+                    if (expired.remove(target)) {
+                        received(signal)
+                        return
+                    }
+                    if (current?.phase != Phase.SENT || current.target != target) throw IOException("Unexpected reply")
+                    if (signal == SWITCH_ACK) current.phase = Phase.ACCEPTED else switching = null
+                }
+                received(signal)
+            }
+        }
+        if (signal == SWITCH_REJECT) onRejected(target) else onSwitch(target)
+    }
+
+    @Synchronized fun requestSwitch(target: Transport): Boolean {
+        if (!started || host || state != State.OPEN || switching != null || target !in offers || target in expired) {
+            return false
+        }
+        val bit = WireMethods.bit(target) ?: return false
+        val request = Switch(target, Phase.QUEUED)
+        switching = request
+        sendSwitch(request, SWITCH, bit)
+        return true
+    }
+
+    @Synchronized fun cancelSwitch(target: Transport): Boolean {
+        val request = switching ?: return false
+        if (host || state != State.OPEN || request.target != target || request.phase == Phase.ACCEPTED) return false
+        // Replies carry only a target, so keep it reserved until the late
+        // reply arrives. A task still in the queue can simply be invalidated.
+        if (request.phase != Phase.QUEUED) expired.add(target)
+        switching = null
+        return true
+    }
+
+    @Synchronized fun answerSwitch(target: Transport, done: (() -> Unit)?): Boolean {
+        val request = switching ?: return false
+        if (!host || state != State.OPEN || request.phase != Phase.REQUESTED || request.target != target) return false
+        val bit = WireMethods.bit(target) ?: return false
+        request.phase = Phase.QUEUED
+        sendSwitch(request, if (done == null) SWITCH_REJECT else SWITCH_ACK, bit, done)
+        return true
+    }
+
+    @Synchronized private fun advance(request: Switch, next: Phase?): Boolean {
+        if (state != State.OPEN || switching !== request) return false
+        if (next == null) switching = null else request.phase = next
+        return true
+    }
+
+    private fun sendSwitch(request: Switch, signal: Int, bit: Int, done: (() -> Unit)? = null) {
+        writer.execute {
+            try {
+                synchronized(writeLock) {
+                    synchronized(switchWrite) {
+                        if (!advance(request, Phase.WRITING)) return@execute
+                        output.write(byteArrayOf(signal.toByte(), bit.toByte()))
+                        val next = when (signal) {
+                            SWITCH -> Phase.SENT
+                            SWITCH_ACK -> Phase.ACCEPTED
+                            else -> null
+                        }
+                        if (!advance(request, next)) return@execute
+                    }
+                }
+            } catch (e: Exception) {
+                if (state == State.OPEN) onError(e)
+                return@execute
+            }
+            if (state == State.OPEN) done?.invoke()
         }
     }
 

@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
     <string name="title">Connect devices directly</string>
-    <string name="intro">WGNI shares mobile data over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. Choose the same connection method on both devices.</string>
+    <string name="intro">WGNI shares mobile data over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. Choose Auto on A and select a method on B, or select the same method on both devices.</string>
     <string name="provider">A · Provider</string>
     <string name="receiver">B · Receiver</string>
     <string name="provide_help">Turn on mobile data. Run the relay in Termux, then start sharing to get a code for B.</string>

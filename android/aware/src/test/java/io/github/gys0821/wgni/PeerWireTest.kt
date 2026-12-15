@@ -54,6 +54,10 @@ class PeerWireTest {
         override fun close() = closed.countDown()
         fun wire(onLate: () -> Unit = {}) =
             PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer, onLate)
+        fun selectable(host: Boolean) =
+            PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer,
+                host = host, offers = setOf(Transport.CLASSIC, Transport.CODED),
+                onSwitch = { events.add("switch $it") }, onRejected = { events.add("reject $it") })
         fun expect(vararg bytes: Byte) = assertArrayEquals(bytes, sent.poll(3, SECONDS))
     }
 
@@ -109,6 +113,156 @@ class PeerWireTest {
                 assertThrows(IOException::class.java) { wire.write(invalid, invalid.size) }
             }
             assertTrue(peer.sent.isEmpty())
+        }
+    }
+
+    @Test fun switchFramesRequireDirectionAnOfferedMethodAndAnOutstandingRequest() {
+        assertEquals(setOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED), WireMethods.decode(7))
+        assertNull(WireMethods.bit(Transport.AUTO))
+        for (host in listOf(false, true)) {
+            val invalid = if (host) listOf(byteArrayOf(5, 2), byteArrayOf(6, 2), byteArrayOf(4, 0),
+                byteArrayOf(4, 1), byteArrayOf(4, 6), byteArrayOf(4, 8))
+            else listOf(byteArrayOf(4, 2), byteArrayOf(5, 2), byteArrayOf(6, 2))
+            for (bytes in invalid) {
+                val peer = Peer(bytes + packet())
+                peer.selectable(host).use { wire ->
+                    wire.start()
+                    assertThrows(IOException::class.java) { wire.read(ByteArray(40)) }
+                    assertTrue(peer.events.isEmpty())
+                    assertTrue(peer.sent.isEmpty())
+                }
+            }
+        }
+        for (signal in listOf<Byte>(5, 6)) {
+            val peer = Peer(byteArrayOf(signal, 2) + packet())
+            peer.selectable(false).use { wire ->
+                wire.start()
+                assertFalse(wire.requestSwitch(Transport.AUTO))
+                assertTrue(wire.requestSwitch(Transport.CODED))
+                peer.expect(4, 4)
+                assertThrows(IOException::class.java) { wire.read(ByteArray(40)) }
+                assertTrue(peer.events.isEmpty())
+            }
+        }
+    }
+
+    @Test fun switchRequestsRemainLocalAndCannotBeOverwritten() {
+        val data = packet(40).apply { byteArrayOf(4, 2, 5, 4, 6, 1).copyInto(this, 28) }
+        val peer = Peer(byteArrayOf(4, 2) + data + byteArrayOf(4, 4) + data)
+        peer.selectable(true).use { wire ->
+            wire.start()
+            val buf = ByteArray(40)
+            assertEquals(data.size, wire.read(buf))
+            assertArrayEquals(data, buf)
+            assertEquals("switch CLASSIC", peer.events.poll())
+            assertThrows(IOException::class.java) { wire.read(buf) }
+            assertTrue(peer.events.isEmpty())
+            assertTrue(peer.sent.isEmpty())
+        }
+    }
+
+    @Test fun cancelledOrFailedAckCannotCompleteSwitch() {
+        for (fail in listOf(false, true)) {
+            val peer = Peer(byteArrayOf(4, 4) + packet())
+            val blocked = CountDownLatch(1)
+            val finished = CountDownLatch(1)
+            peer.output = object : OutputStream() {
+                override fun write(b: Int) {
+                    if (fail) throw IOException("write failed")
+                    blocked.countDown()
+                    peer.closed.await(3, SECONDS)
+                }
+            }
+            peer.selectable(true).use { wire ->
+                wire.start()
+                wire.read(ByteArray(40))
+                assertEquals("switch CODED", peer.events.poll())
+                assertTrue(wire.answerSwitch(Transport.CODED) { finished.countDown() })
+                if (fail) assertEquals("error", peer.events.poll(3, SECONDS))
+                else assertTrue(blocked.await(3, SECONDS))
+            }
+            assertTrue(peer.closed.await(3, SECONDS))
+            assertFalse(finished.await(50, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test fun expiringAQueuedRequestCannotSendItOrCancelItsReplacement() {
+        val peer = Peer()
+        val blocked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        peer.output = object : OutputStream() {
+            override fun write(b: Int) = error("Unexpected byte")
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (len == 2) peer.sent.add(b.copyOfRange(off, off + len))
+                else {
+                    blocked.countDown()
+                    release.await(3, SECONDS)
+                }
+            }
+        }
+        val sender = Executors.newSingleThreadExecutor()
+        try {
+            peer.selectable(false).use { wire ->
+                wire.start()
+                val packet = sender.submit { wire.write(packet(), 28) }
+                assertTrue(blocked.await(3, SECONDS))
+                assertTrue(wire.requestSwitch(Transport.CODED))
+                assertTrue(wire.cancelSwitch(Transport.CODED))
+                assertTrue(wire.requestSwitch(Transport.CODED))
+                release.countDown()
+                packet.get(3, SECONDS)
+                peer.expect(4, 4)
+                assertNull(peer.sent.poll(50, TimeUnit.MILLISECONDS))
+            }
+        } finally {
+            release.countDown()
+            sender.shutdownNow()
+        }
+    }
+
+    @Test fun cancellingAnInFlightRequestDiscardsItsLateAckEvenWithANewRequest() {
+        val peer = Peer(byteArrayOf(5, 2) + packet() + byteArrayOf(5, 4) + packet())
+        val blocked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        peer.output = object : OutputStream() {
+            override fun write(b: Int) = error("Unexpected byte")
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                blocked.countDown()
+                release.await(3, SECONDS)
+                peer.sent.add(b.copyOfRange(off, off + len))
+            }
+        }
+        peer.selectable(false).use { wire ->
+            wire.start()
+            assertTrue(wire.requestSwitch(Transport.CLASSIC))
+            assertTrue(blocked.await(3, SECONDS))
+            assertFalse(wire.cancelSwitch(Transport.CODED))
+            assertTrue(wire.cancelSwitch(Transport.CLASSIC))
+            assertFalse(wire.requestSwitch(Transport.CLASSIC))
+            assertTrue(wire.requestSwitch(Transport.CODED))
+            release.countDown()
+            peer.expect(4, 2)
+            peer.expect(4, 4)
+            assertEquals(28, wire.read(ByteArray(40)))
+            assertTrue(peer.events.isEmpty())
+            assertEquals(28, wire.read(ByteArray(40)))
+            assertEquals("switch CODED", peer.events.poll())
+            assertFalse(wire.cancelSwitch(Transport.CODED))
+        }
+    }
+
+    @Test fun aLateRejectionReleasesItsTargetWithoutResolvingTheNextRequest() {
+        val peer = Peer(byteArrayOf(6, 4) + packet())
+        peer.selectable(false).use { wire ->
+            wire.start()
+            assertTrue(wire.requestSwitch(Transport.CODED))
+            peer.expect(4, 4)
+            assertTrue(wire.cancelSwitch(Transport.CODED))
+            assertFalse(wire.requestSwitch(Transport.CODED))
+            assertEquals(28, wire.read(ByteArray(40)))
+            assertTrue(peer.events.isEmpty())
+            assertTrue(wire.requestSwitch(Transport.CODED))
+            peer.expect(4, 4)
         }
     }
 

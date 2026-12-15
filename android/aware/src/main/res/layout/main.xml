@@ -36,17 +36,17 @@
                 <TextView style="@style/Label" android:id="@+id/link_timing" android:visibility="gone"
                     android:layout_marginTop="8dp" android:textSize="15sp" android:fontFeatureSettings="tnum"
                     android:textColor="@color/secondary" android:saveEnabled="false"/>
+                <TextView style="@style/Body" android:id="@+id/auto_methods" android:visibility="gone"
+                    android:layout_marginTop="8dp" android:saveEnabled="false"/>
                 <TextView style="@style/Body" android:id="@+id/help" android:layout_marginTop="8dp"
                     android:textColor="@color/secondary"/>
+                <Button android:id="@+id/switch_transport" style="@style/Control" android:text="@string/switch_transport"
+                    android:visibility="gone" android:layout_marginTop="10dp" android:drawableEnd="@drawable/ic_next"/>
                 <Button android:id="@+id/bt_renew" style="@style/Control" android:text="@string/bt_renew"
                     android:visibility="gone" android:layout_marginTop="10dp"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/selectors" android:orientation="vertical"
                 android:layout_width="match_parent" android:layout_height="wrap_content">
-                <TextView style="@style/Section" android:text="@string/transport_method" android:labelFor="@id/transport_picker"/>
-                <Button android:id="@+id/transport_picker" style="@style/Control" android:saveEnabled="false"
-                    android:drawableEnd="@drawable/ic_next" android:gravity="start|center_vertical"/>
-                <TextView android:id="@+id/transport_intro" style="@style/Body" android:layout_marginTop="8dp"/>
                 <TextView style="@style/Section" android:text="@string/device_role"/>
                 <RadioGroup android:id="@+id/roles" android:orientation="horizontal"
                     android:layout_width="match_parent" android:layout_height="wrap_content">
@@ -55,6 +55,10 @@
                     <RadioButton android:id="@+id/receiver" style="@style/Role" android:text="@string/receiver"
                         android:drawableTop="@drawable/ic_receive" android:layout_marginStart="5dp"/>
                 </RadioGroup>
+                <TextView style="@style/Section" android:text="@string/transport_method" android:labelFor="@id/transport_picker"/>
+                <Button android:id="@+id/transport_picker" style="@style/Control" android:saveEnabled="false"
+                    android:drawableEnd="@drawable/ic_next" android:gravity="start|center_vertical"/>
+                <TextView android:id="@+id/transport_intro" style="@style/Body" android:layout_marginTop="8dp"/>
                 <TextView style="@style/Section" android:text="@string/code_mode"/>
                 <RadioGroup android:id="@+id/modes" android:orientation="horizontal"
                     android:layout_width="match_parent" android:layout_height="wrap_content">

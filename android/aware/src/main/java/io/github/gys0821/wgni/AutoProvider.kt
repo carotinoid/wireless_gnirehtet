@@ -1,0 +1,206 @@
+package io.github.gys0821.wgni
+
+import android.bluetooth.BluetoothSocket
+import android.content.Context
+import android.os.Handler
+import java.io.Closeable
+
+// One sharing window, with independent discovery and handshake attempts.
+// Only admission runs off the main thread. Never close a transfer under the
+// gate: its worker may be waiting to enter the same gate.
+internal class AutoProvider(
+    private val context: Context,
+    private val main: Handler,
+    private val code: String,
+    private val fixed: Boolean,
+    private val window: Long,
+    offers: Set<Transport>,
+    private val listening: (Set<Transport>) -> Unit,
+    private val progress: (Transport) -> Unit,
+    private val selected: (Transport, Transfer, Boolean) -> Unit,
+    private val frequencies: (List<Int>) -> Unit,
+    private val connected: () -> Unit,
+    private val checkQuality: () -> Unit,
+    private val requestSwitch: (Transport) -> Unit,
+    private val failed: (Transport, Int, Fault?, Exception?) -> Unit
+) : Closeable {
+    private val offers = offers - Transport.AUTO
+    private val candidates = linkedMapOf<Transport, Candidate>()
+    private val gate = Any()
+    @Volatile private var winner: Candidate? = null
+    private var closed = false
+    private var reported: Set<Transport>? = null
+    var chosen: Transport? = null
+        private set
+    var offered: Set<Transport> = emptySet()
+        private set
+
+    fun start(methods: Set<Transport>) = refresh(methods)
+
+    fun refresh(methods: Set<Transport>) {
+        val removed: List<Candidate>
+        val added: List<Candidate>
+        synchronized(gate) {
+            if (closed || winner != null) return
+            removed = candidates.values.filter { it.method !in methods }
+            removed.forEach { candidates.remove(it.method) }
+            added = (methods - Transport.AUTO - candidates.keys).map { method ->
+                Candidate(method).also { candidates[method] = it }
+            }
+        }
+        removed.forEach { it.close() }
+        added.forEach { it.start() }
+        if (winner == null) report()
+    }
+
+    private fun report(force: Boolean = false) {
+        if (closed) return
+        val methods = candidates.keys.toSet()
+        if (!force && reported == methods) return
+        reported = methods
+        listening(methods)
+    }
+
+    private inner class Candidate(val method: Transport) : Closeable {
+        private var link: Closeable? = null
+        private var transfer: Transfer? = null
+        private var enhanced = false
+        private var channels = emptyList<Int>()
+        private var methods = emptySet<Transport>()
+        private val timeout = Runnable { stop(if (fixed) R.string.fixed_timeout else R.string.timeout) }
+
+        // Identity, not just method, distinguishes callbacks from a prior retry.
+        private fun current() = candidates[method] === this && (winner == null || winner === this)
+
+        fun start() {
+            if (!current()) return
+            try {
+                if (method == Transport.AWARE) {
+                    val aware = AwareLink(context, main, true, code, fixed,
+                        frequencies = {
+                            channels = it
+                            if (current() && chosen == method) frequencies(it)
+                        },
+                        progress = ::negotiating, waitingReply = {}, rediscover = { fault(it) },
+                        ready = { network, local, peer ->
+                            if (current() && transfer == null) {
+                                newTransfer((link as AwareLink).enhanced).start(true, network, local, peer)
+                            }
+                        },
+                        fail = { stop(it) }, disconnected = { fault(it) })
+                    link = aware
+                    aware.start()
+                } else {
+                    val id = BluetoothProtocol.serviceId(method, code, fixed)
+                    if (method == Transport.CLASSIC) {
+                        val classic = ClassicLink(context, main, true, id, ::negotiating, ::ready, ::fault)
+                        link = classic
+                        classic.start(null)
+                    } else {
+                        val coded = CodedLink(context, main, true, id, ::negotiating, ::ready, ::fault)
+                        link = coded
+                        coded.start()
+                    }
+                }
+            } catch (e: SecurityException) {
+                stop(method.permissionError, if (method.isBluetooth) Fault.BT_PERMISSION else null, e)
+            } catch (e: RuntimeException) {
+                stop(R.string.failed, error = e)
+            }
+        }
+
+        private fun negotiating() {
+            if (!current()) return
+            if (method == Transport.AWARE) main.postDelayed(timeout, 120_000L)
+            progress(method)
+        }
+
+        private fun ready(socket: BluetoothSocket) {
+            if (!current() || transfer != null) {
+                runCatching { socket.close() }
+                return
+            }
+            try {
+                // Bluetooth has no socket read timeout during the mutual proof.
+                main.postDelayed(timeout, 20_000L)
+                val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
+                newTransfer(true).bluetooth(peer, true, method, code, fixed)
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                fault(if (e is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, e)
+            }
+        }
+
+        private fun newTransfer(enhanced: Boolean): Transfer {
+            this.enhanced = enhanced
+            methods = offers + candidates.keys
+            return Transfer(
+                protect = { false }, establish = { null }, enhanced = enhanced, window = window,
+                offers = methods, admit = ::admit,
+                active = { onWinner {
+                    main.removeCallbacks(timeout)
+                    connected()
+                } },
+                checkQuality = { onWinner(checkQuality) },
+                onSwitch = { target -> onWinner { requestSwitch(target) } },
+                failure = { issue, error -> main.post { fault(issue, error) } }
+            ).also { transfer = it }
+        }
+
+        // Transfer calls this after authentication and window acknowledgement,
+        // before opening the relay. The winner cannot be replaced in this attempt.
+        private fun admit(): Boolean = synchronized(gate) {
+            if (winner != null || candidates[method] !== this) return false
+            winner = this
+            main.post { select() }
+        }
+
+        private fun select() {
+            if (closed || chosen != null || winner !== this) return
+            val others = synchronized(gate) {
+                candidates.values.filter { it !== this }.also { losing ->
+                    losing.forEach { candidates.remove(it.method) }
+                }
+            }
+            others.forEach { it.close() }
+            chosen = method
+            offered = methods
+            selected(method, checkNotNull(transfer), enhanced)
+            if (current() && channels.isNotEmpty()) frequencies(channels)
+        }
+
+        private fun onWinner(action: () -> Unit) {
+            main.post { if (current() && chosen == method) action() }
+        }
+
+        private fun fault(fault: Fault, error: Exception? = null) = stop(fault.message, fault, error)
+
+        private fun stop(reason: Int, fault: Fault? = null, error: Exception? = null) {
+            synchronized(gate) {
+                if (!current()) return
+                candidates.remove(method)
+            }
+            // A main-thread timeout or radio loss may beat the posted selection.
+            if (winner === this) select()
+            close()
+            if (closed || (winner != null && winner !== this)) return
+            failed(method, reason, fault, error)
+            report(force = true)
+        }
+
+        override fun close() {
+            main.removeCallbacks(timeout)
+            transfer?.close()
+            link?.close()
+        }
+    }
+
+    override fun close() {
+        val remaining = synchronized(gate) {
+            if (closed) return
+            closed = true
+            candidates.values.toList().also { candidates.clear() }
+        }
+        remaining.forEach { it.close() }
+    }
+}

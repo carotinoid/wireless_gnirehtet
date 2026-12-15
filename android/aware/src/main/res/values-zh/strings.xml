@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
     <string name="title">设备直连</string>
-    <string name="intro">WGNI 可通过 Wi-Fi Aware、经典蓝牙或低功耗蓝牙长距离模式共享移动数据。请在两台设备上选择相同的连接方式。</string>
+    <string name="intro">WGNI 可通过 Wi-Fi Aware、经典蓝牙或低功耗蓝牙长距离模式共享移动数据。请在 A 上选择“自动”，再由 B 选择连接方式，也可在两台设备上指定相同的方式。</string>
     <string name="provider">A · 提供端</string>
     <string name="receiver">B · 接收端</string>
     <string name="provide_help">开启移动数据，在 Termux 中运行中继。点按“开始共享”即可获取连接代码。</string>
