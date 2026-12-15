@@ -175,6 +175,27 @@ class TransferSessionTest {
         }
     }
 
+    @Test fun unencryptedWindowAckCannotOpenTheRelayAfterValidBluetoothProofs() {
+        provider(true).use { host ->
+            listener().use { server ->
+                Socket(local, server.localPort).use { socket ->
+                    socket.soTimeout = 3000
+                    host.bluetooth(stream(server.accept()), true, Transport.CLASSIC, code, false, server.localPort)
+                    val raw = stream(socket)
+                    val secure = BluetoothProtocol.authenticate(raw, false, Transport.CLASSIC, code, false)
+                    assertEquals(0x57473031, secure.input.readInt())
+                    assertEquals(window, secure.input.readLong())
+                    // Correct length and ACK byte, forged authentication tag.
+                    raw.output.write(byteArrayOf(0, 1, 1) + ByteArray(16))
+                    assertEquals("PEER_READ", a.next())
+                    assertEquals(0L, host.sample().received)
+                    server.soTimeout = 100
+                    assertThrows(java.net.SocketTimeoutException::class.java) { server.accept() }
+                }
+            }
+        }
+    }
+
     @Test fun changedWindowCannotStartEitherEndpointOrContactRelay() {
         provider(true).use { host ->
             receiver(true, window + 1).use { guest ->

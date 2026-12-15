@@ -2,7 +2,7 @@
 
 Share device A’s LTE or 5G connection with device B over Wi-Fi Aware (default), Bluetooth Classic or Bluetooth LE Long Range. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
-**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Look for **Connection method** on the main screen to identify this build. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Use the auto-discovery build on both devices. It uses the WGB2 protocol and cannot connect over Bluetooth to the earlier paired build. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
 
@@ -62,10 +62,12 @@ Select **A · Provider** on A and **B · Receiver** on B. Choose the same **Conn
 | Connection method | Setup |
 | --- | --- |
 | Wi-Fi Aware | Keep Wi-Fi on. Grant **Nearby devices** access on Android 13 and later. On Android 11 and 12, grant **Precise location** and turn on Location services. |
-| Bluetooth Classic | Pair both devices in Android Bluetooth settings first. On B, select A from the paired devices after tapping **Connect** and approving the VPN. |
-| Bluetooth LE Long Range | Both devices need LE Coded PHY and extended advertising. Turn Bluetooth on and approve pairing only with the intended peer. On Android 11, B needs **Precise location** and Location services for scanning. |
+| Bluetooth Classic | When starting on A, allow temporary Bluetooth visibility if prompted. B searches for the service matching the code. If visibility expires while waiting in fixed mode, tap **Make A visible again** on A. |
+| Bluetooth LE Long Range | Both devices need LE Coded PHY and extended advertising. A advertises the service for this code. B scans automatically and verifies LE Coded in both directions before opening a channel. |
 
-For Bluetooth on Android 12 and later, grant **Nearby devices** access when requested. Wi-Fi can remain off. Long Range requests S=8 and verifies LE Coded in both directions. Range and throughput depend on the controllers and environment. If setup fails, select another method manually on both devices.
+For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, B needs **Precise location** and Location services. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. A and B can be unpaired. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
+
+Classic visibility lets other nearby Bluetooth devices see A for up to five minutes. Android controls the duration. Existing connections continue when visibility expires. Long Range requests S=8. Range and throughput depend on the controllers and environment. If setup fails, select another method manually on both devices.
 
 ### One-time code
 
@@ -142,9 +144,9 @@ Open **Log → History** on **both devices** before retrying. Keep the pairing c
 | --- | --- |
 | `DISCOVERY_SEND`, `DISCOVERY_REPLY` | Discovery messages failed or a reply timed out. Check that A is still waiting for B and move the devices closer. |
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
-| `BT_PERMISSION`, `BT_PAIR` | Check the permissions above. For Classic, pair the devices in Android settings. |
-| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Verify the selected provider, code and code type on both devices. Check for pending pairing prompts. |
-| `BT_ADVERTISE`, `BT_SCAN`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. For a scan failure, wait 30 seconds before retrying. |
+| `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. After a failed LE scan, wait 30 seconds before retrying. |
+| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Verify the build, method, code and code type on both devices. Check that A is sharing. |
+| `BT_ADVERTISE`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. |
 | `BT_LOST` | Check Bluetooth and battery settings on both devices and move closer. |
 | `RELAY_CONNECT`, `RELAY_ID` | Verify that the Termux relay is running on A. |
 | `VPN_PROTECT`, `VPN_START` | Check VPN permission on B and close other VPNs. |

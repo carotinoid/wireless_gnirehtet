@@ -1,6 +1,5 @@
 package io.github.gys0821.wgni
 
-import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -8,25 +7,31 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.UUID
+import javax.crypto.Cipher
 import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-// The SDP / LE service UUID is public. Prove possession of the code separately
-// on the encrypted Bluetooth socket before sending the sharing window or relay ID.
+// The SDP / LE service UUID is public. Authenticate the code and encrypt all
+// application data even when the Bluetooth link itself is unpaired.
 internal object BluetoothProtocol {
     private val random = SecureRandom()
+    private const val MAX_RECORD = 16384
+    private const val TAG_BYTES = 16
 
-    private fun mac(transport: Transport, code: String, fixed: Boolean, purpose: String): Mac {
+    private fun domain(transport: Transport, fixed: Boolean): String {
         require(transport != Transport.AWARE)
         val mode = if (fixed) "fixed" else "once"
-        return Mac.getInstance("HmacSHA256").apply {
-            init(SecretKeySpec(code.toByteArray(), algorithm))
-            update("WGB1/${transport.name}/$mode/$purpose/".toByteArray())
-        }
+        return "WGB2/${transport.name}/$mode/"
+    }
+
+    private fun hmac(key: ByteArray, data: ByteArray) = Mac.getInstance("HmacSHA256").run {
+        init(SecretKeySpec(key, algorithm))
+        doFinal(data)
     }
 
     fun serviceId(transport: Transport, code: String, fixed: Boolean): UUID {
-        val bytes = mac(transport, code, fixed, "service").doFinal()
+        val bytes = hmac(code.toByteArray(), (domain(transport, fixed) + "service/").toByteArray())
         // RFC 9562 UUIDv8
         bytes[6] = (bytes[6].toInt() and 0x0f or 0x80).toByte()
         bytes[8] = (bytes[8].toInt() and 0x3f or 0x80).toByte()
@@ -34,25 +39,130 @@ internal object BluetoothProtocol {
     }
 
     fun authenticate(
-        input: InputStream, output: OutputStream, host: Boolean,
-        transport: Transport, code: String, fixed: Boolean
-    ) {
-        fun header(provider: Boolean) = (if (provider) "WGB1A" else "WGB1B").toByteArray()
+        peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean
+    ): PeerStream {
+        val context = domain(transport, fixed)
+        val secret = code.toByteArray()
+        fun header(provider: Boolean) = (if (provider) "WGB2A" else "WGB2B").toByteArray()
         fun proof(sender: ByteArray, receiver: ByteArray) =
-            mac(transport, code, fixed, "proof").doFinal(sender + receiver)
+            hmac(secret, (context + "proof/").toByteArray() + sender + receiver)
 
-        // Both peers write first. The sender's role and nonce always come first
-        // in its proof, preventing reflection. Never read ahead into WG01.
-        val stream = DataInputStream(input)
+        // Sender first in each proof prevents reflection. Read exactly the
+        // handshake because the first encrypted record may already be queued.
         val local = header(host) + ByteArray(32).also(random::nextBytes)
-        output.write(local)
-        output.flush()
-        val remote = ByteArray(local.size).also(stream::readFully)
+        peer.output.write(local)
+        peer.output.flush()
+        val remote = ByteArray(local.size).also(peer.input::readFully)
         val expected = header(!host)
         if (!remote.copyOf(expected.size).contentEquals(expected)) throw IOException("Bluetooth hello")
-        output.write(proof(local, remote))
-        output.flush()
-        val received = ByteArray(32).also(stream::readFully)
+        peer.output.write(proof(local, remote))
+        peer.output.flush()
+        val received = ByteArray(32).also(peer.input::readFully)
         if (!MessageDigest.isEqual(proof(remote, local), received)) throw IOException("Bluetooth proof")
+
+        // RFC 5869 HKDF-SHA256. Extract with both fresh hellos in A,B order
+        // as salt. Each directional AES-256 key needs one expansion block.
+        val salt = if (host) local + remote else remote + local
+        val prk = hmac(salt, secret)
+        fun key(senderIsA: Boolean): SecretKeySpec {
+            val direction = if (senderIsA) "A-to-B" else "B-to-A"
+            val info = (context + "AES-256-GCM/" + direction).toByteArray()
+            return SecretKeySpec(hmac(prk, info + 1.toByte()), "AES")
+        }
+        val records = Records(peer)
+        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)))
+    }
+
+    // Each direction has its own implicit sequence number. Only the big-endian
+    // length is sent in clear. Both sequence and length are authenticated.
+    private class Direction(private val key: SecretKeySpec, private val mode: Int) {
+        private val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        private var sequence = 0L
+
+        fun next(size: Int): Cipher {
+            if (sequence >= 1L shl 32) throw IOException("Bluetooth key exhausted")
+            val nonce = ByteBuffer.allocate(12).putInt(0).putLong(sequence++).array()
+            cipher.init(mode, key, GCMParameterSpec(TAG_BYTES * 8, nonce))
+            cipher.updateAAD(nonce)
+            cipher.updateAAD(byteArrayOf((size ushr 8).toByte(), size.toByte()))
+            return cipher
+        }
+    }
+
+    private class Records(private val raw: PeerStream) {
+        @Volatile private var failed = false
+
+        // Any partial write, invalid tag or truncation ends both directions.
+        // An interrupted record must never be resumed or retried with the same IV.
+        private inline fun <T> guarded(block: () -> T): T {
+            if (failed) throw IOException("Bluetooth stream failed")
+            return try {
+                block()
+            } catch (e: Exception) {
+                failed = true
+                runCatching { raw.socket.close() }
+                if (e is IOException) throw e
+                throw IOException("Bluetooth record", e)
+            }
+        }
+
+        fun input(key: SecretKeySpec) = object : InputStream() {
+            private val receive = Direction(key, Cipher.DECRYPT_MODE)
+            private var packet = ByteArray(0)
+            private var offset = 0
+
+            private fun fill() {
+                if (offset < packet.size) return
+                val size = raw.input.readUnsignedShort()
+                if (size !in 1..MAX_RECORD) throw IOException("Bluetooth record length")
+                val encrypted = ByteArray(size + TAG_BYTES).also(raw.input::readFully)
+                // Release nothing until the whole record passes authentication.
+                packet = receive.next(size).doFinal(encrypted)
+                offset = 0
+            }
+
+            override fun available() = packet.size - offset
+
+            override fun read() = guarded {
+                fill()
+                packet[offset++].toInt() and 255
+            }
+
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
+                if (len == 0) return 0
+                return guarded {
+                    fill()
+                    val count = minOf(len, available())
+                    packet.copyInto(b, off, offset, offset + count)
+                    offset += count
+                    count
+                }
+            }
+        }
+
+        fun output(key: SecretKeySpec) = object : OutputStream() {
+            private val send = Direction(key, Cipher.ENCRYPT_MODE)
+
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()))
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (off < 0 || len < 0 || off > b.size - len) throw IndexOutOfBoundsException()
+                var offset = off
+                while (offset < off + len) {
+                    val size = minOf(MAX_RECORD, off + len - offset)
+                    guarded {
+                        val frame = ByteArray(2 + size + TAG_BYTES)
+                        frame[0] = (size ushr 8).toByte()
+                        frame[1] = size.toByte()
+                        send.next(size).doFinal(b, offset, size, frame, 2)
+                        raw.output.write(frame)
+                    }
+                    offset += size
+                }
+            }
+
+            override fun flush() = guarded { raw.output.flush() }
+        }
     }
 }

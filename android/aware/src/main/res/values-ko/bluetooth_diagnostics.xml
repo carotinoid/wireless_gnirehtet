@@ -1,19 +1,23 @@
 <resources>
     <string name="log_bt_wait">블루투스가 켜지기를 기다리는 중</string>
     <string name="log_bt_setup">블루투스 연결 설정 문제</string>
-    <string name="log_bt_auth">블루투스 연결 코드 확인 실패</string>
+    <string name="log_bt_scan">블루투스 검색 실패</string>
+    <string name="log_bt_visibility">A의 블루투스 기기 공개 실패</string>
+    <string name="log_bt_auth">블루투스 인증 실패</string>
     <string name="log_bt_phy">LE Coded PHY 확인 실패</string>
     <string name="log_bt_lost">블루투스 연결 끊김</string>
     <string name="stage_rfcomm_listen">RFCOMM 연결 대기 중</string>
+    <string name="stage_classic_scan">블루투스 클래식으로 A 검색 중</string>
     <string name="stage_rfcomm_connect">RFCOMM 연결 중</string>
+    <string name="stage_rfcomm_match">서비스 UUID 대조 및 RFCOMM 연결 중</string>
     <string name="stage_coded_advertise">LE Coded PHY로 광고 신호 전송 중</string>
     <string name="stage_coded_scan">LE Coded PHY로 A 검색 중</string>
     <string name="stage_coded_channel">LE L2CAP 채널 설정 중</string>
-    <string name="stage_bt_transfer">코드 확인 및 릴레이·VPN 설정 중</string>
+    <string name="stage_bt_transfer">코드 확인, 연결 암호화 및 릴레이·VPN 설정 중</string>
     <string name="diag_bt_channel">블루투스 채널 · %1$s</string>
     <string name="diag_coded_phy">연결 시 송신과 수신 모두 LE Coded PHY 사용 확인</string>
     <string name="hint_bt_write">두 기기를 가까이 두고 대용량 전송을 잠시 멈추세요. 양쪽 기기의 절전 설정을 확인하세요.</string>
-    <string name="hint_rfcomm">Android 설정에서 두 기기를 페어링하세요. A에서 공유를 시작한 뒤 B에서 A를 선택하세요.</string>
-    <string name="hint_coded">두 기기를 가까이 두고 양쪽에서 장거리 모드를 선택하세요. 연결하려는 기기의 페어링 요청만 승인하세요.</string>
+    <string name="hint_rfcomm">A에서 일시적으로 기기 공개를 허용한 뒤 B에서 ‘연결’을 누르세요. 고정 코드 모드에서 공개 시간이 끝나면 ‘A 다시 공개’를 누르세요.</string>
+    <string name="hint_coded">두 기기를 가까이 두고 양쪽에서 장거리 모드를 선택하세요. A에서 먼저 공유를 시작한 뒤 B에서 연결하세요.</string>
     <string name="hint_bt_transfer">양쪽 기기의 연결 코드, A의 Termux 릴레이, B의 VPN 권한을 확인하세요.</string>
 </resources>

@@ -50,7 +50,7 @@ private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
-// peer socket, excluding the handshake and control signals.
+// peer stream, excluding handshakes, record overhead and control signals.
 internal data class TrafficSample(
     val sent: Long = 0,
     val received: Long = 0,
@@ -265,8 +265,8 @@ internal class Transfer(
         check(enhanced)
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
-            BluetoothProtocol.authenticate(peer.input, peer.output, host, transport, code, fixed)
-            if (host) serve(peer, relayPort) else receive(peer)
+            val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
+            if (host) serve(encrypted, relayPort) else receive(encrypted)
         }
     }
 

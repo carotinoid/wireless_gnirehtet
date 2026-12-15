@@ -17,8 +17,7 @@ internal enum class Transport(val label: Int, val intro: Int) {
 
     fun permissions(host: Boolean): List<String> = when {
         this == AWARE -> listOf(if (Build.VERSION.SDK_INT >= 33) NEARBY_WIFI_DEVICES else ACCESS_FINE_LOCATION)
-        Build.VERSION.SDK_INT < 31 -> if (this == CODED && !host) listOf(ACCESS_FINE_LOCATION) else emptyList()
-        this == CLASSIC -> listOf(BLUETOOTH_CONNECT)
+        Build.VERSION.SDK_INT < 31 -> if (host) emptyList() else listOf(ACCESS_FINE_LOCATION)
         host -> listOf(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
         else -> listOf(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
     }
@@ -43,7 +42,7 @@ internal fun Context.transportError(transport: Transport, host: Boolean): Int? {
     return when {
         !adapter.isEnabled -> R.string.bt_disabled
         coded && (!adapter.isLeCodedPhySupported || !adapter.isLeExtendedAdvertisingSupported) -> unsupported
-        coded && !host && Build.VERSION.SDK_INT < 31 &&
+        !host && Build.VERSION.SDK_INT < 31 &&
             getSystemService(LocationManager::class.java)?.isLocationEnabled != true -> R.string.bt_permission
         else -> null
     }

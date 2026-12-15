@@ -1,10 +1,9 @@
 package io.github.gys0821.wgni
 
 import android.Manifest.permission.*
+import android.app.Activity
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -13,6 +12,7 @@ import android.os.Looper
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import javax.crypto.KeyGenerator
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -25,9 +25,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowAlertDialog
 import org.robolectric.shadows.ShadowBluetoothAdapter
 import org.robolectric.shadows.ShadowVpnService
+import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -67,16 +69,30 @@ class TransportUiTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
-    @Test fun classicWorksWithoutAwareAndRemainsSelected() {
+    private fun visibilityRequest(): Intent {
+        assertNull(shadowOf(app).nextStartedService)
+        val request = requireNotNull(shadowOf(activity).nextStartedActivity)
+        assertEquals(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE, request.action)
+        assertEquals(300, request.getIntExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 0))
+        assertFalse(request.hasExtra("code"))
+        return request
+    }
+
+    @Test fun classicProviderWaitsForVisibilityAndStartsOnceAfterRecreation() {
         assertEquals(app.getString(Transport.AWARE.label), selector.text)
         assertFalse(toggle.isEnabled)
         select(Transport.CLASSIC)
         assertTrue(toggle.isEnabled)
         controller.recreate()
         assertEquals(app.getString(Transport.CLASSIC.label), selector.text)
-        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
         toggle.performClick()
+        val request = visibilityRequest()
+        controller.recreate()
+        shadowOf(activity).receiveResult(request, 300, null)
         val intent = requireNotNull(shadowOf(app).nextStartedService)
+        shadowOf(activity).receiveResult(request, 300, null)
+        assertNull(shadowOf(app).nextStartedService)
         assertEquals("CLASSIC", intent.getStringExtra("transport"))
         assertFalse(intent.hasExtra("device"))
         assertNotNull(PairCode.parse(intent.getStringExtra("code").orEmpty()))
@@ -87,34 +103,86 @@ class TransportUiTest {
         assertTrue(selector.isEnabled)
     }
 
-    @Test fun classicReceiverSelectsOnlyPairedDevicesAndDoesNotSaveTheirAddresses() {
-        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT)
+    @Test fun fixedProviderKeepsTimerAcrossVisibilityConfirmation() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(true, PairCode.generate())
+        ReflectionHelpers.setField(activity, "codes", codes)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        select(Transport.CLASSIC)
+        activity.findViewById<Button>(R.id.fixed).performClick()
+        activity.findViewById<Button>(R.id.timer_managed).performClick()
+        activity.findViewById<EditText>(R.id.timer_minutes).setText("30")
+        activity.findViewById<EditText>(R.id.timer_pin).setText("00123456")
+        toggle.performClick()
+        val request = visibilityRequest()
+        controller.recreate()
+        shadowOf(activity).receiveResult(request, 120, null)
+        val intent = requireNotNull(shadowOf(app).nextStartedService)
+        assertTrue(intent.getBooleanExtra("fixed", false))
+        assertEquals(30, intent.getIntExtra(ShareTimer.MINUTES, -1))
+        assertFalse(intent.hasExtra("code"))
+        assertFalse(intent.hasExtra("relayPin"))
+    }
+
+    @Test fun classicProviderDecliningVisibilityLeavesSharingOff() {
+        select(Transport.CLASSIC)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
+        toggle.performClick()
+        val request = visibilityRequest()
+        shadowOf(activity).receiveResult(request, Activity.RESULT_CANCELED, null)
+        assertNull(shadowOf(app).nextStartedService)
+        assertEquals(app.getString(R.string.bt_visibility), state)
+        val failure = ConnectionLog(app).entries().single()
+        assertEquals(LogEvent.FAILED, failure.event)
+        assertEquals(Transport.CLASSIC, failure.transport)
+        assertEquals(R.string.bt_visibility, failure.reason)
+    }
+
+    @Test fun alreadyDiscoverableProviderSkipsTheVisibilityRequest() {
+        select(Transport.CLASSIC)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, BLUETOOTH_SCAN)
+        ReflectionHelpers.setField(shadowOf(adapter), "scanMode", BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE)
+        toggle.performClick()
+        assertNull(shadowOf(activity).nextStartedActivity)
+        assertNotNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun renewVisibilityDoesNotRestartOrStopAnExistingSession() {
+        val renew = activity.findViewById<Button>(R.id.bt_renew)
+        assertFalse(renew.isShown)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
+        Link.transport = Transport.CLASSIC
+        Link.show(R.string.fixed_waiting, true, fixed = true)
+        assertTrue(renew.isShown)
+        renew.performClick()
+        shadowOf(activity).receiveResult(visibilityRequest(), Activity.RESULT_CANCELED, null)
+        assertEquals(R.string.fixed_waiting, Link.message)
+        assertEquals(true, Link.provider)
+        assertTrue(ConnectionLog(app).entries().isEmpty())
+        renew.performClick()
+        val request = visibilityRequest()
+        Link.show(R.string.idle)
+        shadowOf(activity).receiveResult(request, 300, null)
+        assertNull(shadowOf(app).nextStartedService)
+        assertNull(Link.provider)
+        assertFalse(renew.isShown)
+    }
+
+    @Test fun classicReceiverUsesOnlyTheCodeWithoutAPairedDeviceOrChooser() {
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
         ShadowVpnService.setPrepareResult(null)
         select(Transport.CLASSIC)
         activity.findViewById<Button>(R.id.receiver).performClick()
         val code = PairCode.generate()
         activity.findViewById<EditText>(R.id.code).setText(code)
         toggle.performClick()
-        assertNull(shadowOf(app).nextStartedService)
-        assertEquals(app.getString(R.string.bt_pair_first), state)
-        val failure = ConnectionLog(app).entries().single()
-        assertEquals(LogEvent.FAILED, failure.event)
-        assertEquals(Transport.CLASSIC, failure.transport)
-        assertEquals(R.string.bt_pair_first, failure.reason)
-        val a = adapter.getRemoteDevice("22:33:44:55:66:77")
-        shadowOf(a).setName("Provider")
-        val le = adapter.getRemoteDevice("22:33:44:55:66:88")
-        shadowOf(le).setType(BluetoothDevice.DEVICE_TYPE_LE)
-        shadowOf(adapter).setBondedDevices(setOf(a, le))
-        toggle.performClick()
-        val choices = shadowOf(ShadowAlertDialog.getLatestAlertDialog())
-        assertTrue(choices.items.single().contains(a.address))
-        choices.clickOnItem(0)
         val intent = requireNotNull(shadowOf(app).nextStartedService)
         assertEquals("CLASSIC", intent.getStringExtra("transport"))
-        assertEquals(a.address, intent.getStringExtra("device"))
+        assertFalse(intent.hasExtra("device"))
         assertEquals(code, intent.getStringExtra("code"))
-        assertFalse(app.getSharedPreferences("choices", Context.MODE_PRIVATE).all.containsValue(a.address))
+        assertNull(shadowOf(activity).nextStartedActivity)
     }
 
     @Test @Config(qualifiers = "ko-rKR")
@@ -154,7 +222,8 @@ class TransportUiTest {
         assertEquals(setOf(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, POST_NOTIFICATIONS),
             shadowOf(activity).lastRequestedPermission.requestedPermissions.toSet())
         assertEquals(listOf(BLUETOOTH_CONNECT, BLUETOOTH_SCAN), Transport.CODED.permissions(false))
-        assertEquals(listOf(BLUETOOTH_CONNECT), Transport.CLASSIC.permissions(false))
+        assertEquals(listOf(BLUETOOTH_CONNECT, BLUETOOTH_SCAN), Transport.CLASSIC.permissions(false))
+        assertEquals(listOf(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE), Transport.CLASSIC.permissions(true))
         assertEquals(listOf(NEARBY_WIFI_DEVICES), Transport.AWARE.permissions(false))
         assertNull(shadowOf(app).nextStartedService)
         activity.onRequestPermissionsResult(1, arrayOf(BLUETOOTH_CONNECT), intArrayOf(PackageManager.PERMISSION_DENIED))
@@ -170,29 +239,33 @@ class TransportUiTest {
     }
 
     @Test @Config(sdk = [30], shadows = [CodedAdapter::class])
-    fun android11OnlyBleReceiverNeedsLocationForBluetooth() {
+    fun android11OnlyBluetoothReceiversNeedLocation() {
         val location = requireNotNull(app.getSystemService(LocationManager::class.java))
         shadowOf(location).setLocationEnabled(false)
-        assertTrue(Transport.CLASSIC.permissions(false).isEmpty())
-        assertTrue(Transport.CODED.permissions(true).isEmpty())
-        assertNull(app.transportError(Transport.CODED, true))
-        assertEquals(R.string.bt_permission, app.transportError(Transport.CODED, false))
+        for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
+            assertTrue(transport.permissions(true).isEmpty())
+            assertEquals(listOf(ACCESS_FINE_LOCATION), transport.permissions(false))
+            assertNull(app.transportError(transport, true))
+            assertEquals(R.string.bt_permission, app.transportError(transport, false))
+        }
         shadowOf(location).setLocationEnabled(true)
         assertNull(app.transportError(Transport.CODED, false))
-        assertEquals(listOf(ACCESS_FINE_LOCATION), Transport.CODED.permissions(false))
+        assertNull(app.transportError(Transport.CLASSIC, false))
         shadowOf(app).grantPermissions(ACCESS_FINE_LOCATION)
         ShadowVpnService.setPrepareResult(null)
-        val intent = Intent(app, LinkService::class.java)
-            .putExtra("transport", "CODED").putExtra("code", PairCode.generate())
-        val service = Robolectric.buildService(LinkService::class.java, intent).create()
-        try {
-            service.startCommand(0, 1)
-            assertEquals(false, Link.provider)
-            assertEquals(Transport.CODED, Link.transport)
-            assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, service.get().foregroundServiceType)
-        } finally {
-            service.destroy()
+        for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
+            val intent = Intent(app, LinkService::class.java)
+                .putExtra("transport", transport.name).putExtra("code", PairCode.generate())
+            val service = Robolectric.buildService(LinkService::class.java, intent).create()
+            try {
+                service.startCommand(0, 1)
+                assertEquals(false, Link.provider)
+                assertEquals(transport, Link.transport)
+                assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION, service.get().foregroundServiceType)
+            } finally {
+                service.destroy()
+            }
         }
     }
 }

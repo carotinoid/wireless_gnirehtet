@@ -10,7 +10,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Looper
-import java.io.DataInputStream
+import android.os.ParcelUuid
 import java.io.DataOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -82,28 +82,43 @@ class BluetoothServiceTest {
         fail(app.getString(Link.message))
     }
 
-    @Test fun receiverCannotConnectToAnotherBondOrSkipScanPermission() {
-        shadowOf(adapter).setBondedDevices(setOf(device))
-        intent.putExtra("device", "22:33:44:55:66:88")
-        start()
-        assertEquals(R.string.bt_pair_first, Link.message)
-        assertEquals(Fault.BT_PAIR, history.last().fault)
-        assertEquals(Transport.CLASSIC, history.last().transport)
-        assertNull(Link.provider)
-        intent.putExtra("transport", "CODED")
-        start()
-        assertEquals(R.string.bt_permission, Link.message)
-        assertEquals(R.string.bt_permission, history.last().reason)
-        assertEquals(Transport.CODED, history.last().transport)
-        assertEquals(LogEvent.FAILED, history.last().event)
-        assertNull(Link.provider)
-    }
-
-    @Test fun noAwareNetworkRequiredAndSilentBluetoothPeerCannotHoldVpnSetupOpen() {
+    @Test fun neitherReceiverCanSkipScanPermissionWithAPairedDeviceOrOldAddress() {
         shadowOf(adapter).setBondedDevices(setOf(device))
         intent.putExtra("device", device.address)
+        for (method in listOf(Transport.CLASSIC, Transport.CODED)) {
+            intent.putExtra("transport", method.name)
+            start()
+            assertEquals(R.string.bt_permission, Link.message)
+            assertEquals(R.string.bt_permission, history.last().reason)
+            assertEquals(method, history.last().transport)
+            assertEquals(LogEvent.FAILED, history.last().event)
+            assertNull(Link.provider)
+        }
+    }
+
+    private fun discovered(fixed: Boolean = false) {
+        assertTrue(adapter.isDiscovering)
+        assertEquals(BluetoothDevice.BOND_NONE, device.bondState)
+        shadowOf(device).setFetchUuidsWithSdpResult(true)
+        app.sendBroadcast(Intent(BluetoothDevice.ACTION_FOUND).putExtra(BluetoothDevice.EXTRA_DEVICE, device))
+        main.idle()
+        adapter.cancelDiscovery()
+        app.sendBroadcast(Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED))
+        main.idle()
+        assertEquals(1, shadowOf(device).fetchUuidsWithSdpCount)
+        val service = BluetoothProtocol.serviceId(Transport.CLASSIC, code, fixed)
+        app.sendBroadcast(Intent(BluetoothDevice.ACTION_UUID).putExtra(BluetoothDevice.EXTRA_DEVICE, device)
+            .putExtra(BluetoothDevice.EXTRA_UUID, arrayOf(ParcelUuid(service))))
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+    }
+
+    @Test fun unpairedReceiverDiscoversProviderAndLimitsSilentHandshakeWithoutAware() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
         start()
-        await { Link.message == R.string.connecting }
+        assertEquals(Stage.DISCOVERY, Link.inspect?.invoke()?.stage)
+        discovered()
+        assertEquals(listOf(LogEvent.START, LogEvent.SEARCH, LogEvent.CONNECTING), history.map { it.event })
+        assertFalse(adapter.isDiscovering)
         assertEquals(Transport.CLASSIC, Link.transport)
         assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE, controller.get().foregroundServiceType)
         val builder = controller.get().vpnBuilder(null, listOf(InetAddress.getByName("8.8.8.8")))
@@ -125,6 +140,59 @@ class BluetoothServiceTest {
             updates.add(networks?.toList())
             return true
         }
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun classicRestoresOnlyAnAuthenticatedFixedSessionWithoutRepeatingInquiry() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val service = controller.get()
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        ReflectionHelpers.setField(service, "codes", codes)
+        intent.putExtra("fixed", true)
+        start()
+        val session = getField<TunnelSession>(service, "tunnel")
+        val tun = TestTun()
+        session.attempt().use { it.attach({ tun }) { _, _ -> } }
+        discovered(fixed = true)
+        assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
+
+        fun handshake(): PeerStream {
+            val task = getField<Transfer>(service, "transfer")
+            val socket = synchronized(task) {
+                getField<List<java.io.Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
+            }
+            val raw = shadowOf(socket)
+            val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
+                true, Transport.CLASSIC, code, true)
+            peer.output.writeInt(0x57473031)
+            peer.output.writeLong(17)
+            await { raw.outputStreamSink.available() > 0 }
+            assertEquals(1, peer.input.readUnsignedByte())
+            peer.output.writeInt(42)
+            await { Link.message == R.string.active }
+            return peer
+        }
+
+        handshake()
+        assertEquals(device, getField<BluetoothDevice?>(service, "classicProvider"))
+        for (state in listOf(BluetoothAdapter.STATE_OFF, BluetoothAdapter.STATE_ON)) {
+            shadowOf(adapter).setState(state)
+            app.sendBroadcast(Intent(BluetoothAdapter.ACTION_STATE_CHANGED))
+            main.idle()
+        }
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+        assertFalse(adapter.isDiscovering)
+        val restored = handshake()
+        assertSame(session, getField<TunnelSession>(service, "tunnel"))
+        assertEquals(1, shadowOf(device).fetchUuidsWithSdpCount)
+        assertEquals(LogEvent.RECOVERED, history.last().event)
+        restored.output.writeByte(3)
+        await { Link.provider == null }
+        assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
+        assertTrue(tun.closed)
+        assertFalse(LogText(app).export(history).contains(device.address))
     }
 
     @Test @Config(shadows = [Routes::class])
@@ -189,17 +257,19 @@ class BluetoothServiceTest {
         // relay ID, VPN pump, quality watch and STOP through the service.
         getField<() -> Unit>(link, "progress")()
         assertEquals(Stage.PATH, Link.inspect?.invoke()?.stage)
-        val socket = device.createL2capChannel(0x81)
+        val socket = device.createInsecureL2capChannel(0x81)
         socket.connect()
         getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
         assertEquals(Stage.TRANSFER, Link.inspect?.invoke()?.stage)
-        val fromB = DataInputStream(shadowOf(socket).outputStreamSink)
-        val toB = DataOutputStream(shadowOf(socket).inputStreamFeeder)
-        BluetoothProtocol.authenticate(fromB, toB, true, Transport.CODED, code, false)
+        val raw = shadowOf(socket)
+        val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
+            true, Transport.CODED, code, false)
+        val fromB = peer.input
+        val toB = peer.output
         toB.writeInt(0x57473031)
         toB.writeLong(17)
         toB.flush()
-        await { fromB.available() > 0 }
+        await { raw.outputStreamSink.available() > 0 }
         assertEquals(1, fromB.readUnsignedByte())
         toB.writeInt(42)
         toB.flush()
@@ -215,7 +285,7 @@ class BluetoothServiceTest {
             this[25] = 20
         }
         tun.send(query)
-        await { fromB.available() == query.size }
+        await { raw.outputStreamSink.available() > 0 }
         assertArrayEquals(query, ByteArray(query.size).also(fromB::readFully))
         main.idleFor(Duration.ofSeconds(8))
         assertEquals(R.string.dns_delay, Link.message)
@@ -260,7 +330,7 @@ class BluetoothServiceTest {
         }
     }
 
-    @Test fun providerUsesSecureRfcommThenTheOriginalRelayHandshake() {
+    @Test fun providerAuthenticatesUnbondedRfcommBeforeTheOriginalRelayHandshake() {
         val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
         val caps = ShadowNetworkCapabilities.newInstance()
         shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -269,17 +339,21 @@ class BluetoothServiceTest {
         shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
         ServerSocket(31416, 1, InetAddress.getByName("127.0.0.1")).use { relay ->
             relay.soTimeout = 3000
+            shadowOf(app).grantPermissions(BLUETOOTH_ADVERTISE)
             intent.putExtra("host", true)
             start()
             assertEquals(code, Link.code)
-            val connector = getField<BluetoothConnector>(controller.get(), "link")
+            val classic = getField<ClassicLink>(controller.get(), "link")
+            val connector = getField<BluetoothConnector>(classic, "connector")
             fun server() = synchronized(connector) { getField<BluetoothServerSocket?>(connector, "pending") }
             await { server() != null }
             val socket = shadowOf(requireNotNull(server())).deviceConnected(device)
             await { Link.message == R.string.connecting }
-            val fromA = DataInputStream(shadowOf(socket).outputStreamSink)
-            val toA = shadowOf(socket).inputStreamFeeder
-            BluetoothProtocol.authenticate(fromA, toA, false, Transport.CLASSIC, code, false)
+            val raw = shadowOf(socket)
+            val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
+                false, Transport.CLASSIC, code, false)
+            val fromA = peer.input
+            val toA = peer.output
             assertEquals(0x57473031, fromA.readInt())
             fromA.readLong()
             toA.write(1)
@@ -298,7 +372,7 @@ class BluetoothServiceTest {
                 main.idleFor(Duration.ofSeconds(21))
                 assertEquals(R.string.active, Link.message)
                 controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
-                await { fromA.available() > 0 }
+                await { raw.outputStreamSink.available() > 0 }
                 assertEquals(3, fromA.read())
                 main.idleFor(Duration.ofMillis(301))
                 assertNull(Link.provider)

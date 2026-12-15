@@ -226,6 +226,55 @@ class ConnectionLogTest {
         }
     }
 
+    @Test fun classicVisibilityAndDiscoveryAreDistinctFromLegacyPairingFailures() {
+        history.record(false, true, LogEvent.FAILED, fault = Fault.BT_PAIR, transport = Transport.CLASSIC)
+        history.record(true, false, LogEvent.FAILED, R.string.bt_visibility, transport = Transport.CLASSIC)
+        history.record(false, false, LogEvent.SEARCH, transport = Transport.CLASSIC)
+        history.record(false, false, LogEvent.CONNECTING, transport = Transport.CLASSIC)
+        val (connecting, search, visibility, legacy) = ConnectionLog(app).entries()
+        val format = LogText(app)
+        assertEquals(Fault.BT_PAIR, legacy.fault)
+        assertEquals(app.getString(R.string.bt_pair_first), format.reason(legacy))
+        assertEquals(app.getString(R.string.bt_visibility), format.reason(visibility))
+        assertEquals(app.getString(R.string.log_bt_visibility), format.issueTitle(visibility))
+        assertEquals(app.getString(R.string.stage_classic_scan), format.title(search))
+        assertEquals(app.getString(R.string.stage_rfcomm_match), format.title(connecting))
+
+        val scan = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CLASSIC)
+        val path = scan.copy(stage = Stage.PATH)
+        assertTrue(format.readings(scan, true, live = true).contains(app.getString(R.string.stage_rfcomm_listen)))
+        assertTrue(format.readings(scan, false, live = true).contains(format.title(search)))
+        assertTrue(format.readings(path, false, live = true).contains(format.title(connecting)))
+        assertTrue(format.readings(path, true, live = true).contains(app.getString(R.string.stage_rfcomm_connect)))
+    }
+
+    @Test fun scanAndConnectionFaultsExplainAutomaticDiscoveryInBothModes() {
+        for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
+            history.record(false, false, LogEvent.FAILED, fault = Fault.BT_SCAN, transport = transport)
+            history.record(false, false, LogEvent.FAILED, fault = Fault.BT_CONNECT, transport = transport)
+            history.record(false, false, LogEvent.FAILED, R.string.timeout,
+                snapshot = Snapshot(stage = Stage.TRANSFER, transport = transport))
+        }
+        val entries = history.entries()
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            for (entry in entries) {
+                val hint = when {
+                    entry.snapshot?.stage == Stage.TRANSFER -> R.string.hint_bt_transfer
+                    entry.transport == Transport.CLASSIC -> R.string.hint_rfcomm
+                    else -> R.string.hint_coded
+                }
+                assertEquals(locale.getString(hint), format.hint(entry))
+                if (entry.fault == Fault.BT_SCAN) {
+                    assertEquals(locale.getString(R.string.log_bt_scan), format.issueTitle(entry))
+                }
+            }
+            val output = format.export(entries)
+            for (word in listOf("pair", "페어링", "配对")) assertFalse(output.contains(word, ignoreCase = true))
+        }
+    }
+
     @Test fun liveDiagnosticsReportCodedPhyOnlyAfterConnectionOnB() {
         val coded = Snapshot(stage = Stage.ACTIVE, transport = Transport.CODED, channels = listOf(5180),
             traffic = TrafficSample(tcpAttempts = 3, peerAgeMs = 500, pings = 2, pongs = 1),

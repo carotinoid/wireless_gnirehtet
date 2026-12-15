@@ -1,11 +1,11 @@
 package io.github.gys0821.wgni
 
 import android.Manifest.permission.*
-import android.annotation.SuppressLint
 import android.app.AlertDialog
-import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.VpnService
 import android.os.Build
@@ -93,6 +93,13 @@ internal object Link {
 }
 
 class MainActivity : WgniActivity() {
+    private companion object {
+        const val START_VISIBLE = 3
+        const val RENEW_VISIBLE = 4
+        const val PENDING_CLASSIC = "classic_start"
+    }
+
+    private var pendingClassic: Bundle? = null
     private val roles by lazy { findViewById<RadioGroup>(R.id.roles) }
     private val host get() = roles.checkedRadioButtonId == R.id.provider
     private val modes by lazy { findViewById<RadioGroup>(R.id.modes) }
@@ -115,6 +122,7 @@ class MainActivity : WgniActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        pendingClassic = state?.getBundle(PENDING_CLASSIC)
         ConnectionLog(this).recoverInterrupted()
         showScreen(R.layout.main)
         findViewById<View>(R.id.settings).setOnClickListener {
@@ -149,6 +157,9 @@ class MainActivity : WgniActivity() {
         text(R.id.edit).setOnClickListener { dialogs.edit(host) }
         text(R.id.forget).setOnClickListener { dialogs.forget(host) }
         text(R.id.dns_edit).setOnClickListener { if (!host) dns.edit() }
+        text(R.id.bt_renew).setOnClickListener {
+            if (canRenew()) requestVisibility(RENEW_VISIBLE)
+        }
         toggle.setOnClickListener {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
@@ -199,10 +210,26 @@ class MainActivity : WgniActivity() {
         launch()
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pendingClassic?.let { outState.putBundle(PENDING_CLASSIC, it) }
+    }
+
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        if (code != 2 || Link.provider != null) return
-        if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
+        if (code == START_VISIBLE) {
+            val pending = pendingClassic ?: return
+            pendingClassic = null
+            if (Link.provider != null || transport != Transport.CLASSIC || !host ||
+                pending.getBoolean("fixed") != fixed) return
+            // Android returns the approved duration in seconds. A renewal never starts a session.
+            if (result <= 0) return rejected(R.string.bt_visibility)
+            if (!hasTransportPermissions(transport, host)) return rejected(R.string.bt_permission)
+            transportError(transport, host)?.let { return rejected(it) }
+            startLink(Intent(this, LinkService::class.java).putExtras(pending))
+        } else if (code == 2 && Link.provider == null) {
+            if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
+        }
     }
 
     private fun showChooser(dialog: AlertDialog) {
@@ -226,37 +253,51 @@ class MainActivity : WgniActivity() {
             .setNegativeButton(android.R.string.cancel, null).create())
     }
 
-    // Keep the selected address only for this connection and its retries.
-    @SuppressLint("MissingPermission")
-    private fun chooseProvider() {
-        try {
-            val paired = getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty()
-                .filter { it.type != BluetoothDevice.DEVICE_TYPE_LE }
-                .sortedBy { it.address }
-            if (paired.isEmpty()) {
-                rejected(R.string.bt_pair_first)
-                return
-            }
-            val labels = paired.map { listOfNotNull(it.name, it.address).joinToString("\n") }
-            showChooser(AlertDialog.Builder(this).setTitle(R.string.bt_choose)
-                .setItems(labels.toTypedArray()) { _, index ->
-                    if (Link.provider == null && !host && transport == Transport.CLASSIC) launch(paired[index].address)
-                }
-                .setNegativeButton(android.R.string.cancel, null).create())
+    private fun canRenew() = Link.provider == true && Link.transport == Transport.CLASSIC &&
+        Link.fixed && Link.message == R.string.fixed_waiting
+
+    private fun discoverable(): Boolean {
+        // Only B needs to scan. On Android 12+ A may query visibility if it already has that grant.
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        return try {
+            getSystemService(BluetoothManager::class.java)?.adapter?.scanMode ==
+                BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
         } catch (_: SecurityException) {
-            rejected(R.string.bt_permission)
+            false
         }
     }
 
-    private fun launch(device: String? = null) {
-        if (!host && transport == Transport.CLASSIC && device == null) {
-            chooseProvider()
-            return
+    private fun requestVisibility(request: Int) {
+        try {
+            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+                .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+            startActivityForResult(intent, request)
+        } catch (e: RuntimeException) {
+            val reason = if (e is SecurityException) R.string.bt_permission else R.string.bt_visibility
+            if (request == START_VISIBLE) {
+                pendingClassic = null
+                rejected(reason)
+            } else Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun launch() {
+        if (pendingClassic != null) return
         val intent = Intent(this, LinkService::class.java)
             .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
-        if (device != null) intent.putExtra("device", device)
         if (host && fixed && timer.selected && !timer.prepare(intent)) return
+        if (host && transport == Transport.CLASSIC && !discoverable()) {
+            // Only the role, mode, transport and optional timer duration survive recreation.
+            pendingClassic = intent.extras
+            requestVisibility(START_VISIBLE)
+            return
+        }
+        startLink(intent)
+    }
+
+    private fun startLink(intent: Intent) {
         if (!fixed) {
             val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
             if (secret == null) {
@@ -399,13 +440,16 @@ class MainActivity : WgniActivity() {
             textSize = if (ready) 23f else if (brief) 20f else 17f
         }
         renderTiming()
+        val renew = canRenew()
+        text(R.id.bt_renew).visibility = if (renew) View.VISIBLE else View.GONE
         text(R.id.help).apply {
             visibility = when {
-                status == R.string.active -> View.VISIBLE
+                renew || status == R.string.active -> View.VISIBLE
                 running || status == unavailable -> View.GONE
                 else -> View.VISIBLE
             }
             setText(when {
+                renew -> R.string.bt_renew_help
                 status == R.string.active -> R.string.active_hint
                 showResult && unavailable != null -> unavailable
                 fixed && host && timer.selected -> R.string.timer_help

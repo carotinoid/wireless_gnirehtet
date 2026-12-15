@@ -40,7 +40,8 @@ internal object CodedDiscovery {
 }
 
 // B keeps GATT open to control and observe the PHY of the same LE connection
-// used by the secure L2CAP channel. No user traffic is sent via GATT.
+// used by the L2CAP channel. No user traffic is sent via GATT. Both endpoints
+// use unbonded sockets. BluetoothProtocol authenticates and encrypts the stream.
 @SuppressLint("MissingPermission")
 internal class CodedLink(
     private val context: Context,
@@ -83,7 +84,7 @@ internal class CodedLink(
     fun start() {
         if (closed) return
         if (host) {
-            connector.listen(adapter::listenUsingL2capChannel) { channel ->
+            connector.listen(adapter::listenUsingInsecureL2capChannel) { channel ->
                 guarded(Fault.BT_ADVERTISE) {
                     val radio = checkNotNull(adapter.bluetoothLeAdvertiser)
                     advertiser = radio
@@ -198,7 +199,7 @@ internal class CodedLink(
                 return
             }
             confirmed = true
-            connector.connect { link.device.createL2capChannel(psm) }
+            connector.connect { link.device.createInsecureL2capChannel(psm) }
         }
     }
 

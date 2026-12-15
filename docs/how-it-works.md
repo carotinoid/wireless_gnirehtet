@@ -70,10 +70,14 @@ A displays **Connected** after sending the client ID. B displays it when TUN is 
 
 Bluetooth replaces steps 1 and 2 above. A and B derive a service UUID from the code, code type and selected method using HMAC-SHA256. The UUID is observable and repeats when the same fixed code is reused. Choose a randomly generated code and share it only with the intended peer.
 
-- **Classic** uses Android’s secure RFCOMM sockets. B opens the service on the paired provider selected by the user.
-- **Long Range** uses connectable extended advertising with LE Coded PHY. A advertises the service UUID and the dynamic channel number (PSM). B filters for matching coded advertisements and uses GATT to request S=8 and read the negotiated transmit and receive PHY. Both must report LE Coded. Android does not confirm the exact coding scheme or guarantee a distance. B keeps GATT open to observe PHY changes. The secure LE L2CAP connection-oriented channel carries the packets.
+- **Classic** requests temporary discoverability on A and registers the UUID in its RFCOMM service record. B runs Bluetooth inquiry, then queries the discovered devices using SDP. A matching UUID opens a connection attempt. During fixed-session recovery B can retry the authenticated provider directly even after visibility expires. The device reference lives only in memory and is cleared at session end.
+- **Long Range** uses connectable extended advertising with LE Coded PHY. A advertises the service UUID and the dynamic channel number (PSM). B filters for matching coded advertisements and uses GATT to request S=8 and read the negotiated transmit and receive PHY. Both must report LE Coded. Android does not confirm the exact coding scheme or guarantee a distance. B keeps GATT open to observe PHY changes. An LE L2CAP connection-oriented channel carries the encrypted stream.
 
-Both peers exchange fresh nonces and verify a role-specific HMAC-SHA256 proof of the code over the encrypted socket. They then continue at step 3 with the same session, relay, VPN, DNS monitoring and heartbeat protocol as Wi-Fi Aware. Bluetooth sockets operate outside the IP network. The diagnostics show the selected method and channel, and the receiver reports the initial LE Coded check. See the [device test guide](bluetooth-test.md).
+Both methods use Android’s unbonded socket APIs. WGNI supplies authentication and encryption at the application layer. Each peer exchanges a fresh 32-byte nonce and verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. The WGB2 protocol uses HKDF-SHA256 to derive separate AES-256-GCM keys for each direction. An authenticated two-byte length and implicit per-direction sequence number protect each record. A failed proof, invalid record or tag ends the transfer. There is no fallback to the earlier paired protocol.
+
+Session IDs, relay IDs, IP packets, heartbeats and stop signals all run inside the encrypted stream. Nearby observers may see device identifiers, the service UUID, lengths and timing. A weak code can be guessed offline. The shared-code protocol has no forward secrecy. Use a new random one-time code when possible.
+
+After authentication the devices continue at step 3 with the same session, relay, VPN, DNS monitoring and heartbeat protocol as Wi-Fi Aware. Bluetooth sockets operate outside the IP network. The diagnostics show the selected method and channel, and the receiver reports the initial LE Coded check. See the [device test guide](bluetooth-test.md).
 
 ## DNS server selection and response checks
 
@@ -186,8 +190,9 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 | [FixedCodes.kt](../android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | Encrypted storage for fixed codes and the relay PIN |
 | [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | Code generation and service name derivation |
 | [AwareLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | Discovery, rediscovery and encrypted data path |
+| [ClassicLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicLink.kt) | Bluetooth Classic discovery, SDP filtering and recovery |
 | [BluetoothConnector.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
-| [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID and mutual authentication |
+| [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID, mutual authentication and encrypted records |
 | [LinkService.kt](../android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | Standby, retries, VPN setup and cleanup |
 | [TimerControls.kt](../android/aware/src/main/java/io/github/gys0821/wgni/TimerControls.kt) | Duration, Relay PIN and alarm access |
 | [ShareTimer.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ShareTimer.kt) · [timed_relay.py](../termux/timed_relay.py) | Sharing deadline and relay shutdown |

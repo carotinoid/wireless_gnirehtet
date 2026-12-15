@@ -38,6 +38,8 @@
                     android:textColor="@color/secondary" android:saveEnabled="false"/>
                 <TextView style="@style/Body" android:id="@+id/help" android:layout_marginTop="8dp"
                     android:textColor="@color/secondary"/>
+                <Button android:id="@+id/bt_renew" style="@style/Control" android:text="@string/bt_renew"
+                    android:visibility="gone" android:layout_marginTop="10dp"/>
             </LinearLayout>
             <LinearLayout android:id="@+id/selectors" android:orientation="vertical"
                 android:layout_width="match_parent" android:layout_height="wrap_content">

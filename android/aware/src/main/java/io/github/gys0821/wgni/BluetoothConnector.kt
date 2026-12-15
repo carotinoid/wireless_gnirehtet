@@ -1,17 +1,15 @@
 package io.github.gys0821.wgni
 
 import android.annotation.SuppressLint
-import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothServerSocket
 import android.bluetooth.BluetoothSocket
 import android.os.Handler
 import java.io.Closeable
 import java.io.IOException
-import java.util.UUID
 import kotlin.concurrent.thread
 
 // One pending accept/connect per attempt. Closing the pending socket aborts
-// blocking Android Bluetooth calls, including a connect waiting for pairing.
+// blocking Android Bluetooth calls, including an in-flight service lookup.
 // Transfer owns the socket from the ready callback onward.
 internal class BluetoothConnector(
     private val main: Handler,
@@ -20,23 +18,6 @@ internal class BluetoothConnector(
 ) : Closeable {
     private var pending: Closeable? = null
     private var closed = false
-
-    @SuppressLint("MissingPermission")
-    fun classic(adapter: BluetoothAdapter, host: Boolean, address: String?, serviceId: UUID) {
-        if (host) {
-            listen({ adapter.listenUsingRfcommWithServiceRecord("WGNI", serviceId) })
-        } else {
-            // Never try other bonded devices if the selected provider disappears.
-            val provider = try {
-                adapter.bondedDevices.firstOrNull { it.address == address }
-            } catch (e: SecurityException) {
-                fail(Fault.BT_PERMISSION, e)
-                return
-            }
-            if (provider == null) fail(Fault.BT_PAIR, null)
-            else connect { provider.createRfcommSocketToServiceRecord(serviceId) }
-        }
-    }
 
     fun listen(open: () -> BluetoothServerSocket, listening: ((Int) -> Unit)? = null) {
         run(Fault.BT_LISTEN) {

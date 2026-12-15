@@ -2,7 +2,7 @@ package io.github.gys0821.wgni
 
 import android.app.*
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -41,7 +41,8 @@ class LinkService : VpnService() {
     private var monitoring = false
     private var watchingRadio = false
     private var transport = Transport.AWARE
-    private var device: String? = null
+    // Only for recovery of an authenticated fixed session. Never persisted.
+    private var classicProvider: BluetoothDevice? = null
     private val bluetooth get() = transport != Transport.AWARE
     private val unavailable get() = if (bluetooth) R.string.bt_disabled else R.string.unavailable
     private var link: Closeable? = null
@@ -179,11 +180,10 @@ class LinkService : VpnService() {
         try {
             transport = intent?.getStringExtra("transport")?.let(Transport::valueOf) ?: Transport.AWARE
             Link.transport = transport
-            device = intent?.getStringExtra("device")
-            // On Android 11 BLE receiver scans count as location access, including
+            // On Android 11 Bluetooth scans count as location access, including
             // when reconnecting after the user has left the activity.
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (Build.VERSION.SDK_INT == 30 && transport == Transport.CODED && !host) {
+            if (Build.VERSION.SDK_INT == 30 && bluetooth && !host) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
             startForeground(1, notification(), types)
@@ -443,7 +443,6 @@ class LinkService : VpnService() {
                 runCatching { socket.close() }
                 return
             }
-            if (transport == Transport.CLASSIC) progress()
             stage = Stage.TRANSFER
             // BluetoothSocket lacks SO_TIMEOUT. Bound the mutual proof and
             // relay handshake without extending the original discovery deadline.
@@ -463,10 +462,9 @@ class LinkService : VpnService() {
         }
 
         if (transport == Transport.CLASSIC) {
-            val adapter = requireNotNull(getSystemService(BluetoothManager::class.java)?.adapter)
-            val connector = BluetoothConnector(main, ::ready, ::failed)
-            link = connector
-            connector.classic(adapter, host, device, serviceId)
+            val classic = ClassicLink(this, main, host, serviceId, progress, ::ready, ::failed)
+            link = classic
+            classic.start(if (resumable) classicProvider else null)
         } else {
             val coded = CodedLink(this, main, host, serviceId, progress, ::ready, ::failed)
             link = coded
@@ -526,6 +524,7 @@ class LinkService : VpnService() {
         }
         val restored = resumable
         if (!host && enhanced) window = acceptedWindow
+        if (!host && fixed) classicProvider = (link as? ClassicLink)?.provider
         active = true
         stage = Stage.ACTIVE
         quality = QualityWatch()
@@ -551,7 +550,7 @@ class LinkService : VpnService() {
 
     private fun disconnected(fault: Fault, error: Exception? = null) {
         when (fault) {
-            Fault.BT_PERMISSION, Fault.BT_PAIR -> {
+            Fault.BT_PERMISSION -> {
                 finish(fault.message, fault, error)
                 return
             }
@@ -705,7 +704,7 @@ class LinkService : VpnService() {
         tunnel = null
         window = null
         secret = null
-        device = null
+        classicProvider = null
         dnsServers = emptyList()
         retries = 0
         recoveries = 0

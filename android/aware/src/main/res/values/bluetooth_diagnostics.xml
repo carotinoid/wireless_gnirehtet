@@ -1,19 +1,23 @@
 <resources>
     <string name="log_bt_wait">Waiting for Bluetooth</string>
     <string name="log_bt_setup">Bluetooth setup issue</string>
-    <string name="log_bt_auth">Bluetooth code verification failed</string>
+    <string name="log_bt_scan">Bluetooth scan failed</string>
+    <string name="log_bt_visibility">A was not discoverable</string>
+    <string name="log_bt_auth">Bluetooth authentication failed</string>
     <string name="log_bt_phy">LE Coded PHY unconfirmed</string>
     <string name="log_bt_lost">Bluetooth link lost</string>
     <string name="stage_rfcomm_listen">Listening for an RFCOMM connection</string>
+    <string name="stage_classic_scan">Scanning for A over Bluetooth Classic</string>
     <string name="stage_rfcomm_connect">Connecting over RFCOMM</string>
+    <string name="stage_rfcomm_match">Checking the service UUID and opening RFCOMM</string>
     <string name="stage_coded_advertise">Advertising over LE Coded PHY</string>
     <string name="stage_coded_scan">Scanning for A over LE Coded PHY</string>
     <string name="stage_coded_channel">Setting up the LE L2CAP channel</string>
-    <string name="stage_bt_transfer">Code verification, relay and VPN setup</string>
+    <string name="stage_bt_transfer">Code verification, link encryption, relay and VPN setup</string>
     <string name="diag_bt_channel">Bluetooth channel · %1$s</string>
     <string name="diag_coded_phy">LE Coded PHY confirmed at setup for both sending and receiving</string>
     <string name="hint_bt_write">Move the devices closer and pause large transfers. Check battery saver on both devices.</string>
-    <string name="hint_rfcomm">Pair both devices in Android settings. Start sharing on A, then select A on B.</string>
-    <string name="hint_coded">Start with the devices nearby. Select Long Range on both and approve pairing only with the intended device.</string>
+    <string name="hint_rfcomm">Allow temporary Bluetooth visibility on A, then tap Connect on B. In fixed mode, tap Make A visible again if visibility expires.</string>
+    <string name="hint_coded">Keep the devices nearby. Select Long Range on both, then start sharing on A before connecting on B.</string>
     <string name="hint_bt_transfer">Check the code on both devices, the Termux relay on A and VPN permission on B.</string>
 </resources>

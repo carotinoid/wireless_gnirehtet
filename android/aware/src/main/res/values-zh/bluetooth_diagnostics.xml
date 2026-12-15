@@ -1,19 +1,23 @@
 <resources>
     <string name="log_bt_wait">等待开启蓝牙</string>
     <string name="log_bt_setup">蓝牙连接设置异常</string>
-    <string name="log_bt_auth">蓝牙连接码验证失败</string>
+    <string name="log_bt_scan">蓝牙扫描失败</string>
+    <string name="log_bt_visibility">A 未开启蓝牙可见性</string>
+    <string name="log_bt_auth">蓝牙身份验证失败</string>
     <string name="log_bt_phy">无法确认 LE Coded PHY</string>
     <string name="log_bt_lost">蓝牙连接已断开</string>
     <string name="stage_rfcomm_listen">等待 RFCOMM 连接</string>
+    <string name="stage_classic_scan">正在通过经典蓝牙搜索 A</string>
     <string name="stage_rfcomm_connect">正在通过 RFCOMM 连接</string>
+    <string name="stage_rfcomm_match">正在匹配服务 UUID 并建立 RFCOMM 连接</string>
     <string name="stage_coded_advertise">正在通过 LE Coded PHY 广播</string>
     <string name="stage_coded_scan">正在通过 LE Coded PHY 搜索 A</string>
     <string name="stage_coded_channel">正在建立 LE L2CAP 通道</string>
-    <string name="stage_bt_transfer">正在验证连接码并设置中继和 VPN</string>
+    <string name="stage_bt_transfer">正在验证连接码、加密连接并设置中继和 VPN</string>
     <string name="diag_bt_channel">蓝牙通道 · %1$s</string>
     <string name="diag_coded_phy">建立连接时已确认发送和接收均使用 LE Coded PHY</string>
     <string name="hint_bt_write">请将两台设备靠近并暂停大文件传输。检查两端的省电设置。</string>
-    <string name="hint_rfcomm">请在 Android 设置中将两台设备配对。在 A 上启动共享后，在 B 上选择 A。</string>
-    <string name="hint_coded">请先将两台设备靠近，双方均选择长距离模式。仅接受目标设备的配对请求。</string>
+    <string name="hint_rfcomm">请在 A 上临时开启蓝牙可见性，再在 B 上点按“连接”。使用固定代码时，若可见性已过期，请点按“让 A 再次可见”。</string>
+    <string name="hint_coded">请将两台设备靠近，双方均选择长距离模式。先在 A 上启动共享，再在 B 上连接。</string>
     <string name="hint_bt_transfer">请检查两端的连接码、A 的 Termux 中继和 B 的 VPN 权限。</string>
 </resources>

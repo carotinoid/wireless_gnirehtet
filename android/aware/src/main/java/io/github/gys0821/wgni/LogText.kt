@@ -17,13 +17,21 @@ internal class LogText(private val context: Context) {
 
     private fun discovery(transport: Transport, host: Boolean) = when (transport) {
         Transport.AWARE -> R.string.stage_discovery
-        Transport.CLASSIC -> if (host) R.string.stage_rfcomm_listen else R.string.stage_rfcomm_connect
+        Transport.CLASSIC -> if (host) R.string.stage_rfcomm_listen else R.string.stage_classic_scan
         Transport.CODED -> if (host) R.string.stage_coded_advertise else R.string.stage_coded_scan
+    }
+
+    private fun path(transport: Transport, host: Boolean) = when (transport) {
+        Transport.AWARE -> R.string.stage_path
+        Transport.CLASSIC -> if (host) R.string.stage_rfcomm_connect else R.string.stage_rfcomm_match
+        Transport.CODED -> R.string.stage_coded_channel
     }
 
     fun title(entry: ConnectionLog.Entry): String = when (entry.event) {
         LogEvent.SEARCH -> text(if (entry.transport == Transport.AWARE) entry.event.title
             else discovery(entry.transport, entry.host))
+        LogEvent.CONNECTING -> text(if (entry.transport == Transport.AWARE) entry.event.title
+            else path(entry.transport, entry.host))
         LogEvent.PAUSED -> text(if (entry.reason == R.string.bt_disabled) R.string.log_bt_wait else entry.event.title)
         LogEvent.TIMER_SET -> {
             val end = local(entry.value)
@@ -56,7 +64,8 @@ internal class LogText(private val context: Context) {
 
     fun issueTitle(entry: ConnectionLog.Entry): String = when (entry.fault) {
         Fault.BT_PERMISSION, Fault.BT_PAIR, Fault.BT_LISTEN, Fault.BT_CONNECT,
-        Fault.BT_ADVERTISE, Fault.BT_SCAN -> text(R.string.log_bt_setup)
+        Fault.BT_ADVERTISE -> text(R.string.log_bt_setup)
+        Fault.BT_SCAN -> text(R.string.log_bt_scan)
         Fault.BT_AUTH -> text(R.string.log_bt_auth)
         Fault.BT_PHY -> text(R.string.log_bt_phy)
         Fault.BT_LOST -> text(R.string.log_bt_lost)
@@ -65,7 +74,7 @@ internal class LogText(private val context: Context) {
         Fault.PEER_READ, Fault.PEER_WRITE -> text(R.string.log_peer_failure)
         Fault.RELAY_CONNECT, Fault.RELAY_ID, Fault.RELAY_READ, Fault.RELAY_WRITE -> text(R.string.log_relay_failure)
         Fault.VPN_START, Fault.VPN_ROUTE, Fault.VPN_READ, Fault.VPN_WRITE, Fault.VPN_PROTECT -> text(R.string.log_vpn_failure)
-        else -> title(entry)
+        else -> if (entry.reason == R.string.bt_visibility) text(R.string.log_bt_visibility) else title(entry)
     }
 
     fun hint(entry: ConnectionLog.Entry): String? {
@@ -82,7 +91,7 @@ internal class LogText(private val context: Context) {
             entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 ->
                 if (entry.transport == Transport.AWARE) R.string.hint_write else R.string.hint_bt_write
             entry.event == LogEvent.PEER_SLOW || entry.fault == Fault.HEARTBEAT -> R.string.hint_missed
-            entry.transport != Transport.AWARE && (entry.fault == Fault.BT_CONNECT ||
+            entry.transport != Transport.AWARE && (entry.fault == Fault.BT_SCAN || entry.fault == Fault.BT_CONNECT ||
                 entry.reason == R.string.timeout || entry.reason == R.string.fixed_timeout) -> when {
                 data?.stage == Stage.TRANSFER -> R.string.hint_bt_transfer
                 entry.transport == Transport.CLASSIC -> R.string.hint_rfcomm
@@ -132,11 +141,7 @@ internal class LogText(private val context: Context) {
             Stage.PREPARE -> R.string.stage_prepare
             Stage.DISCOVERY -> discovery(s.transport, host)
             Stage.REPLY -> R.string.stage_reply
-            Stage.PATH -> when (s.transport) {
-                Transport.AWARE -> R.string.stage_path
-                Transport.CLASSIC -> R.string.stage_rfcomm_connect
-                Transport.CODED -> R.string.stage_coded_channel
-            }
+            Stage.PATH -> path(s.transport, host)
             Stage.TRANSFER -> if (aware) R.string.stage_transfer else R.string.stage_bt_transfer
             Stage.ACTIVE -> R.string.stage_active
             Stage.WAITING -> R.string.stage_waiting

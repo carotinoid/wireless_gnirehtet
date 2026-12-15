@@ -2,7 +2,7 @@ package io.github.gys0821.wgni
 
 internal enum class Fault(val message: Int) {
     BT_PERMISSION(R.string.bt_permission),
-    BT_PAIR(R.string.bt_pair_first),
+    BT_PAIR(R.string.bt_pair_first), // Historical logs from the paired-device preview.
     BT_LISTEN(R.string.bt_listen_error),
     BT_CONNECT(R.string.bt_connect_error),
     BT_ADVERTISE(R.string.bt_advertise_error),

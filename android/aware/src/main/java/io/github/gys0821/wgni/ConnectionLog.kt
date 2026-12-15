@@ -54,7 +54,7 @@ internal class ConnectionLog(context: Context) {
     private val reasons by lazy {
         listOf(
             R.string.permission, R.string.vpn_permission, R.string.unsupported, R.string.unavailable,
-            R.string.bt_permission, R.string.bt_pair_first, R.string.bt_disabled,
+            R.string.bt_permission, R.string.bt_pair_first, R.string.bt_visibility, R.string.bt_disabled,
             R.string.bt_unsupported, R.string.coded_unsupported,
             R.string.invalid_key, R.string.storage_error, R.string.mobile, R.string.mobile_wait,
             R.string.relay_wait, R.string.timeout, R.string.fixed_timeout, R.string.failed,
