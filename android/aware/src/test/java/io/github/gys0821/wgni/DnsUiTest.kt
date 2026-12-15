@@ -5,7 +5,7 @@ import android.content.Context
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
-import android.widget.Spinner
+import android.widget.RadioGroup
 import android.widget.TextView
 import org.junit.After
 import org.junit.Assert.*
@@ -37,7 +37,7 @@ class DnsUiTest {
     private fun editor(preset: DnsPreset): AlertDialog {
         tap(R.id.dns_edit)
         val dialog = ShadowAlertDialog.getLatestAlertDialog()
-        dialog.findViewById<Spinner>(R.id.dns_preset).setSelection(preset.ordinal)
+        dialog.findViewById<RadioGroup>(R.id.dns_preset).getChildAt(preset.ordinal).performClick()
         main.idle()
         return dialog
     }

@@ -1,11 +1,10 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
-    <string name="brand">WGNI   /   Wi-Fi Aware</string>
     <string name="title">设备直连</string>
     <string name="intro">请在两台设备上开启 Wi-Fi。WGNI 会直接查找另一台设备，无需开启热点或从 Wi-Fi 列表中选择网络。</string>
     <string name="provider">A · 提供端</string>
     <string name="receiver">B · 接收端</string>
-    <string name="provide_help">请开启移动数据，并在 Termux 中启动中继。点按“开始共享”即可获取要在 B 上输入的代码。</string>
+    <string name="provide_help">开启 Wi-Fi 和移动数据，在 Termux 中运行中继。点按“开始共享”即可获取连接代码。</string>
     <string name="receive_help">请输入 A 上显示的代码，然后批准 VPN 连接请求。代码中可以包含空格。</string>
     <string name="start_provider">开始共享</string>
     <string name="start_receiver">连接</string>
@@ -13,7 +12,7 @@
     <string name="key_label">一次性代码</string>
     <string name="enter_key">16 位代码</string>
     <string name="invalid_key">请核对 A 上显示的 16 位字母和数字。</string>
-    <string name="safety">请仅在要连接的设备上输入代码。使用完毕后，请在应用中断开连接，再在 A 的 Termux 中按 Ctrl+C。</string>
+    <string name="safety">请仅在 B 上输入代码。断开连接后，在 A 的 Termux 中按 Ctrl+C。</string>
     <string name="idle">可以连接</string>
     <string name="permission">请授予“附近的设备”权限。Android 11 和 12 需要精确位置权限，并且要开启定位服务。</string>
     <string name="vpn_permission">请在 B 上批准 VPN 连接请求。</string>
@@ -22,7 +21,8 @@
     <string name="mobile">请在 A 上断开 Wi-Fi 网络和 VPN 连接，然后检查移动数据。请保持 Wi-Fi 开启。</string>
     <string name="waiting">正在查找另一台设备…</string>
     <string name="connecting">正在建立安全连接…</string>
-    <string name="active">已连接 · 请在 B 上检查能否上网。</string>
+    <string name="active">已连接</string>
+    <string name="active_hint">请在 B 上检查能否上网。</string>
     <string name="dns_config_error">无法使用已保存的 DNS 设置。请在 B 上检查并重新保存 DNS 设置。</string>
     <string name="dns_delay">已连接 · DNS 响应延迟\n请检查 A 的移动数据和 B 的 DNS 设置。</string>
     <string name="relay_error">请在 A 的 Termux 中启动中继后重试。</string>
@@ -80,7 +80,7 @@
     <string name="recovery_notification">正在恢复连接 · VPN 仍处于开启状态。如需使用其他网络，请点按“断开连接”。</string>
     <string name="mobile_wait">正在等待移动数据 · 当移动数据再次成为默认网络时，A 会自动恢复等待连接。</string>
     <string name="relay_wait">正在允许连接 · 请在 A 的 Termux 中重启中继。B 连接时，WGNI 会再次检查中继。</string>
-    <string name="heartbeat_timeout">另一台设备连续三次未响应心跳检测。</string>
+    <string name="heartbeat_timeout">心跳检测超时，未收到对端消息。请检查两台设备。</string>
     <string name="remote_stop">另一台设备已断开连接。</string>
     <string name="window_changed">A 已停止允许连接。请点按“连接”以重新连接。</string>
     <string name="legacy_peer">另一台设备使用的是旧版本。请更新两台设备上的应用以启用心跳检测和自动恢复。</string>

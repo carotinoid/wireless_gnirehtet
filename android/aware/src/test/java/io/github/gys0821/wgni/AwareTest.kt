@@ -68,6 +68,7 @@ class AwareTest {
         }
     }
     private val app = RuntimeEnvironment.getApplication()
+    private val history get() = ConnectionLog(app).entries().asReversed()
     private val start = Intent(app, LinkService::class.java)
         .putExtra("host", true).putExtra("code", PairCode.generate())
 
@@ -106,20 +107,18 @@ class AwareTest {
         enableAware()
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val activity = controller.get()
-        val diagnostic = activity.findViewById<TextView>(R.id.diagnostic)
         val code = PairCode.generate()
         Link.show(R.string.waiting, true, code)
         shadowOf(requireNotNull(app.getSystemService(WifiAwareManager::class.java))).setAvailable(false)
         val detail = Fault.NETWORK_BIND.diagnostic(false, java.io.IOException("192.0.2.1 $code"))
         Link.show(Fault.NETWORK_BIND.message, diagnostic = detail)
-        assertEquals("B · NETWORK_BIND · IOException", diagnostic.text.toString())
-        assertEquals(View.VISIBLE, diagnostic.visibility)
+        assertEquals("B · NETWORK_BIND · IOException", Link.diagnostic)
+        assertFalse(activity.findViewById<TextView>(R.id.state).text.contains("NETWORK_BIND"))
         assertEquals(app.getString(R.string.bind_error), activity.findViewById<TextView>(R.id.state).text)
         assertNull(Link.code)
         assertFalse(activity.findViewById<Button>(R.id.toggle).isEnabled)
         Link.show(R.string.waiting, false)
-        assertEquals(View.GONE, diagnostic.visibility)
-        assertTrue(diagnostic.text.isEmpty())
+        assertNull(Link.diagnostic)
         controller.pause().stop().destroy()
     }
 
@@ -151,6 +150,30 @@ class AwareTest {
         shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
     }
 
+    @Test fun transientDefaultNetworkIsRecordedWithoutBreakingWorkingCellular() {
+        enableProvider()
+        val controller = Robolectric.buildService(LinkService::class.java, start).create().startCommand(0, 1)
+        main.idle()
+        val service = controller.get()
+        val original = service.path()
+        val monitor = ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(service, "monitor")
+        val wifi = ShadowNetworkCapabilities.newInstance()
+        shadowOf(wifi).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        monitor.onCapabilitiesChanged(network, wifi)
+        main.idle()
+        assertSame(original, service.path())
+        assertEquals(LogEvent.ROUTE_CHANGED, history.last().event)
+        assertEquals(Route.WIFI, history.last().snapshot?.route)
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        shadowOf(cm).setNetworkCapabilities(network, wifi)
+        monitor.onCapabilitiesChanged(network, wifi)
+        main.idle()
+        assertEquals(Route.WIFI, history.last().snapshot?.route)
+        assertEquals(R.string.mobile, history.last().reason)
+        assertNull(Link.provider)
+        controller.destroy()
+    }
+
     @Test fun providerTimesOutAndClearsCode() {
         enableProvider()
         val controller = Robolectric.buildService(LinkService::class.java, start).create().startCommand(0, 1)
@@ -167,8 +190,6 @@ class AwareTest {
 
     // AndroidKeyStore is device-only. Inject a fresh AES key into the real file
     // store so JVM tests exercise GCM authentication, role binding and rotation.
-    // AndroidKeyStore 只能在设备上使用。向实际的文件存储注入新 AES 密钥，
-    // 以便在 JVM 上测试 GCM 认证、角色绑定和固定代码轮换。
     private val key = KeyGenerator.getInstance("AES").generateKey()
     private val codes = FixedCodes(app) { key }
     private val main get() = shadowOf(Looper.getMainLooper())
@@ -229,7 +250,6 @@ class AwareTest {
         assertNotSame(first, second)
         assertEquals(saved, ReflectionHelpers.getField<String>(second, "code"))
         // A stale callback from the old connection.
-        // 来自旧连接的过期回调。
         callback.onUnavailable()
         main.idleFor(Duration.ofMinutes(3))
         assertEquals(R.string.fixed_waiting, Link.message)
@@ -247,7 +267,6 @@ class AwareTest {
     private val alarms get() = shadowOf(requireNotNull(app.getSystemService(AlarmManager::class.java)))
 
     // Robolectric 4.14 has no getter for the scheduled PendingIntent.
-    // Robolectric 4.14 尚未提供读取已设置 PendingIntent 的方法。
     @Suppress("DEPRECATION")
     private fun alarmIntent() = shadowOf(alarms.scheduledAlarms.single().operation).savedIntent
 
@@ -297,7 +316,6 @@ class AwareTest {
         assertEquals("WGT2", hello.decodeToString(0, 4))
         val challenge = ByteArray(48) { it.toByte() }
         // Python hashlib.pbkdf2_hmac for PIN 00123456 and salt bytes 0..15.
-        // 使用 Python hashlib.pbkdf2_hmac、PIN 码 00123456 和盐值字节 0 至 15 计算。
         val key = "a8b1ea7adc54efec27e46b8b430662f61827307cdc3a10883ad465d72cd8e3da"
             .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
         val mac = Mac.getInstance("HmacSHA256")
@@ -329,7 +347,7 @@ class AwareTest {
             }
             Thread.sleep(10)
         }
-        fail("No timer confirmation / 未收到计时器确认")
+        fail("No timer confirmation")
     }
 
     @Test fun unlimitedRelayCanStartTimerWithoutReconnecting() = withTimedProvider(0) { service, control ->
@@ -347,6 +365,7 @@ class AwareTest {
     }
 
     @Test fun extendDisableAndRestartIgnoreOldAlarms() = withTimedProvider { service, control ->
+        assertEquals(listOf(LogEvent.START), history.map { it.event })
         control.confirmRelay()
         val original = service.path()
         val first = alarmIntent()
@@ -370,6 +389,14 @@ class AwareTest {
         main.idleFor(Duration.ofMinutes(1))
         assertEquals(R.string.timer_expired, Link.message)
         assertNull(Link.changeTimer)
+        val events = history
+        assertTrue(events.all { it.host && it.fixed })
+        assertEquals(listOf(
+            LogEvent.START, LogEvent.TIMER_SET, LogEvent.STANDBY, LogEvent.TIMER_SET,
+            LogEvent.TIMER_OFF, LogEvent.TIMER_SET, LogEvent.TIMER_SET, LogEvent.EXPIRED
+        ), events.map { it.event })
+        val timers = events.filter { it.event == LogEvent.TIMER_SET }
+        assertEquals(listOf(1L, 3L, 10L, 1L), timers.map { Math.round((it.value - it.time) / 60_000.0) })
     }
 
     @Test fun pendingChangeCannotOutliveOriginalDeadline() = withTimedProvider { _, control ->
@@ -384,6 +411,7 @@ class AwareTest {
         assertNull(Link.changeTimer)
         assertFalse(Link.timerPending)
         assertEquals(R.string.timer_expired, Link.message)
+        assertFalse(history.any { it.event == LogEvent.TIMER_OFF })
         assertEquals(-1, control.getInputStream().read())
     }
 
@@ -445,6 +473,23 @@ class AwareTest {
         old.lost(Fault.DATA_LOST)
         main.idleFor(Duration.ofMinutes(3))
         assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+    }
+
+    @Test @Config(sdk = [30])
+    fun legacyLanguageChangeRefreshesNotificationWithoutRestartingTimer() = withTimedProvider { service, control ->
+        control.confirmRelay()
+        val alarm = alarmIntent()
+        val link = service.path()
+        val deadline = Link.deadlineMs
+        app.getSharedPreferences("choices", 0).edit().putString(AppLanguage.KEY, "ko").apply()
+        main.idle()
+        val manager = requireNotNull(app.getSystemService(NotificationManager::class.java))
+        val notification = shadowOf(manager).getNotification(1)
+        assertEquals("허용 종료", notification.actions.single().title.toString())
+        assertTrue(notificationCountsDown())
+        assertSame(link, service.path())
+        assertEquals(deadline, Link.deadlineMs)
+        assertEquals(alarm, alarmIntent())
     }
 
     @Test fun alarmExpiresDuringDeepSleepWithoutWaitingForUptime() = withTimedProvider { service, control ->
@@ -525,6 +570,7 @@ class AwareTest {
         control.confirmRelay()
         control.close()
         awaitState(R.string.timer_relay_lost)
+        assertEquals(LogEvent.FAILED, history.last().event)
         assertNull(Link.provider)
         assertTrue(shadowOf(service).isStoppedBySelf)
     }
@@ -646,7 +692,11 @@ class AwareTest {
         assertEquals(DnsPreset.QUAD9.servers, addresses.map { it.hostAddress })
         expired.run()
         assertSame(next, ReflectionHelpers.getField<AwareLink>(controller.get(), "link"))
+        val miss = history.single { it.event == LogEvent.REPLY_DELAY }
+        assertEquals(Fault.DISCOVERY_REPLY, miss.fault)
+        assertEquals(Stage.REPLY, miss.snapshot?.stage)
         main.idleFor(Duration.ofSeconds(26))
+        assertEquals(1, history.last().snapshot?.replyTimeouts)
         assertEquals(R.string.fixed_timeout, Link.message)
         assertNull(Link.provider)
         assertTrue(shadowOf(controller.get()).isStoppedBySelf)
@@ -684,6 +734,9 @@ class AwareTest {
         assertNull(Link.diagnostic)
         assertEquals(window, ReflectionHelpers.getField<Long>(service, "window"))
         assertNotSame(link, ReflectionHelpers.getField<AwareLink>(service, "link"))
+        val events = history
+        assertEquals(R.string.mobile_wait, events.single { it.event == LogEvent.PAUSED }.reason)
+        assertEquals(LogEvent.STANDBY, events.last().event)
         controller.destroy()
     }
 
@@ -693,7 +746,6 @@ class AwareTest {
 
     // Inject the same main-thread event as a successful Transfer. The socket
     // handshake and the lifetime of the underlying descriptor have separate tests.
-    // 注入与 Transfer 成功时相同的主线程事件。套接字握手和底层描述符的生命周期另有测试。
     private fun LinkService.activate(enhanced: Boolean = true) {
         ReflectionHelpers.setField(path(), "delivered", true)
         ReflectionHelpers.setField(path(), "enhanced", enhanced)
@@ -758,6 +810,92 @@ class AwareTest {
         assertTrue(shadowOf(service).isStoppedBySelf)
         assertThrows(IllegalStateException::class.java) { session.attempt() }
         assertNull(ReflectionHelpers.getField<AwareLink?>(service, "link"))
+        val events = history
+        assertTrue(events.all { !it.host && it.fixed })
+        assertEquals(listOf(
+            LogEvent.START, LogEvent.SEARCH, LogEvent.CONNECTED, LogEvent.RETRY,
+            LogEvent.RECONNECTING, LogEvent.RECOVERED, LogEvent.RETRY, LogEvent.STOPPED
+        ), events.map { it.event })
+        assertEquals(listOf(Fault.DATA_LOST, Fault.HEARTBEAT), events.mapNotNull { it.fault })
+    }
+
+    @Test fun historyKeepsTheFaultWithoutTheCodeOrExceptionMessage() = withReceiver(fixed = false) { service ->
+        service.activate()
+        val code = requireNotNull(start.getStringExtra("code"))
+        val address = "192.0.2.137"
+        val error = java.io.IOException("$address $code private.example 98761234")
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "disconnected",
+            from(Fault::class.java, Fault.PEER_READ), from(Exception::class.java, error))
+        assertEquals(LogEvent.LOST, history.last().event)
+        assertEquals(Fault.PEER_READ, history.last().fault)
+        assertFalse(history.last().fixed)
+        val stored = app.getSharedPreferences("connection_log", 0).all.toString()
+        assertEquals("IOException", history.last().snapshot?.error?.label())
+        assertEquals(Stage.ACTIVE, history.last().snapshot?.stage)
+        val exported = LogText(app).export(history)
+        assertTrue(exported.contains("PEER_READ · IOException"))
+        for (secret in listOf(code, address, "private.example", "98761234")) {
+            assertFalse(exported.contains(secret))
+            assertFalse(stored.contains(secret))
+        }
+    }
+
+    @Test fun aStalledTransferLogsEvidenceWithoutInterruptingTheVpn() = withReceiver { service ->
+        val transfer = Transfer({ true }, { null }, { }, { _, _ -> fail("Unexpected transfer failure") })
+        ReflectionHelpers.setField(service, "transfer", transfer)
+        service.activate()
+        repeat(3) { i ->
+            ReflectionHelpers.setField(transfer, "sent", (i + 1L) * 1000)
+            main.idleFor(Duration.ofSeconds(5))
+        }
+        val warning = history.single { it.event == LogEvent.DATA_STALL }
+        assertEquals(3000L, warning.snapshot?.traffic?.sent)
+        assertEquals(200L, warning.snapshot?.rate?.sent)
+        assertEquals(R.string.active, Link.message)
+        ReflectionHelpers.setField(transfer, "received", 900L)
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(LogEvent.FLOW_RESUMED, history.last().event)
+        service.path().lost(Fault.DATA_LOST)
+        val retry = history.last()
+        assertEquals(LogEvent.RETRY, retry.event)
+        assertEquals(900L, retry.snapshot?.traffic?.received)
+        assertNull(Link.inspect?.invoke()?.traffic)
+        assertNull(Link.inspect?.invoke()?.rate)
+    }
+
+    @Test fun retryKeepsPreDisconnectEvidenceAndIgnoresLateProbeResults() = withReceiver { service ->
+        service.activate()
+        Link.updateFrequencies(listOf(5180))
+        main.idleFor(Duration.ofSeconds(7))
+        val report = requireNotNull(Link.reportProbe)
+        report(ProbeResult.OK, 212)
+        assertEquals(212L, history.last().snapshot?.probeMs)
+        service.path().lost(Fault.HEARTBEAT)
+        val event = history.last()
+        assertEquals(LogEvent.RETRY, event.event)
+        val snapshot = requireNotNull(event.snapshot)
+        assertEquals(Stage.ACTIVE, snapshot.stage)
+        assertEquals(listOf(5180), snapshot.channels)
+        assertTrue(snapshot.elapsedMs!! >= 7000L)
+        assertTrue(Link.frequencies.isEmpty())
+        assertNull(Link.reportProbe)
+        report(ProbeResult.TIMEOUT, 10_000)
+        assertEquals(event, history.last())
+        enableReceiver()
+        main.idleFor(Duration.ofSeconds(1))
+        ReflectionHelpers.getField<Runnable>(service.path(), "replyTimeout").run()
+        assertEquals(Fault.DISCOVERY_REPLY, history.last().fault)
+        assertEquals(Stage.REPLY, history.last().snapshot?.stage)
+        assertTrue(history.all { it.session == event.session && it.session > 0 })
+    }
+
+    @Test fun serviceDestructionAndExplicitStopAreDistinct() {
+        withReceiver { it.activate() }
+        assertEquals(LogEvent.SERVICE_ENDED, history.last().event)
+        assertNull(Link.inspect)
+        withReceiver { it.onStartCommand(Intent().setAction(LinkService.STOP), 0, 2) }
+        assertEquals(LogEvent.STOPPED, history.last().event)
+        assertEquals(2, history.map { it.session }.distinct().size)
     }
 
     @Test fun rejectedUnderlyingNetworkDoesNotCountAsRecovery() = withReceiver { service ->
@@ -772,6 +910,11 @@ class AwareTest {
         assertEquals(R.string.recovering, Link.message)
         assertTrue(Link.diagnostic.orEmpty().contains("B · VPN_ROUTE"))
         assertEquals(0, Link.recoveries)
+        val rejected = history
+        assertFalse(rejected.any { it.event == LogEvent.RECOVERED })
+        assertEquals(LogEvent.RETRY, rejected.last().event)
+        assertEquals(Fault.VPN_ROUTE, rejected.last().fault)
+        assertEquals(2L, rejected.last().value)
         Shadow.extract<Routes>(service).accept = true
         enableReceiver()
         main.idleFor(Duration.ofSeconds(2))
@@ -941,6 +1084,7 @@ class AwareTest {
         main.idle()
         assertEquals(generated, codes.read(true))
         assertTrue(toggle.isEnabled)
+        assertFalse(toggle.isActivated)
         assertEquals(app.getString(R.string.allow), toggle.text)
         assertNull(Link.code)
         shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES)
@@ -949,12 +1093,15 @@ class AwareTest {
         assertTrue(intent.getBooleanExtra("fixed", false))
         assertFalse(intent.hasExtra("code"))
         Link.show(R.string.fixed_waiting, true, fixed = true)
+        assertTrue(toggle.isActivated)
+        assertEquals(View.VISIBLE, activity.findViewById<Button>(R.id.reveal).visibility)
         assertEquals(View.GONE, activity.findViewById<Button>(R.id.edit).visibility)
         assertEquals(View.GONE, activity.findViewById<Button>(R.id.forget).visibility)
         assertFalse(activity.findViewById<RadioButton>(R.id.once).isEnabled)
         tap(R.id.toggle)
         assertEquals(LinkService.STOP, shadowOf(app).nextStartedService.action)
         Link.show(R.string.idle)
+        assertFalse(toggle.isActivated)
         tap(R.id.reveal)
         val viewer = ShadowAlertDialog.getLatestAlertDialog()
         assertTrue(viewer.isShowing)
@@ -978,7 +1125,6 @@ class AwareTest {
 
     // Exercise the real provider TCP listener and both bridge workers, replacing
     // only Android's Aware network callback and the relay's outbound connection.
-    // 使用提供端实际的 TCP 监听器和两个桥接线程，仅替换 Android 的 Aware 网络回调和中继的出站连接。
     @Test fun twoSuccessiveConnectionsReuseTheProviderWithoutAnotherStartCommand() {
         val local = InetAddress.getByName("::1") as Inet6Address
         val relay = ServerSocket()

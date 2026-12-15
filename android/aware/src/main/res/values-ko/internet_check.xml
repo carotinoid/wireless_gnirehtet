@@ -1,0 +1,15 @@
+<resources>
+    <string name="check_internet">인터넷 검사</string>
+    <string name="probe_mobile">A의 모바일 데이터</string>
+    <string name="probe_vpn">B의 WGNI VPN</string>
+    <string name="probe_confirm">%1$s 경로로 connectivitycheck.gstatic.com에 HTTPS 요청을 한 번 보낼까요? Google에 공인 IP 주소가 표시되며 데이터 요금이 발생할 수 있습니다. 검사에 실패해도 이 사이트만 접속이 어려운 경우가 있습니다.</string>
+    <string name="probe_start">검사 시작</string>
+    <string name="probe_running">검사 중…</string>
+    <string name="probe_ok">검사 사이트 접속 성공</string>
+    <string name="probe_timeout">검사 사이트 응답 시간 초과</string>
+    <string name="probe_dns">검사 사이트의 DNS 조회 실패</string>
+    <string name="probe_tls">검사 사이트와 보안 연결 실패</string>
+    <string name="probe_unexpected">검사 사이트에서 예상과 다른 응답 수신</string>
+    <string name="probe_unavailable">검사 건너뜀 · 연결 경로를 확인할 수 없음</string>
+    <string name="probe_failed">검사 사이트 접속 실패</string>
+</resources>

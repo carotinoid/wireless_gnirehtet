@@ -38,9 +38,7 @@ class TunnelSessionTest {
             return 1
         }
 
-        override fun write(packet: ByteArray, size: Int) {
-            inbound.add(packet[0].toInt())
-        }
+        override fun write(packet: ByteArray, size: Int) = inbound.add(packet[0].toInt())
 
         override fun close() {
             closes++

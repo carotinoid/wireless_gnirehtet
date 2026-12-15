@@ -33,8 +33,16 @@ internal class DnsDialog(private val activity: Activity, private val options: Sh
     fun edit() {
         if (Link.provider != null || current != null) return
         val saved = DnsSettings.load(options)
-        val view = activity.layoutInflater.inflate(R.layout.dns_editor, null, false)
-        val spinner = view.findViewById<Spinner>(R.id.dns_preset)
+        val view = activity.layoutInflater.inflate(R.layout.dns_editor, null, false) as ScrollView
+        val group = view.findViewById<RadioGroup>(R.id.dns_preset)
+        val choices = mapOf(
+            R.id.preset_default to DnsPreset.DEFAULT,
+            R.id.preset_google to DnsPreset.GOOGLE,
+            R.id.preset_cloudflare to DnsPreset.CLOUDFLARE,
+            R.id.preset_quad9 to DnsPreset.QUAD9,
+            R.id.preset_adguard to DnsPreset.ADGUARD,
+            R.id.preset_custom to DnsPreset.CUSTOM
+        )
         val preview = view.findViewById<TextView>(R.id.dns_preview)
         val fields = view.findViewById<View>(R.id.dns_custom)
         val primary = view.findViewById<EditText>(R.id.dns_primary)
@@ -48,17 +56,12 @@ internal class DnsDialog(private val activity: Activity, private val options: Sh
             preview.visibility = if (custom) View.GONE else View.VISIBLE
             if (!custom) preview.text = preset.servers.joinToString(" · ")
         }
-        spinner.adapter = ArrayAdapter(activity, android.R.layout.simple_spinner_item,
-            DnsPreset.entries.map(::label)).apply {
-            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
-        spinner.setSelection(saved.preset.ordinal)
+        group.check(choices.entries.first { it.value == saved.preset }.key)
         display(saved.preset)
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>, item: View?, position: Int, id: Long) {
-                display(DnsPreset.entries[position])
-            }
-            override fun onNothingSelected(parent: AdapterView<*>) = Unit
+        group.setOnCheckedChangeListener { _, id ->
+            val preset = choices[id] ?: return@setOnCheckedChangeListener
+            display(preset)
+            if (preset == DnsPreset.CUSTOM) fields.post { view.fullScroll(View.FOCUS_DOWN) }
         }
 
         val dialog = AlertDialog.Builder(activity).setTitle(R.string.dns_settings)
@@ -71,7 +74,7 @@ internal class DnsDialog(private val activity: Activity, private val options: Sh
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (Link.provider != null) return@setOnClickListener
-            val preset = DnsPreset.entries[spinner.selectedItemPosition]
+            val preset = choices[group.checkedRadioButtonId] ?: return@setOnClickListener
             val settings = DnsSettings(preset, primary.text.toString().trim(), secondary.text.toString().trim())
             if (settings.servers() == null) {
                 val field = if (DnsSettings.validAddress(settings.primary)) secondary else primary

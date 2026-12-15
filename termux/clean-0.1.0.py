@@ -1,6 +1,4 @@
-"""Preview or remove the original WGNI 0.1.0 Termux installation only.
-仅预览或删除原版 WGNI 0.1.0 在 Termux 中安装的文件。
-"""
+"""Preview or remove the original WGNI 0.1.0 Termux installation only."""
 
 import argparse
 import fcntl
@@ -46,56 +44,49 @@ def old_target(path):
 
 
 def main():
+    # argparse also looks up translated help and errors through gettext.
+    os.environ.update(LC_ALL="C", LANGUAGE="C")
     parser = argparse.ArgumentParser(
-        description="Preview WGNI 0.1.0 files in Termux. / 预览 Termux 中的 WGNI 0.1.0 文件。",
+        description="Preview WGNI 0.1.0 files in Termux.",
         add_help=False,
     )
-    parser.add_argument(
-        "-h", "--help", action="help", help="Show this help. / 显示帮助。"
-    )
+    parser.add_argument("-h", "--help", action="help", help="Show this help.")
     parser.add_argument(
         "--apply",
         action="store_true",
-        help="Delete verified 0.1.0 files. / 删除已确认的 0.1.0 版文件。",
+        help="Delete verified 0.1.0 files.",
     )
     apply = parser.parse_args().apply
     home = Path.home()
     prefix = Path(os.environ["PREFIX"])
     if not prefix.is_absolute() or prefix == Path("/") or home == Path("/"):
-        sys.exit(
-            "Check the Termux home directory and PREFIX. / 请检查 Termux 主目录和 PREFIX。"
-        )
+        sys.exit("Check the Termux home directory and PREFIX.")
     manifest = Path(__file__).with_name("legacy-0.1.0.sha256").read_bytes()
     if digest(manifest) != MANIFEST_SHA:
-        sys.exit("Could not verify the 0.1.0 file list. / 无法验证 0.1.0 文件清单。")
+        sys.exit("Could not verify the 0.1.0 file list.")
     known = {line[66:]: line[:64] for line in manifest.decode().splitlines()}
     runtime, bundle = home / ".wgni", home / "wgni"
     launcher = prefix / "bin/wgni"
     if runtime.is_symlink() or bundle.is_symlink() or launcher.is_symlink():
-        sys.exit("Found a symbolic link. Cleanup stopped. / 发现符号链接，已停止清理。")
+        sys.exit("Found a symbolic link. Cleanup stopped.")
     files = []
     directories = set()
     with ExitStack() as stack:
         lock = runtime / "lock"
         if lock.exists() or lock.is_symlink():
             if not matches(lock, digest(b"")):
-                sys.exit("Could not verify the lock file. / 无法验证锁文件。")
+                sys.exit("Could not verify the lock file.")
             handle = stack.enter_context(lock.open("rb"))
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                sys.exit(
-                    "Stop the running wgni session first. / 请先结束正在运行的 wgni 会话。"
-                )
+                sys.exit("Stop the running wgni session first.")
         with socket.socket() as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(("127.0.0.1", 31416))
             except OSError:
-                sys.exit(
-                    "Port 31416 is unavailable. Stop the relay first. / "
-                    "端口 31416 不可用。请先停止中继程序。"
-                )
+                sys.exit("Port 31416 is unavailable. Stop the relay first.")
 
         if launcher.is_file() and launcher.stat().st_size < 512:
             lines = launcher.read_bytes().split(b"\n", 1)
@@ -129,7 +120,6 @@ def main():
             directories.add(runtime)
 
         # Do not descend into a checkout, symlink, or an unrelated folder named wgni.
-        # 跳过代码仓库、符号链接和名为 wgni 的无关目录。
         if not (bundle / ".git").exists() and matches(
             bundle / "WGNI-debug.apk", known["WGNI-debug.apk"]
         ):
@@ -141,11 +131,7 @@ def main():
                     files.append(bundle / rel)
                     directories.update(bundle / parent for parent in rel.parents)
 
-        print(
-            "Deleting 0.1.0 files / 正在删除 0.1.0 版文件"
-            if apply
-            else "Preview only. Files are unchanged. / 仅预览，未更改文件。"
-        )
+        print("Deleting 0.1.0 files" if apply else "Preview only. Files are unchanged.")
         for path in files:
             print(path)
             if apply:
@@ -154,16 +140,14 @@ def main():
             for folder in sorted(directories, key=lambda p: len(p.parts), reverse=True):
                 if folder.is_dir() and not any(folder.iterdir()):
                     folder.rmdir()
-        print(f"Verified files: {len(files)} / 已确认的文件数：{len(files)}")
+        print(f"Verified files: {len(files)}")
         for path in (runtime, bundle, launcher):
             if path.exists() and (apply or not files):
-                print(f"Kept for manual review / 已保留，请手动检查 · {path}")
+                print(f"Kept for manual review · {path}")
 
 
 if __name__ == "__main__":
     try:
         main()
     except (KeyError, OSError) as exc:
-        sys.exit(
-            f"Check paths and permissions in Termux. / 请检查 Termux 中的路径和权限。 {exc}"
-        )
+        sys.exit(f"Check paths and permissions in Termux. {exc}")

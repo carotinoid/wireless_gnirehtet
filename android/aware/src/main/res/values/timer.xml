@@ -1,11 +1,11 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="timer_managed" tools:ignore="TypographyDashes">Use Termux relay with --timer</string>
+    <string name="timer_managed" tools:ignore="TypographyDashes">Use --timer relay</string>
     <string name="timer_label">Sharing timer</string>
-    <string name="timer_help">The timer includes time spent waiting for B. You can change it or turn it off while sharing. When the timer ends or you tap Stop allowing, sharing and the Termux relay both stop.</string>
+    <string name="timer_help">Count from now, including standby. Change or turn off the timer while sharing.</string>
     <string name="timer_duration">Duration (minutes)</string>
     <string name="timer_range">1–1440 minutes</string>
     <string name="timer_setup">Stop any previous relay. Install Python once with <tt>pkg install python</tt>. Run this command before each session. On first use, choose a PIN in Termux and enter it below to save it on A.</string>
-    <string name="timer_command" translatable="false">bash ~/wgni-0.4.4/relay.sh --timer</string>
+    <string name="timer_command" translatable="false">bash ~/wgni-0.5.0/relay.sh --timer</string>
     <string name="timer_pin_label">Relay PIN</string>
     <string name="timer_pin_hint">8 digits set in Termux</string>
     <string name="timer_pin_saved">Leave blank to use saved PIN</string>
@@ -17,7 +17,7 @@
     <string name="timer_alarm_settings">Open settings</string>
     <string name="timer_alarm_unavailable">Open Android settings and allow alarms and reminders for WGNI before starting the timer.</string>
     <string name="timer_remaining">Sharing ends in %1$s</string>
-    <string name="timer_edit_hint">Apply a new duration from now, or turn off the timer to keep sharing without a time limit.</string>
+    <string name="timer_edit_hint">The new duration starts now. Turn off the timer to keep sharing indefinitely.</string>
     <string name="timer_off">Timer off. Sharing has no time limit. You can start a timer at any time.</string>
     <string name="timer_updating">Waiting for Termux to confirm the change…</string>
     <string name="timer_start">Start timer</string>

@@ -7,11 +7,15 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.TextView
+import android.widget.ScrollView
+import java.util.Locale
 
 internal class TimerControls(
     private val activity: Activity,
@@ -31,12 +35,37 @@ internal class TimerControls(
     private val actions = activity.findViewById<View>(R.id.timer_actions)
     private val apply = activity.findViewById<Button>(R.id.timer_apply)
     private val disable = activity.findViewById<Button>(R.id.timer_disable)
+    private val presets = mapOf(R.id.quick_15 to 15, R.id.quick_30 to 30, R.id.quick_60 to 60)
+        .mapKeys { activity.findViewById<Button>(it.key) }
     private var dialog: AlertDialog? = null
     val selected get() = managed.isChecked
 
     init {
+        for ((button, value) in presets) {
+            button.text = activity.getString(R.string.quick_minutes, value)
+            button.setOnClickListener {
+                minutes.setText(String.format(Locale.ROOT, "%d", value))
+                minutes.setSelection(minutes.length())
+                minutes.error = null
+            }
+        }
+        minutes.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) {
+                val value = s.toString().toIntOrNull()
+                for ((button, duration) in presets) button.isSelected = value == duration
+            }
+        })
         managed.isChecked = Link.changeTimer != null || Link.message == R.string.timer_starting
         managed.setOnCheckedChangeListener { _, _ -> refresh() }
+        managed.setOnClickListener {
+            if (selected) controls.post {
+                if (Link.provider == null && selected) {
+                    activity.findViewById<ScrollView>(R.id.options_scroll).smoothScrollTo(0, controls.top)
+                }
+            }
+        }
         enabled.setOnCheckedChangeListener { _, _ -> if (Link.provider == null) refresh() }
         forget.setOnClickListener {
             try {
@@ -86,7 +115,7 @@ internal class TimerControls(
         })
         apply.setText(if (timed) R.string.timer_apply else R.string.timer_start)
         disable.show(timed)
-        for (view in listOf(minutes, apply, disable)) view.isEnabled = !Link.timerPending
+        for (view in listOf(minutes, apply, disable) + presets.keys) view.isEnabled = !Link.timerPending
     }
 
     fun clearPin() {

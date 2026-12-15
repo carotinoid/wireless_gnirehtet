@@ -1,6 +1,4 @@
-"""Run the real 0.1.0 installer and cleanup in a throwaway Termux-like home.
-在临时主目录中模拟 Termux 环境，运行真实的 0.1.0 安装脚本和清理工具。
-"""
+"""Run the real 0.1.0 installer and cleanup in a throwaway Termux-like home."""
 
 import fcntl
 import json
@@ -16,9 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ARCHIVE = ROOT / "dist/wgni-arm64.zip"
 
 
-@unittest.skipUnless(
-    ARCHIVE.exists(), "Requires the original 0.1.0 distribution / 需要原版 0.1.0 安装包"
-)
+@unittest.skipUnless(ARCHIVE.exists(), "Requires the original 0.1.0 distribution")
 class CleanupTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -90,8 +86,7 @@ class CleanupTest(unittest.TestCase):
         for path in keep:
             self.assertEqual(path.read_bytes(), b"unchanged")
         result = self.clean("--apply")
-        self.assertIn("Verified files: 0", result)
-        self.assertIn("已确认的文件数：0", result)
+        self.assertIn("Verified files: 0", result.splitlines())
 
     def test_unknown_and_modified_files_survive(self):
         files = [self.launcher, self.runtime / "mine.txt", self.home / "wgni/README.md"]

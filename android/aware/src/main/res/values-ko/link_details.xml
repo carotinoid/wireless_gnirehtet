@@ -1,0 +1,9 @@
+<resources>
+    <string name="link_duration">연결 시간 %1$s</string>
+    <string name="link_response">연결 시간 %1$s · 마지막 응답 %2$d초 전</string>
+    <string name="link_frequency">주파수 · %1$s</string>
+    <string name="link_channel">%1$s GHz (%2$d MHz)</string>
+    <string name="link_mhz">%1$d MHz</string>
+    <string name="link_recoveries">자동 복구 · %1$d회</string>
+    <string name="link_last_issue">마지막 오류 · %1$s</string>
+</resources>

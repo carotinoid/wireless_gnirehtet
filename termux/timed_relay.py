@@ -1,6 +1,4 @@
-"""Run one local relay for one app-controlled sharing session.
-为一次由应用控制的共享运行本地中继程序。
-"""
+"""Run one local relay for one app-controlled sharing session."""
 
 from contextlib import contextmanager
 import ctypes
@@ -35,7 +33,7 @@ def credentials(reset):
     if PIN_FILE.exists() and not reset:
         data = PIN_FILE.read_bytes()
         if len(data) != 48:
-            sys.exit("Reset the PIN with --set-pin. / 请使用 --set-pin 重设 PIN 码。")
+            sys.exit("Reset the PIN with --set-pin.")
         return data[:16], data[16:]
 
     def prompt(message):
@@ -43,18 +41,16 @@ def credentials(reset):
             return getpass.getpass(message)
         return sys.stdin.readline().rstrip("\r\n")
 
-    pin = prompt("Choose an 8-digit relay PIN / 设置 8 位中继 PIN 码 > ")
-    if not re.fullmatch("[0-9]{8}", pin) or pin != prompt(
-        "Confirm PIN / 确认 PIN 码 > "
-    ):
-        sys.exit("Enter the same 8 digits twice. / 请两次输入相同的 8 位数字。")
+    pin = prompt("Choose an 8-digit relay PIN > ")
+    if not re.fullmatch("[0-9]{8}", pin) or pin != prompt("Confirm PIN > "):
+        sys.exit("Enter the same 8 digits twice.")
     salt = secrets.token_bytes(16)
     key = hashlib.pbkdf2_hmac("sha256", pin.encode("ascii"), salt, 120_000)
     PIN_FILE.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=PIN_FILE.parent, delete=False) as tmp:
         tmp.write(salt + key)
     os.replace(tmp.name, PIN_FILE)
-    print("Relay PIN saved. / 中继 PIN 码已保存。", flush=True)
+    print("Relay PIN saved.", flush=True)
     return salt, key
 
 
@@ -66,8 +62,6 @@ def now_ms():
 def alarm(deadline_ms):
     # Match Android elapsedRealtime across suspend. Older Python versions lack
     # os.timerfd_create, so use the 64-bit Linux/Android itimerspec directly.
-    # 与 Android elapsedRealtime 一样计入休眠时间。旧版 Python 没有
-    # os.timerfd_create，因此直接使用 64 位 Linux/Android 的 itimerspec。
     fd = LIBC.timerfd_create(BOOT_CLOCK, os.O_CLOEXEC)
     if fd < 0:
         raise OSError(ctypes.get_errno(), "timerfd_create")
@@ -80,7 +74,6 @@ def alarm(deadline_ms):
 
 def set_alarm(fd, deadline_ms):
     # An all-zero it_value disarms the timer without closing its file descriptor.
-    # 将 it_value 清零即可取消计时，无需关闭文件描述符。
     seconds, ms = divmod(deadline_ms, 1000)
     spec = (ctypes.c_long * 4)(0, 0, seconds, ms * 1_000_000)
     if LIBC.timerfd_settime(fd, TFD_TIMER_ABSTIME, ctypes.byref(spec), None) < 0:
@@ -94,7 +87,6 @@ def valid(deadline, now):
 def authenticate(conn, credentials, expires):
     # Prove both sides know the PIN without sending it. Bind the first deadline
     # to fresh nonces from both peers so a recorded request cannot be reused.
-    # 双向验证 PIN 码而不传输明文。首次截止时间绑定双方的随机数，防止重放。
     salt, key = credentials
     limit = min(expires, now_ms() + 10_000)
 
@@ -129,16 +121,12 @@ def authenticate(conn, credentials, expires):
 def manage(conn, wake, cutoff, deadline):
     # Keep the same child and data sockets while changing the deadline. Never
     # block expiry on a partial frame. An expired session cannot be extended.
-    # 调整计时不重启子进程，也不断开数据连接。分段消息不会阻塞超时，已到期的会话不能续期。
     events = [conn, wake, cutoff]
     if select.select(events, [], [], 0)[0]:
         return
     conn.settimeout(1)
     conn.sendall(deadline.to_bytes(8, "big"))
-    print(
-        "Relay running. Press Ctrl+C to stop. / 中继运行中，按 Ctrl+C 停止。",
-        flush=True,
-    )
+    print("Relay running. Press Ctrl+C to stop.", flush=True)
     frame = bytearray()
     while True:
         readable = select.select(events, [], [])[0]
@@ -161,7 +149,6 @@ def manage(conn, wake, cutoff, deadline):
 
 def ready(child):
     # Verify the four-byte client ID before confirming startup to the app.
-    # 收到四字节客户端 ID 后才向应用确认中继已启动。
     until = now_ms() + 2000
     while child.poll() is None and now_ms() < until:
         try:
@@ -179,14 +166,11 @@ def supervise(conn, wake, deadline):
         check.bind(RELAY)
 
     # Give the app one second to send STOP to B before the independent cutoff.
-    # 预留一秒让应用向 B 发送 STOP，随后由中继程序独立执行超时关闭。
     with alarm(deadline + 1000 if deadline else 0) as cutoff:
         parent = os.getpid()
 
         # If Android kills this supervisor, the kernel must stop its child too.
         # Check for a parent death between fork and prctl in this single-threaded script.
-        # Android 强制终止监控进程时，让内核一并停止中继子进程。
-        # 此单线程脚本还需检查父进程是否在 fork 与 prctl 之间退出。
         def follow_parent():
             if (
                 LIBC.prctl(PR_SET_PDEATHSIG, signal.SIGKILL, 0, 0, 0)
@@ -203,7 +187,7 @@ def supervise(conn, wake, deadline):
         )
         try:
             if not ready(child) or (deadline and now_ms() >= deadline):
-                sys.exit("Relay failed to start. / 中继程序启动失败。")
+                sys.exit("Relay failed to start.")
             manage(conn, wake, cutoff, deadline)
         finally:
             child.terminate()
@@ -217,10 +201,7 @@ def supervise(conn, wake, deadline):
 def pair(wake, credentials):
     expires = now_ms() + 300_000
     with socket.create_server(CONTROL, backlog=1) as server, alarm(expires) as timeout:
-        print(
-            "Waiting for WGNI Aware (5 min). / 等待 WGNI Aware 连接（5 分钟）。",
-            flush=True,
-        )
+        print("Waiting for WGNI Aware (5 min).", flush=True)
         server.setblocking(False)
         for _ in range(5):
             events = select.select([wake, timeout, server], [], [])[0]
@@ -241,9 +222,7 @@ def pair(wake, credentials):
                     server.close()
                     supervise(conn, wake, deadline)
                     return
-        sys.exit(
-            "Pairing expired. Run the script again. / 配对已过期，请重新运行脚本。"
-        )
+        sys.exit("Pairing expired. Run the script again.")
 
 
 def main():
@@ -251,12 +230,11 @@ def main():
     try:
         saved = credentials(reset)
     except (OSError, KeyboardInterrupt, EOFError):
-        sys.exit("Could not read or save the relay PIN. / 无法读取或保存中继 PIN 码。")
+        sys.exit("Could not read or save the relay PIN.")
     if reset:
         return
 
     # Wake the same select on child exit and terminal signals, even during startup.
-    # 子进程退出或终端发出信号时唤醒 select，启动期间收到的信号也会保留。
     wake, writer = socket.socketpair()
     with wake, writer:
         writer.setblocking(False)
@@ -266,9 +244,7 @@ def main():
                 signal.signal(sig, lambda *_: None)
             pair(wake, saved)
         except OSError as exc:
-            sys.exit(
-                f"Timed relay failed. Check ports 31416 and 31418. / 定时中继失败，请检查端口 31416 和 31418。({exc.errno})"
-            )
+            sys.exit(f"Timed relay failed. Check ports 31416 and 31418. ({exc.errno})")
         finally:
             signal.set_wakeup_fd(-1)
 

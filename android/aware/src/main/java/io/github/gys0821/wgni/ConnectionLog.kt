@@ -1,0 +1,149 @@
+package io.github.gys0821.wgni
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONObject
+
+internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary) {
+    START(R.string.log_start),
+    SEARCH(R.string.log_search),
+    STANDBY(R.string.log_standby),
+    CONNECTING(R.string.log_connecting),
+    CONNECTED(R.string.active, R.color.focus),
+    DNS_SLOW(R.string.log_dns_slow, R.color.status_warn),
+    DNS_OK(R.string.log_dns_ok, R.color.focus),
+    DNS_ERROR(R.string.log_dns_error, R.color.status_warn),
+    REPLY_DELAY(R.string.log_reply_delay, R.color.status_warn),
+    PEER_SLOW(R.string.log_peer_slow, R.color.status_warn),
+    WRITE_STALL(R.string.log_write_stall, R.color.status_warn),
+    DATA_STALL(R.string.log_data_stall, R.color.status_warn),
+    VPN_DROP(R.string.log_drop, R.color.status_warn),
+    FLOW_RESUMED(R.string.log_flow_resumed, R.color.focus),
+    PROBE_SKIPPED(R.string.log_probe_skipped),
+    PROBE_OK(R.string.log_probe_ok, R.color.focus),
+    PROBE_FAILED(R.string.log_probe_failed, R.color.status_warn),
+    ROUTE_CHANGED(R.string.log_route_changed, R.color.status_warn),
+    SERVICE_ENDED(R.string.log_service_ended, R.color.status_warn),
+    UNFINISHED(R.string.log_unfinished, R.color.status_warn),
+    PAUSED(R.string.log_paused, R.color.status_warn),
+    RETRY(R.string.log_retry, R.color.status_warn),
+    RETURN(R.string.log_return, R.color.status_warn),
+    RECONNECTING(R.string.log_reconnecting),
+    RECOVERED(R.string.log_recovered, R.color.focus),
+    TIMER_SET(R.string.log_timer_set, R.color.focus),
+    TIMER_OFF(R.string.log_timer_off),
+    EXPIRED(R.string.log_expired),
+    FAILED(R.string.log_failed, R.color.danger),
+    LOST(R.string.log_lost, R.color.danger),
+    STOPPED(R.string.log_stopped);
+
+    val issue get() = when (this) {
+        DNS_SLOW, DNS_ERROR, REPLY_DELAY, PEER_SLOW, WRITE_STALL, DATA_STALL, VPN_DROP,
+        PROBE_FAILED, ROUTE_CHANGED, SERVICE_ENDED, UNFINISHED, PAUSED, RETRY, RETURN, FAILED, LOST -> true
+        else -> false
+    }
+
+    val terminal get() = this == STOPPED || this == EXPIRED || this == FAILED || this == LOST ||
+        this == SERVICE_ENDED || this == UNFINISHED
+}
+
+// Only the main thread appends or clears events. A separate preferences file keeps
+// the bounded history independent of language, DNS settings and credentials.
+internal class ConnectionLog(context: Context) {
+    private val prefs = context.getSharedPreferences("connection_log", Context.MODE_PRIVATE)
+    private val reasons by lazy {
+        listOf(
+            R.string.permission, R.string.vpn_permission, R.string.unsupported, R.string.unavailable,
+            R.string.invalid_key, R.string.storage_error, R.string.mobile, R.string.mobile_wait,
+            R.string.relay_wait, R.string.timeout, R.string.fixed_timeout, R.string.failed,
+            R.string.timer_invalid, R.string.timer_pin_error, R.string.timer_alarm_error,
+            R.string.timer_relay_error, R.string.timer_relay_lost, R.string.legacy_peer
+        ).associateBy { context.resources.getResourceEntryName(it) }
+    }
+
+    data class Entry(
+        val id: Long, val time: Long, val host: Boolean, val fixed: Boolean,
+        val event: LogEvent, val reason: Int?, val fault: Fault?, val value: Long,
+        val session: Long = 0, val snapshot: Snapshot? = null
+    )
+
+    // A device-local display number, independent of the pairing code and allowance ID.
+    fun begin(host: Boolean, fixed: Boolean): Long {
+        recoverInterrupted()
+        val number = prefs.getLong(SESSION, 0) + 1
+        record(host, fixed, LogEvent.START, session = number)
+        return number
+    }
+
+    // Android may kill the process without calling onDestroy. The time recorded
+    // here is when the missing end was detected, not the time of the exit.
+    fun recoverInterrupted() {
+        if (Link.inspect != null) return
+        val last = entries(1).firstOrNull() ?: return
+        if (last.session > 0 && !last.event.terminal) {
+            record(last.host, last.fixed, LogEvent.UNFINISHED, session = last.session)
+        }
+    }
+
+    // Never accept diagnostic text, exceptions, connection addresses or user input.
+    // Names remain stable across resource renumbering and are localized on display.
+    fun record(host: Boolean, fixed: Boolean, event: LogEvent, reason: Int? = null,
+               fault: Fault? = null, value: Long = 0L, session: Long = 0, snapshot: Snapshot? = null) {
+        val id = prefs.getLong(HEAD, 0L) + 1
+        val row = JSONObject()
+            .put("time", System.currentTimeMillis())
+            .put("host", host)
+            .put("fixed", fixed)
+            .put("event", event.name)
+        if (reason != null && reason != fault?.message) {
+            reasons.entries.firstOrNull { it.value == reason }?.let { row.put("reason", it.key) }
+        }
+        if (fault != null) row.put("fault", fault.name)
+        if (value != 0L) row.put("value", value)
+        if (session > 0) row.put("session", session)
+        if (snapshot != null) row.put("snapshot", snapshot.json())
+        val editor = prefs.edit().putString(slot(id), row.toString()).putLong(HEAD, id)
+        if (event == LogEvent.START && session > 0) editor.putLong(SESSION, session)
+        editor.apply()
+    }
+
+    fun entries(limit: Int = LIMIT): List<Entry> {
+        val items = prefs.all
+        val head = items[HEAD] as? Long ?: return emptyList()
+        return (0 until minOf(limit, LIMIT)).mapNotNull { offset ->
+            val id = head - offset
+            if (id <= 0) return@mapNotNull null
+            val raw = items[slot(id)] as? String ?: return@mapNotNull null
+            // A malformed or obsolete event should not prevent reading other rows.
+            runCatching {
+                val row = JSONObject(raw)
+                val fault = if (row.has("fault")) Fault.valueOf(row.getString("fault")) else null
+                Entry(id, row.getLong("time"), row.getBoolean("host"), row.getBoolean("fixed"),
+                    LogEvent.valueOf(row.getString("event")), reasons[row.optString("reason")] ?: fault?.message,
+                    fault, row.optLong("value"), row.optLong("session"),
+                    row.optJSONObject("snapshot")?.let { runCatching { Snapshot.read(it) }.getOrNull() })
+            }.getOrNull()
+        }
+    }
+
+    fun clear() {
+        val next = prefs.edit().clear().putLong(HEAD, 0L)
+        if (Link.inspect != null) next.putLong(SESSION, prefs.getLong(SESSION, 0L))
+        next.apply()
+    }
+
+    fun observe(update: () -> Unit): AutoCloseable {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == HEAD) update()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return AutoCloseable { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    companion object {
+        const val LIMIT = 100
+        private const val HEAD = "head"
+        private const val SESSION = "session"
+        private fun slot(id: Long) = (id % LIMIT).toString()
+    }
+}

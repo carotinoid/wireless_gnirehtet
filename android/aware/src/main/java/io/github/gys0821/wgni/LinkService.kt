@@ -5,12 +5,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.net.*
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import java.net.InetAddress
 import java.security.SecureRandom
@@ -24,8 +27,6 @@ class LinkService : VpnService() {
     private val accepting get() = host && fixed
     // A's allowance id lasts until "stop allowing". B pins it only after a
     // successful enhanced handshake AND VPN start. Never persist or advertise it.
-    // A 点击“停止允许连接”时，连接许可 ID 失效。此 ID 不得持久化或广播。
-    // B 只有在增强握手成功且 VPN 启动后才锁定该 ID。
     private var window: Long? = null
     private val resumable get() = !host && fixed && window != null
     private var secret: String? = null
@@ -46,37 +47,95 @@ class LinkService : VpnService() {
     private var recoveryReason: String? = null
     private val retry = Runnable { if (running && !stopping && link == null) startAttempt() }
     private var timer: ShareTimer? = null
+    private val history by lazy { ConnectionLog(this) }
+    private var logSession = 0L
+    private var stage = Stage.PREPARE
+    private var replyTimeouts = 0
+    private var dnsMonitor: DnsMonitor? = null
+    private var quality = QualityWatch()
+    private val poll = object : Runnable {
+        override fun run() {
+            if (!active || stopping) return
+            checkQuality()
+            main.postDelayed(this, 5_000)
+        }
+    }
+
+    private fun checkQuality() {
+        val traffic = transfer?.sample() ?: return
+        val dns = dnsMonitor?.sample()
+        val events = quality.update(SystemClock.elapsedRealtime(), !host, traffic, dns)
+        for (event in events) record(event, snapshot = snapshot().copy(traffic = traffic, dns = dns))
+    }
+
     private var stopMessage = R.string.idle
     private val stop = Runnable { finish(stopMessage) }
     private val timeout = Runnable { endAttempt(if (fixed) R.string.fixed_timeout else R.string.timeout) }
     private fun current(attempt: Long) = running && !stopping && generation == attempt
 
+    private fun snapshot(error: Exception? = null): Snapshot {
+        val power = getSystemService(PowerManager::class.java)!!
+        return Snapshot(
+            stage = stage, route = if (host) runCatching { route() }.getOrNull() else null,
+            interactive = power.isInteractive, saving = power.isPowerSaveMode, idle = power.isDeviceIdleMode,
+            elapsedMs = Link.activeSince?.takeIf { active }?.let { SystemClock.elapsedRealtime() - it },
+            channels = Link.frequencies, traffic = transfer?.sample(), dns = dnsMonitor?.sample(),
+            replyTimeouts = replyTimeouts, error = ErrorInfo.from(error) ?: timer?.failureInfo,
+            rate = if (active) quality.recentRate(SystemClock.elapsedRealtime()) else null
+        )
+    }
+
+    private fun record(event: LogEvent, reason: Int? = null, fault: Fault? = null, value: Long = 0,
+                       snapshot: Snapshot? = null) {
+        history.record(host, fixed, event, reason, fault, value, logSession, snapshot)
+    }
+
+    private val labels get() = AppLanguage.localized(this)
+    private val languageChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AppLanguage.KEY && running) updateNotification(resumable && !active)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (running) updateNotification(resumable && !active)
+    }
+
     override fun onCreate() {
         super.onCreate()
         codes = FixedCodes(this)
+        if (Build.VERSION.SDK_INT < 33) {
+            getSharedPreferences("choices", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(languageChanged)
+        }
     }
 
-    private fun mobile(): Boolean {
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-    }
+    private fun route() = Route.from(cm.getNetworkCapabilities(cm.activeNetwork))
+    private fun mobile() = route() == Route.CELLULAR
 
     private val monitor = object : ConnectivityManager.NetworkCallback() {
-        override fun onLost(network: Network) = checkRoute()
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = checkRoute()
-        private fun checkRoute() {
+        override fun onLost(network: Network) = checkRoute(Route.NONE)
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = checkRoute(Route.from(caps))
+        private fun checkRoute(reported: Route) {
             main.post {
                 if (!running || stopping || !monitoring) return@post
-                if (mobile()) {
+                val current = route()
+                // Preserve brief changes even when the default route has already recovered.
+                // Only the current route can interrupt the session.
+                if (reported != current && reported != Route.CELLULAR) {
+                    record(LogEvent.ROUTE_CHANGED, snapshot = snapshot().copy(route = reported))
+                }
+                if (current == Route.CELLULAR) {
                     if (waitingFor == R.string.mobile_wait) startAttempt()
                 } else if (accepting) {
+                    if (waitingFor == R.string.mobile_wait && lastRoute != current) {
+                        record(LogEvent.ROUTE_CHANGED, snapshot = snapshot())
+                    }
                     pauseUntil(R.string.mobile_wait)
                 } else finish(R.string.mobile)
+                lastRoute = current
             }
         }
     }
+    private var lastRoute: Route? = null
 
     private val availability = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -101,6 +160,10 @@ class LinkService : VpnService() {
         running = true
         try {
             startForeground(1, notification())
+            stage = Stage.PREPARE
+            replyTimeouts = 0
+            logSession = history.begin(host, fixed)
+            Link.inspect = { snapshot() }
             secret = if (fixed) {
                 try {
                     codes.read(host)
@@ -125,10 +188,9 @@ class LinkService : VpnService() {
                 }
             } else {
                 // Freeze the selection across discovery retries for this B session.
-                // B 在本次会话中重试发现时沿用同一组 DNS 设置。
                 val addresses = DnsSettings.load(getSharedPreferences("choices", MODE_PRIVATE)).servers()
                 if (addresses == null) {
-                    finish(Fault.DNS_CONFIG.message, Fault.DNS_CONFIG.diagnostic(false))
+                    finish(Fault.DNS_CONFIG.message, Fault.DNS_CONFIG)
                     return START_NOT_STICKY
                 }
                 dnsServers = addresses.map { InetAddresses.parseNumericAddress(it) }
@@ -139,16 +201,16 @@ class LinkService : VpnService() {
                 lateinit var session: TunnelSession
                 session = TunnelSession { fault, error ->
                     main.post {
-                        if (running && !host && tunnel === session) finish(fault.message, fault.diagnostic(false, error))
+                        if (running && !host && tunnel === session) finish(fault.message, fault, error)
                     }
                 }
                 tunnel = session
             }
             beginSession()
-        } catch (_: SecurityException) {
-            finish(R.string.permission)
-        } catch (_: RuntimeException) {
-            finish(R.string.failed)
+        } catch (e: SecurityException) {
+            finish(R.string.permission, error = e)
+        } catch (e: RuntimeException) {
+            finish(R.string.failed, error = e)
         }
         return START_NOT_STICKY
     }
@@ -175,11 +237,17 @@ class LinkService : VpnService() {
         Link.show(R.string.timer_starting, true, fixed = true)
         updateNotification(recovering = false)
         // Advertise and enable changes only after the relay confirms ownership.
-        // 中继确认接管本次会话后，才开始发布服务并允许更改计时器。
         session.connect(pin) {
             Link.changeTimer = session::change
+            recordTimer(session)
             beginSession()
         }
+    }
+
+    private fun recordTimer(session: ShareTimer) {
+        val deadline = session.deadlineMs
+        if (deadline == null) record(LogEvent.TIMER_OFF)
+        else record(LogEvent.TIMER_SET, value = System.currentTimeMillis() + deadline - SystemClock.elapsedRealtime())
     }
 
     private fun timerChanged() {
@@ -187,7 +255,10 @@ class LinkService : VpnService() {
         if (!running || stopping) return
         Link.timerPending = session.updating
         Link.deadlineMs = session.deadlineMs
-        if (!session.updating) updateNotification(recovering = false)
+        if (!session.updating) {
+            recordTimer(session)
+            updateNotification(recovering = false)
+        }
         Link.listener?.invoke()
     }
 
@@ -206,10 +277,10 @@ class LinkService : VpnService() {
             }
             if (!accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
             startAttempt()
-        } catch (_: SecurityException) {
-            finish(R.string.permission)
-        } catch (_: RuntimeException) {
-            finish(R.string.failed)
+        } catch (e: SecurityException) {
+            finish(R.string.permission, error = e)
+        } catch (e: RuntimeException) {
+            finish(R.string.failed, error = e)
         }
     }
 
@@ -217,7 +288,6 @@ class LinkService : VpnService() {
         if (!running || stopping) return
         if (host && active && link?.enhanced == true) {
             // Allow the peer to receive STOP before closing the relay and the Aware link.
-            // 先给对端留出接收 STOP 的时间，再关闭中继和 Aware 链路。
             stopping = true
             Link.changeTimer = null
             Link.listener?.invoke()
@@ -229,7 +299,7 @@ class LinkService : VpnService() {
 
     internal fun vpnBuilder(network: Network, servers: List<InetAddress>): Builder {
         require(servers.isNotEmpty())
-        val builder = Builder().setSession(getString(R.string.app_name))
+        val builder = Builder().setSession(labels.getString(R.string.app_name))
             .addAddress(InetAddresses.parseNumericAddress("10.0.0.2"), 32)
             .addRoute(InetAddresses.parseNumericAddress("0.0.0.0"), 0)
             .setMtu(1500).setUnderlyingNetworks(arrayOf(network)).setBlocking(false)
@@ -237,66 +307,76 @@ class LinkService : VpnService() {
         return builder
     }
 
-    private fun startAttempt() {
+    private fun startAttempt(rediscovery: Boolean = false) {
         if (timer?.expired == true) {
             requestStop(R.string.timer_expired)
             return
         }
         val code = secret ?: return
         main.removeCallbacks(retry)
-        if (accepting && waitingFor != 0) lastIssue = null
+        val previousWait = waitingFor
+        if (accepting && previousWait != 0) lastIssue = null
         waitingFor = 0
         val attempt = generation
         try {
             awareError()?.let {
-                if (it == R.string.unavailable && (accepting || resumable)) pauseUntil(it) else finish(it)
+                if (it == R.string.unavailable && (accepting || resumable)) pauseUntil(it, previousWait) else finish(it)
                 return
             }
             if (host && !mobile()) {
-                if (accepting) pauseUntil(R.string.mobile_wait) else finish(R.string.mobile)
+                if (accepting) pauseUntil(R.string.mobile_wait, previousWait) else finish(R.string.mobile)
                 return
             }
+            stage = Stage.DISCOVERY
+            if (!rediscovery) replyTimeouts = 0
             if (resumable) {
                 // Each new scan has its own deadline. A silent publisher cannot
                 // leave discovery stuck forever, even if Android sends no error.
-                // 每次扫描都单独设置超时，避免发布端无响应且 Android 未报错时一直等待。
                 main.postDelayed(timeout, SETUP_TIMEOUT)
-                Link.show(R.string.recovering, false, diagnostic = getString(
+                record(LogEvent.RECONNECTING, value = retries.coerceAtLeast(1).toLong())
+                Link.show(R.string.recovering, false, diagnostic = labels.getString(
                     R.string.recovery_attempt, retries.coerceAtLeast(1), lastIssue.orEmpty()), fixed = true)
             } else {
+                if (accepting) record(LogEvent.STANDBY)
+                else if (!rediscovery) record(LogEvent.SEARCH)
                 Link.show(if (accepting) R.string.fixed_waiting else R.string.waiting, host,
                     if (host && !fixed) code else null, diagnostic = lastIssue, fixed = fixed)
             }
             val next = AwareLink(this, main, host, code, fixed,
                 frequencies = { if (current(attempt)) Link.updateFrequencies(it) },
+                waitingReply = { if (current(attempt)) stage = Stage.REPLY },
                 progress = {
                     if (current(attempt)) {
                         // The peer setup timeout is independent of A’s sharing timer.
-                        // 选定对端后的连接超时与 A 的共享计时器相互独立。
                         if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
+                        stage = Stage.PATH
+                        record(LogEvent.CONNECTING)
                         if (!resumable) Link.show(R.string.connecting, host, fixed = fixed)
                     }
                 },
-                rediscover = {
+                rediscover = { fault ->
                     if (current(attempt) && fixed && !host) {
-                        if (resumable) disconnected(Fault.DATA_UNAVAILABLE)
+                        stage = Stage.REPLY
+                        replyTimeouts++
+                        if (resumable) disconnected(fault)
                         else {
+                            // Keep the first timeout and a count without filling the log on every scan.
+                            if (replyTimeouts == 1) record(LogEvent.REPLY_DELAY, fault = fault, snapshot = snapshot())
                             // Before first connection, keep the original deadline.
-                            // 首次连接成功前沿用原定的超时时间。
                             generation++
                             link?.close()
                             link = null
-                            startAttempt()
+                            startAttempt(rediscovery = true)
                         }
                     }
                 },
                 ready = { network, local, peer ->
                     if (current(attempt)) {
+                        stage = Stage.TRANSFER
                         val enhanced = link?.enhanced == true
                         if (resumable && !enhanced) {
                             // Never silently drop the pinned allowance on a retry.
-                            // 重试时始终校验已锁定的连接许可 ID。
-                            finish(Fault.WINDOW_CHANGED.message, Fault.WINDOW_CHANGED.diagnostic(false))
+                            finish(Fault.WINDOW_CHANGED.message, Fault.WINDOW_CHANGED)
                         } else {
                             val task = newTransfer(attempt, network, enhanced)
                             transfer = task
@@ -309,16 +389,23 @@ class LinkService : VpnService() {
             )
             link = next
             next.start()
-        } catch (_: SecurityException) {
-            finish(R.string.permission)
-        } catch (_: RuntimeException) {
-            endAttempt(R.string.failed)
+        } catch (e: SecurityException) {
+            finish(R.string.permission, error = e)
+        } catch (e: RuntimeException) {
+            endAttempt(R.string.failed, error = e)
         }
     }
 
     private fun newTransfer(attempt: Long, network: Network, enhanced: Boolean): Transfer {
         val servers = dnsServers
         var acceptedWindow: Long? = null
+        dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
+            if (current(attempt) && active) {
+                record(if (delayed) LogEvent.DNS_SLOW else LogEvent.DNS_OK, snapshot = snapshot())
+                Link.show(if (delayed) R.string.dns_delay else R.string.active, false,
+                    diagnostic = Link.diagnostic, fixed = fixed)
+            }
+        }
         return Transfer(
             protect = { protect(it) },
             establish = { vpnBuilder(network, servers).establish() },
@@ -326,18 +413,13 @@ class LinkService : VpnService() {
             enhanced = enhanced,
             window = window,
             accepted = { acceptedWindow = it },
-            dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
-                if (current(attempt) && active) {
-                    Link.show(if (delayed) R.string.dns_delay else R.string.active, false,
-                        diagnostic = Link.diagnostic, fixed = fixed)
-                }
-            },
+            dnsMonitor = dnsMonitor,
+            checkQuality = { main.post { if (current(attempt) && active) checkQuality() } },
             active = { main.post {
                 if (current(attempt)) connected(network, enhanced, acceptedWindow)
             } },
             failure = { fault, error -> main.post {
                 // Both IO workers may fail when one peer disconnects.
-                // 一端断开时，两个 I/O 工作线程都可能报错。
                 if (current(attempt)) disconnected(fault, error)
             } }
         )
@@ -348,7 +430,6 @@ class LinkService : VpnService() {
         if (resumable) {
             // The VPN outlives each Aware network. Don't report recovery if
             // Android rejected the new bearer or revoked the user's VPN grant.
-            // VPN 可跨 Aware 网络保留。若 Android 拒绝新网络或撤销 VPN 授权，不得报告恢复成功。
             try {
                 if (!setUnderlyingNetworks(arrayOf(network))) {
                     if (prepare(this) != null) finish(R.string.vpn_permission)
@@ -365,21 +446,36 @@ class LinkService : VpnService() {
             recoveries++
             updateNotification(recovering = false)
         }
+        val restored = resumable
         if (!host && enhanced) window = acceptedWindow
         active = true
+        stage = Stage.ACTIVE
+        quality = QualityWatch()
         retries = 0
         lastIssue = null
-        Link.lastResponse = transfer?.let { it::lastResponseMs }
-        Link.show(R.string.active, host, diagnostic = if (enhanced) null else getString(R.string.legacy_peer), fixed = fixed)
+        val attempt = generation
+        Link.reportProbe = { result, ms ->
+            if (current(attempt) && active) {
+                val event = when (result) {
+                    ProbeResult.OK -> LogEvent.PROBE_OK
+                    ProbeResult.UNAVAILABLE -> LogEvent.PROBE_SKIPPED
+                    else -> LogEvent.PROBE_FAILED
+                }
+                record(event, snapshot = snapshot().copy(probe = result, probeMs = ms))
+            }
+        }
+        Link.show(R.string.active, host, diagnostic = if (enhanced) null else labels.getString(R.string.legacy_peer), fixed = fixed)
         if (resumable) Link.updateRecovery(recoveries, recoveryReason)
+        record(if (restored) LogEvent.RECOVERED else LogEvent.CONNECTED,
+            reason = if (enhanced) null else R.string.legacy_peer, snapshot = snapshot())
+        if (transfer != null) poll.run()
     }
 
     private fun disconnected(fault: Fault, error: Exception? = null) {
-        val detail = fault.diagnostic(host, error)
         when (fault) {
             Fault.REMOTE_STOP, Fault.WINDOW_CHANGED, Fault.VPN_PROTECT, Fault.VPN_START,
             Fault.VPN_READ, Fault.VPN_WRITE, Fault.DNS_CONFIG -> if (!host) {
-                finish(fault.message, detail)
+                finish(fault.message, fault, error)
                 return
             }
             else -> Unit
@@ -388,42 +484,46 @@ class LinkService : VpnService() {
             fault == Fault.DATA_LOST || fault == Fault.REMOTE_STOP)
         val relay = fault == Fault.RELAY_CONNECT || fault == Fault.RELAY_ID ||
             fault == Fault.RELAY_READ || fault == Fault.RELAY_WRITE
-        endAttempt(if (relay && accepting) R.string.relay_wait else fault.message, detail, left)
+        endAttempt(if (relay && accepting) R.string.relay_wait else fault.message, fault, error, left)
     }
 
     // Keep the foreground allowance or the receiver VPN alive. A network
     // callback normally wakes us, with a slow fallback for missed broadcasts.
-    // 保持提供端的前台连接许可或接收端的 VPN。通常由网络回调唤醒，另以较长间隔重试，以防错过广播。
-    private fun pauseUntil(reason: Int) {
+    private fun pauseUntil(reason: Int, previousWait: Int = 0) {
         if (waitingFor == reason) return
+        // Periodic availability checks are not new transitions.
+        if (previousWait != reason) record(LogEvent.PAUSED, reason, snapshot = snapshot())
         if (active && resumable) {
             recoveryReason = Fault.AWARE_SESSION.diagnostic(false)
             retries = 1
         }
         closeAttempt()
         waitingFor = reason
-        lastIssue = getString(reason)
+        lastIssue = labels.getString(reason)
         Link.show(if (host) reason else R.string.recovering, host,
             diagnostic = if (host) null else lastIssue, fixed = true)
         main.postDelayed(retry, 30_000L)
     }
 
-    private fun endAttempt(message: Int, diagnostic: String? = null, left: Boolean = false) {
+    private fun endAttempt(message: Int, fault: Fault? = null, error: Exception? = null, left: Boolean = false) {
         if (!running || stopping) return
         if ((!accepting && !resumable) || message == R.string.permission || message == R.string.unsupported) {
-            finish(message, diagnostic)
+            finish(message, fault, error)
             return
         }
-        if (active && resumable) recoveryReason = diagnostic ?: getString(message)
+        val diagnostic = fault?.diagnostic(host, error)
+        if (active && resumable) recoveryReason = diagnostic ?: labels.getString(message)
+        val details = snapshot(error)
         closeAttempt()
-        lastIssue = if (left && accepting) null else listOfNotNull(getString(message), diagnostic).joinToString("\n")
+        lastIssue = if (left && accepting) null else listOfNotNull(labels.getString(message), diagnostic).joinToString("\n")
         val delay = RETRY_SECONDS[retries.coerceAtMost(RETRY_SECONDS.lastIndex)]
         retries++
+        record(if (accepting) LogEvent.RETURN else LogEvent.RETRY, message, fault, delay.toLong(), details)
         if (accepting) {
             Link.show(R.string.fixed_restarting, true, diagnostic = lastIssue, fixed = true)
         } else {
             Link.show(R.string.recovering, false, diagnostic =
-                getString(R.string.retrying, retries, delay, lastIssue.orEmpty()), fixed = true)
+                labels.getString(R.string.retrying, retries, delay, lastIssue.orEmpty()), fixed = true)
         }
         main.postDelayed(retry, delay * 1000L)
     }
@@ -436,8 +536,9 @@ class LinkService : VpnService() {
 
     private fun notification(recovering: Boolean = false): Notification {
         val channel = "aware"
+        val labels = this.labels
         getSystemService(NotificationManager::class.java)!!.createNotificationChannel(
-            NotificationChannel(channel, getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(channel, labels.getString(R.string.app_name), NotificationManager.IMPORTANCE_LOW)
         )
         val open = PendingIntent.getActivity(this, 0,
             Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -445,8 +546,8 @@ class LinkService : VpnService() {
             Intent(this, LinkService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(when {
+            .setContentTitle(labels.getString(R.string.app_name))
+            .setContentText(labels.getString(when {
                 recovering -> R.string.recovery_notification
                 timer?.deadlineMs != null -> R.string.timer_notification
                 accepting -> R.string.fixed_notification
@@ -462,7 +563,7 @@ class LinkService : VpnService() {
             }
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null,
-                getString(if (accepting) R.string.stop_allowing else R.string.stop), close).build())
+                labels.getString(if (accepting) R.string.stop_allowing else R.string.stop), close).build())
             .setOngoing(true).setOnlyAlertOnce(true)
             .build()
     }
@@ -471,14 +572,18 @@ class LinkService : VpnService() {
         main.post { if (!host) finish(R.string.vpn_permission) }
     }
 
-    private fun finish(message: Int, diagnostic: String? = null) {
+    private fun finish(message: Int, fault: Fault? = null, error: Exception? = null) {
         if (!running) return
-        release(message, diagnostic)
+        release(message, fault, error)
         stopSelf()
     }
 
     private fun closeAttempt() {
         generation++
+        main.removeCallbacks(poll)
+        Link.reportProbe = null
+        dnsMonitor = null
+        stage = Stage.WAITING
         main.removeCallbacks(timeout)
         main.removeCallbacks(retry)
         transfer?.close()
@@ -486,7 +591,6 @@ class LinkService : VpnService() {
         if (running && resumable && active) {
             // Keep the TUN default route, discarding packets while offline.
             // An empty array explicitly reports no current underlying network.
-            // 保留 TUN 默认路由，离线时丢弃数据包。传入空数组明确表示当前没有底层网络。
             runCatching { setUnderlyingNetworks(emptyArray()) }
             updateNotification(recovering = true)
         }
@@ -495,7 +599,18 @@ class LinkService : VpnService() {
         link = null
     }
 
-    private fun release(message: Int, diagnostic: String? = null) {
+    private fun release(message: Int, fault: Fault? = null, error: Exception? = null, destroyed: Boolean = false) {
+        val event = when {
+            destroyed -> LogEvent.SERVICE_ENDED
+            message == R.string.timer_expired -> LogEvent.EXPIRED
+            message == R.string.idle || fault == Fault.REMOTE_STOP -> LogEvent.STOPPED
+            active || resumable -> LogEvent.LOST
+            else -> LogEvent.FAILED
+        }
+        record(event, message, fault, snapshot = snapshot(error))
+        Link.inspect = null
+        logSession = 0
+        lastRoute = null
         running = false
         stopping = false
         main.removeCallbacks(stop)
@@ -516,12 +631,15 @@ class LinkService : VpnService() {
         monitoring = false
         if (watchingAware) unregisterReceiver(availability)
         watchingAware = false
-        Link.show(message, diagnostic = diagnostic)
+        Link.show(message, diagnostic = fault?.diagnostic(host, error))
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     override fun onDestroy() {
-        if (running) release(R.string.idle)
+        if (running) release(R.string.idle, destroyed = true)
+        if (Build.VERSION.SDK_INT < 33) {
+            getSharedPreferences("choices", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(languageChanged)
+        }
         super.onDestroy()
     }
 

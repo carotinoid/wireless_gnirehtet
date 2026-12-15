@@ -13,7 +13,6 @@ import javax.crypto.spec.GCMParameterSpec
 
 // Separate encrypted credentials for each role and the relay PIN. No secret or discovery hash
 // is stored in preferences, Intent extras, logs or backup-eligible files.
-// 分别加密保存两个角色的凭据及中继 PIN 码。凭据及用于发现服务的哈希值均不写入偏好设置、Intent 附加数据、日志或可备份的文件。
 internal class FixedCodes(
     context: Context,
     private val key: () -> SecretKey = ::deviceKey
@@ -61,7 +60,6 @@ internal class FixedCodes(
             throw e
         }
         // AtomicFile may only log an error if its final rename failed.
-        // 最后一步重命名失败时，AtomicFile 可能只记录错误日志。
         check(target.readFully().contentEquals(encrypted))
     }
 

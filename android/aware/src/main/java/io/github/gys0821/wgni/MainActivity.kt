@@ -1,7 +1,6 @@
 package io.github.gys0821.wgni
 
 import android.Manifest.permission.*
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,10 +10,12 @@ import android.net.wifi.aware.WifiAwareManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.format.DateUtils
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.view.View
-import android.view.WindowInsets
-import android.view.WindowManager
 import android.widget.*
 
 internal fun Context.awareError(): Int? = when {
@@ -24,7 +25,6 @@ internal fun Context.awareError(): Int? = when {
 }
 
 // Main-thread state. Keep the code out of notifications, saved instance state and logs.
-// 状态由主线程管理。不要将配对代码写入通知、保存的实例状态或日志。
 internal object Link {
     var message = R.string.idle
         private set
@@ -47,12 +47,12 @@ internal object Link {
     var deadlineMs: Long? = null
     var changeTimer: ((Int) -> Unit)? = null
     var timerPending = false
-    var lastResponse: (() -> Long?)? = null
+    var inspect: (() -> Snapshot)? = null
+    var reportProbe: ((ProbeResult, Long) -> Unit)? = null
     var listener: (() -> Unit)? = null
 
     fun updateFrequencies(values: List<Int>) {
         // Android may report the new channel before a recovering transfer is active.
-        // 在传输恢复前，Android 就可能报告新信道。
         if (provider == null) return
         val reported = values.filter { it > 0 }.distinct()
         if (reported == frequencies) return
@@ -84,7 +84,6 @@ internal object Link {
             if (activeSince == null) activeSince = SystemClock.elapsedRealtime()
         } else {
             activeSince = null
-            lastResponse = null
             if (status != R.string.connecting) frequencies = emptyList()
         }
         message = status
@@ -96,7 +95,7 @@ internal object Link {
     }
 }
 
-class MainActivity : Activity() {
+class MainActivity : WgniActivity() {
     private val roles by lazy { findViewById<RadioGroup>(R.id.roles) }
     private val host get() = roles.checkedRadioButtonId == R.id.provider
     private val modes by lazy { findViewById<RadioGroup>(R.id.modes) }
@@ -113,22 +112,26 @@ class MainActivity : Activity() {
     private val timing by lazy { text(R.id.link_timing) }
     private val tick = Runnable { renderTiming() }
     private var resumed = false
+    private var wasRunning = false
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (Build.VERSION.SDK_INT < 35) {
-            @Suppress("DEPRECATION")
-            window.setDecorFitsSystemWindows(false)
+        ConnectionLog(this).recoverInterrupted()
+        showScreen(R.layout.main)
+        findViewById<View>(R.id.settings).setOnClickListener {
+            startActivity(Intent(this, SettingsActivity::class.java))
         }
-        setContentView(R.layout.main)
-        findViewById<View>(R.id.root).setOnApplyWindowInsetsListener { view, insets ->
-            val edges = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            view.setPadding(edges.left, edges.top, edges.right, edges.bottom)
-            insets
+        findViewById<View>(R.id.open_log).setOnClickListener {
+            startActivity(Intent(this, ConnectionLogActivity::class.java))
         }
         codes = FixedCodes(this)
         timer = TimerControls(this, { codes }, ::render)
+        val config = resources.configuration
+        if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
+            findViewById<View>(R.id.brand).visibility = View.GONE
+        }
+        if (config.screenWidthDp < 385 || config.fontScale > 1.05f) hideIcons(R.id.open_log, R.id.settings)
+        if (config.screenWidthDp < 360 || config.fontScale > 1.15f) hideIcons(R.id.once, R.id.fixed)
         roles.check(if (options.getBoolean("host", true)) R.id.provider else R.id.receiver)
         modes.check(if (options.getBoolean("fixed", false)) R.id.fixed else R.id.once)
         val selection = RadioGroup.OnCheckedChangeListener { _, _ ->
@@ -147,7 +150,6 @@ class MainActivity : Activity() {
         toggle.setOnClickListener {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
-                // 即使 Android 仍绑定此 VPN 服务，也要立即释放 TUN。
                 startService(Intent(this, LinkService::class.java).setAction(LinkService.STOP))
             } else if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 val required = if (Build.VERSION.SDK_INT >= 33) {
@@ -160,22 +162,31 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hideIcons(vararg buttons: Int) {
+        for (id in buttons) text(id).setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
+    }
+
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code != 1 || Link.provider != null) return
         if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) begin()
-        else Link.show(R.string.permission)
+        else rejected(R.string.permission)
+    }
+
+    private fun rejected(reason: Int) {
+        ConnectionLog(this).record(host, fixed, LogEvent.FAILED, reason)
+        Link.show(reason)
     }
 
     private fun begin() {
-        awareError()?.let { Link.show(it); return }
+        awareError()?.let { rejected(it); return }
         if (Build.VERSION.SDK_INT < 33 && getSystemService(LocationManager::class.java)?.isLocationEnabled != true) {
-            Link.show(R.string.permission)
+            rejected(R.string.permission)
             return
         }
         if (!host) {
             if (!fixed && PairCode.parse(input.text.toString()) == null) {
-                Link.show(R.string.invalid_key)
+                rejected(R.string.invalid_key)
                 return
             }
             val consent = VpnService.prepare(this)
@@ -190,7 +201,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (code != 2 || Link.provider != null) return
-        if (result == RESULT_OK && !host) launch() else Link.show(R.string.vpn_permission)
+        if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
     }
 
     private fun launch() {
@@ -200,7 +211,7 @@ class MainActivity : Activity() {
         if (!fixed) {
             val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
             if (secret == null) {
-                Link.show(R.string.invalid_key)
+                rejected(R.string.invalid_key)
                 return
             }
             intent.putExtra("code", secret)
@@ -210,23 +221,19 @@ class MainActivity : Activity() {
             timer.clearPin()
             input.text.clear()
         } catch (_: RuntimeException) {
-            Link.show(R.string.failed)
+            rejected(R.string.failed)
         }
-    }
-
-    override fun onStart() {
-        super.onStart()
-        Link.listener = ::render
-        render()
     }
 
     override fun onResume() {
         super.onResume()
+        Link.listener = ::render
         resumed = true
         render()
     }
 
     override fun onPause() {
+        if (Link.listener == ::render) Link.listener = null
         resumed = false
         timing.removeCallbacks(tick)
         timer.dismiss()
@@ -236,7 +243,6 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
-        Link.listener = null
         text(R.id.key).text = ""
         super.onStop()
     }
@@ -253,53 +259,56 @@ class MainActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         val connection = since?.let {
             val elapsed = DateUtils.formatElapsedTime((now - it) / 1000)
-            val age = Link.lastResponse?.invoke()
-            if (age == null) getString(R.string.link_duration, elapsed)
-            else getString(R.string.link_response, elapsed, age.coerceAtLeast(0) / 1000)
+            getString(R.string.link_duration, elapsed)
         }
         val countdown = deadline?.let {
             val seconds = ((it - now).coerceAtLeast(0) + 999) / 1000
             getString(R.string.timer_remaining, DateUtils.formatElapsedTime(seconds))
         }
-        timing.text = listOfNotNull(connection, countdown).joinToString("\n")
+        timing.text = if (countdown == null) connection else SpannableStringBuilder(countdown).apply {
+            setSpan(ForegroundColorSpan(getColor(R.color.focus)), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(RelativeSizeSpan(1.2f), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (connection != null) append('\n').append(connection)
+        }
         timing.visibility = View.VISIBLE
         // Align the next tick with the deadline even after a late UI refresh.
-        // 即使界面刷新延迟，下次刷新也对齐截止时间的整秒边界。
         val remaining = deadline?.minus(SystemClock.elapsedRealtime())
         if (remaining == null) timing.postDelayed(tick, 1000)
         else if (remaining > 0) timing.postDelayed(tick, (remaining - 1) % 1000 + 1)
     }
 
-    private fun channel(mhz: Int): String {
-        val band = when (mhz) {
-            in 2400..2499 -> "2.4"
-            in 4900..5924 -> "5"
-            in 5925..7125 -> "6"
-            else -> return getString(R.string.link_mhz, mhz)
-        }
-        return getString(R.string.link_channel, band, mhz)
-    }
-
-    private fun renderDetails() {
-        renderTiming()
-        val lines = mutableListOf<String>()
-        if (Link.activeSince != null) {
-            if (Link.frequencies.isNotEmpty()) {
-                lines.add(getString(R.string.link_frequency, Link.frequencies.joinToString(", ", transform = ::channel)))
-            }
-            if (Link.recoveries > 0) {
-                lines.add(getString(R.string.link_recoveries, Link.recoveries))
-                Link.recoveryReason?.let { lines.add(getString(R.string.link_last_issue, it)) }
-            }
-        }
-        text(R.id.link_details).apply {
-            visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
-            text = lines.joinToString("\n")
-        }
-    }
-
     private fun render() {
         val running = Link.provider != null
+        renderSelectors(running)
+        val saved = fixed && codes.exists(host)
+        val unavailable = if (running) null else awareError()
+        timer.render(host && fixed, running)
+        renderCodes(running, saved)
+        renderStatus(running, unavailable)
+        if (running || host) dns.dismiss()
+        val summary = if (host) null else dns.summary()
+        findViewById<View>(R.id.dns_controls).visibility = if (host) View.GONE else View.VISIBLE
+        text(R.id.dns_summary).text = summary ?: getString(R.string.dns_needs_edit)
+        text(R.id.dns_edit).visibility = if (running) View.GONE else View.VISIBLE
+        toggle.isEnabled = running || (unavailable == null && (!fixed || saved) && (host || summary != null))
+        toggle.isActivated = running
+        toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            0, 0, if (running) R.drawable.ic_stop else R.drawable.ic_next, 0)
+        toggle.setText(when {
+            running && host && fixed -> R.string.stop_allowing
+            running -> R.string.stop
+            host && fixed -> R.string.allow
+            host -> R.string.start_provider
+            else -> R.string.start_receiver
+        })
+    }
+
+    private fun renderSelectors(running: Boolean) {
+        if (running != wasRunning) {
+            findViewById<ScrollView>(R.id.options_scroll).scrollTo(0, 0)
+            wasRunning = running
+        }
+        findViewById<View>(R.id.selectors).visibility = if (running) View.GONE else View.VISIBLE
         if (running) {
             roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
             modes.check(if (Link.fixed) R.id.fixed else R.id.once)
@@ -307,8 +316,53 @@ class MainActivity : Activity() {
         for (group in listOf(roles, modes)) {
             for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = !running
         }
-        timer.render(host && fixed, running)
-        val saved = fixed && codes.exists(host)
+    }
+
+    private fun renderStatus(running: Boolean, unavailable: Int?) {
+        val hasDiagnostic = Link.diagnostic != null
+        val showResult = hasDiagnostic || Link.message == R.string.timer_expired || Link.message == R.string.timer_relay_lost
+        val status = if (showResult) Link.message else unavailable ?: Link.message
+        val ready = status == R.string.idle || status == R.string.active
+        val accent = when {
+            ready -> R.color.focus
+            !running || hasDiagnostic || status == R.string.dns_delay -> R.color.status_warn
+            else -> R.color.secondary
+        }
+        text(R.id.transport).apply {
+            text = if (running) getString(R.string.session_mode,
+                getString(if (host) R.string.provider else R.string.receiver),
+                getString(if (fixed) R.string.fixed else R.string.once))
+            else getString(R.string.transport_name)
+            setTextColor(getColor(accent))
+            compoundDrawableTintList = getColorStateList(accent)
+        }
+        val brief = ready || status == R.string.waiting || status == R.string.fixed_waiting || status == R.string.connecting
+        val room = resources.configuration.run { fontScale <= 1.15f && screenWidthDp >= 360 }
+        findViewById<View>(R.id.devices).visibility = if (brief && room) View.VISIBLE else View.GONE
+        text(R.id.state).apply {
+            setText(status)
+            textSize = if (ready) 23f else if (brief) 20f else 17f
+        }
+        renderTiming()
+        text(R.id.help).apply {
+            visibility = when {
+                status == R.string.active -> View.VISIBLE
+                running || status == R.string.unsupported -> View.GONE
+                else -> View.VISIBLE
+            }
+            setText(when {
+                status == R.string.active -> R.string.active_hint
+                showResult && unavailable != null -> unavailable
+                fixed && host && timer.selected -> R.string.timer_help
+                fixed && host -> R.string.fixed_provider_help
+                fixed -> R.string.fixed_receiver_help
+                host -> R.string.provide_help
+                else -> R.string.receive_help
+            })
+        }
+    }
+
+    private fun renderCodes(running: Boolean, saved: Boolean) {
         findViewById<View>(R.id.fixed_controls).visibility = if (fixed) View.VISIBLE else View.GONE
         text(R.id.saved_status).setText(when {
             !saved -> R.string.fixed_missing
@@ -321,43 +375,14 @@ class MainActivity : Activity() {
             setText(if (saved) R.string.edit_code else R.string.set_code)
         }
         text(R.id.forget).visibility = if (saved && !running) View.VISIBLE else View.GONE
-        text(R.id.safety).setText(if (fixed) R.string.fixed_notice else R.string.safety)
-        val unavailable = if (running) null else awareError()
-        val hasDiagnostic = Link.diagnostic != null
-        val showResult = hasDiagnostic || Link.message == R.string.timer_expired || Link.message == R.string.timer_relay_lost
-        text(R.id.state).setText(if (showResult) Link.message else unavailable ?: Link.message)
-        renderDetails()
-        text(R.id.diagnostic).apply {
-            text = Link.diagnostic
-            visibility = if (hasDiagnostic) View.VISIBLE else View.GONE
-        }
-        if (running || host) dns.dismiss()
-        val summary = if (host) null else dns.summary()
-        findViewById<View>(R.id.dns_controls).visibility = if (host) View.GONE else View.VISIBLE
-        text(R.id.dns_summary).text = summary ?: getString(R.string.dns_needs_edit)
-        text(R.id.dns_edit).visibility = if (running) View.GONE else View.VISIBLE
-        toggle.isEnabled = running || (unavailable == null && (!fixed || saved) && (host || summary != null))
-        toggle.setText(when {
-            running && host && fixed -> R.string.stop_allowing
-            running -> R.string.stop
-            host && fixed -> R.string.allow
-            host -> R.string.start_provider
-            else -> R.string.start_receiver
+        text(R.id.safety).setText(when {
+            !host -> R.string.receiver_safety
+            fixed -> R.string.fixed_notice
+            else -> R.string.safety
         })
-        text(R.id.help).apply {
-            visibility = if (running) View.GONE else View.VISIBLE
-            setText(when {
-                showResult && unavailable != null -> unavailable
-                fixed && host && timer.selected -> R.string.timer_help
-                fixed && host -> R.string.fixed_provider_help
-                fixed -> R.string.fixed_receiver_help
-                host -> R.string.provide_help
-                else -> R.string.receive_help
-            })
-        }
         val showing = Link.code != null && host
         val entering = !fixed && !host && !running
-        text(R.id.key_label).visibility = if (showing || entering) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.one_time).visibility = if (showing || entering) View.VISIBLE else View.GONE
         input.visibility = if (entering) View.VISIBLE else View.GONE
         text(R.id.key).apply {
             visibility = if (showing) View.VISIBLE else View.GONE

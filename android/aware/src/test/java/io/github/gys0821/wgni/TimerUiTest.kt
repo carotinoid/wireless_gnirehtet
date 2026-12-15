@@ -216,6 +216,26 @@ class TimerUiTest {
         assertNull(shadowOf(app).nextStartedService)
     }
 
+    @Test fun presetsSetDurationWithoutChangingTheLiveDeadlineUntilApplied() {
+        val changes = mutableListOf<Int>()
+        val deadline = SystemClock.elapsedRealtime() + 60_000L
+        Link.deadlineMs = deadline
+        Link.changeTimer = { changes.add(it) }
+        Link.show(R.string.fixed_waiting, true, fixed = true)
+        for ((id, duration) in listOf(R.id.quick_15 to 15, R.id.quick_30 to 30, R.id.quick_60 to 60)) {
+            tap(id)
+            assertEquals(duration.toString(), minutes.text.toString())
+            assertTrue(activity.findViewById<View>(id).isSelected)
+            assertTrue(changes.isEmpty())
+            assertEquals(deadline, Link.deadlineMs)
+        }
+        minutes.setText("42")
+        assertFalse(activity.findViewById<View>(R.id.quick_60).isSelected)
+        ShadowAlarmManager.setCanScheduleExactAlarms(true)
+        tap(R.id.timer_apply)
+        assertEquals(listOf(42), changes)
+    }
+
     @Test fun countdownIncludesStandbyAndContinuesAcrossConnectionAndPause() {
         fun remaining(seconds: Long) = app.getString(R.string.timer_remaining, DateUtils.formatElapsedTime(seconds))
         Link.deadlineMs = SystemClock.elapsedRealtime() + 60_000
@@ -226,7 +246,8 @@ class TimerUiTest {
         main.idleFor(Duration.ofSeconds(3))
         assertEquals(remaining(57), timing.text.toString())
         Link.show(R.string.active, true, fixed = true)
-        assertTrue(timing.text.contains(remaining(57)))
+        val elapsed = app.getString(R.string.link_duration, DateUtils.formatElapsedTime(0))
+        assertEquals(listOf(remaining(57), elapsed), timing.text.lines())
         controller.pause()
         main.idleFor(Duration.ofSeconds(5))
         controller.resume()

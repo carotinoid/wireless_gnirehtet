@@ -44,7 +44,6 @@ internal data class DnsSettings(
             val values = options.all
             // Pre-0.4 installations use the original DNS. An invalid saved choice
             // must prompt for correction instead of silently choosing another resolver.
-            // 从 0.4 以前的版本升级时沿用原有 DNS。若已保存的设置无效，提示用户修正，不自动改用其他解析器。
             if (PRESET !in values && PRIMARY !in values && SECONDARY !in values) return DnsSettings()
             val preset = DnsPreset.entries.find { it.name == values[PRESET] }
                 ?: return DnsSettings(DnsPreset.CUSTOM)
@@ -59,7 +58,6 @@ internal data class DnsSettings(
         private fun normalize(value: String): String? {
             // Parse every octet as decimal before handing it to Android. Never
             // resolve user input or let a leading zero select an octal parser.
-            // 将地址交给 Android 前，按十进制解析每一段。不要对输入做域名解析，也不要因前导零而改用八进制。
             val ip = value.trim()
             if (ip.length !in 7..15) return null
             val parts = ip.split('.')

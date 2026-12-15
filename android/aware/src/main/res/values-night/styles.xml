@@ -1,0 +1,11 @@
+<resources>
+    <style name="WgniBase" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:alertDialogTheme">@style/WgniDarkDialog</item>
+    </style>
+    <style name="WgniDarkDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">@color/focus</item>
+        <item name="android:windowBackground">@drawable/panel</item>
+    </style>
+</resources>

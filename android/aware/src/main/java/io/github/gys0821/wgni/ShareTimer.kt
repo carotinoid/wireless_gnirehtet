@@ -23,7 +23,6 @@ import kotlin.concurrent.thread
 
 // One control connection per sharing session. A null deadline keeps the relay
 // running without a timer. Only the main thread changes the alarm and UI state.
-// 每次共享建立一条控制连接。截止时间为空时不计时，中继仍在运行。只有主线程可以更改闹钟和界面状态。
 internal class ShareTimer(
     private val context: Context,
     private val main: Handler,
@@ -42,7 +41,14 @@ internal class ShareTimer(
     private val alarms = requireNotNull(context.getSystemService(AlarmManager::class.java))
     private var alarm: PendingIntent? = null
     private val expire = Runnable { if (!closed && expired) onStop(R.string.timer_expired) }
-    private val timeout = Runnable { if (!closed && updating) onStop(R.string.timer_relay_lost) }
+    var failureInfo: ErrorInfo? = null
+        private set
+    private val timeout = Runnable {
+        if (!closed && updating) {
+            failureInfo = ErrorInfo(ErrorInfo.Type.TIMEOUT, null)
+            onStop(R.string.timer_relay_lost)
+        }
+    }
     private val control = Socket()
     private var closed = false
 
@@ -71,7 +77,6 @@ internal class ShareTimer(
             return false
         }
         // The handler also covers consecutive short timers when Android limits idle alarms.
-        // 连续使用短计时器时，Android 可能会限制空闲闹钟。设备唤醒时也通过主线程结束共享。
         main.postDelayed(expire, end - SystemClock.elapsedRealtime())
         return true
     }
@@ -98,6 +103,7 @@ internal class ShareTimer(
         val initial = deadlineMs ?: 0L
         thread(name = "WGNI timer", isDaemon = true) {
             var ready = false
+            var failure: ErrorInfo? = null
             try {
                 control.connect(InetSocketAddress("127.0.0.1", PORT), 1500)
                 control.soTimeout = 10_000
@@ -110,23 +116,24 @@ internal class ShareTimer(
                     }
                 }
                 // Block until a confirmation or EOF. No polling or keepalive is needed.
-                // 阻塞等待确认或连接关闭，无需轮询或发送心跳。
                 control.soTimeout = 0
                 while (true) {
                     val confirmed = input.readLong()
                     main.post { confirm(confirmed) }
                 }
-            } catch (_: Exception) {
-                // Report only the phase. The connection details and PIN stay private.
-                // 只报告出错阶段，不显示连接详情和 PIN 码。
+            } catch (error: Exception) {
+                failure = ErrorInfo.from(error)
             } finally {
                 runCatching { control.close() }
                 main.post {
-                    if (!closed) onStop(when {
-                        expired -> R.string.timer_expired
-                        ready -> R.string.timer_relay_lost
-                        else -> R.string.timer_relay_error
-                    })
+                    if (!closed) {
+                        if (!expired) failureInfo = failure
+                        onStop(when {
+                            expired -> R.string.timer_expired
+                            ready -> R.string.timer_relay_lost
+                            else -> R.string.timer_relay_error
+                        })
+                    }
                 }
             }
         }
@@ -149,7 +156,6 @@ internal class ShareTimer(
     }
 
     // The old alarm stays armed until Termux confirms the replacement.
-    // 在 Termux 确认更改之前保留原来的闹钟。
     private fun confirm(confirmed: Long) {
         if (closed) return
         if (expired) return onStop(R.string.timer_expired)

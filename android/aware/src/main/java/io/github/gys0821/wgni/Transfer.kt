@@ -14,7 +14,6 @@ import java.util.concurrent.Executors
 
 // The upstream protocol starts with a 4-byte relay ID, then bare IPv4 packets.
 // Validate lengths before forwarding a peer's stream to the local relay.
-// 上游协议先传输 4 字节的中继 ID，随后直接传输 IPv4 包。将对端的数据流转发给本地中继前，先验证包长。
 internal object Frames {
     private fun byte(b: Byte) = b.toInt() and 255
     private fun length(buf: ByteArray) = byte(buf[2]) * 256 + byte(buf[3])
@@ -29,8 +28,6 @@ internal object Frames {
 
     // Private and CGNAT (Tailscale) destinations are forwarded on every port, so
     // the paired peer can reach whatever A's relay can reach, including A's VPN.
-    // 私网和 CGNAT（如 Tailscale）地址的所有端口均可转发。
-    // 配对设备可访问 A 的中继能访问的所有目标，包括 A 的 VPN。
     fun allowed(buf: ByteArray, size: Int): Boolean {
         if (size !in 20..buf.size || size != length(buf) || byte(buf[0]) != 0x45) return false
         if (byte(buf[6]) and 0x3f != 0 || byte(buf[7]) != 0) return false
@@ -42,21 +39,31 @@ internal object Frames {
         return allowedDestination(byte(buf[16]), byte(buf[17]), byte(buf[18]), byte(buf[19]))
     }
 
-    fun matchesAddress(packet: ByteArray, offset: Int, addresses: List<ByteArray>) =
-        addresses.any { addr -> addr.size == 4 && addr.indices.all { packet[offset + it] == addr[it] } }
-
     // 10.0.0.2 is B's TUN address. gnirehtet maps 10.0.2.2 to A's loopback.
-    // 10.0.0.2 是 B 的 TUN 地址。gnirehtet 将 10.0.2.2 映射到 A 的回环地址。
     fun allowedDestination(a: Int, b: Int, c: Int, d: Int) =
         a in 1..223 && a != 127 && !(a == 169 && b == 254) &&
             !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
 }
 
 // WG01, only on enhanced Aware links
-// WG01 仅用于增强型 Aware 链路。
 private const val WINDOW_HELLO = 0x57473031
 private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
+
+// One transfer attempt. Byte counts include only complete IPv4 frames on the
+// peer socket, excluding the handshake and control signals.
+internal data class TrafficSample(
+    val sent: Long = 0,
+    val received: Long = 0,
+    val filtered: Long = 0,
+    val dropped: Long = 0,
+    val peerAgeMs: Long? = null,
+    val dataAgeMs: Long? = null,
+    val pings: Int = 0,
+    val pongs: Int = 0,
+    val tcpAttempts: Int = 0,
+    val writeMs: Long = 0
+)
 
 internal class Transfer(
     private val protect: (Socket) -> Boolean,
@@ -67,7 +74,8 @@ internal class Transfer(
     private val enhanced: Boolean = false,
     private val window: Long? = null,
     private val accepted: (Long) -> Unit = {},
-    private val tunnel: TunnelSession? = null
+    private val tunnel: TunnelSession? = null,
+    private val checkQuality: () -> Unit = {}
 ) : Closeable {
     private val workers = Executors.newFixedThreadPool(2)
     private val resources = mutableListOf<Closeable>()
@@ -75,6 +83,28 @@ internal class Transfer(
     private val attempt = vpn.attempt()
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
+
+    // Each field has a single writer. The UI can sample without acquiring any
+    // socket or TUN locks, even if a packet has been blocked for several seconds.
+    @Volatile private var sent = 0L
+    @Volatile private var received = 0L
+    @Volatile private var filtered = 0L
+    @Volatile private var dropped = 0L
+    @Volatile private var tcpAttempts = 0
+    @Volatile private var lastData = Long.MIN_VALUE
+    @Volatile private var writingSince = Long.MIN_VALUE
+    private var nextDropNotice = Long.MIN_VALUE
+    private fun nowMs() = System.nanoTime() / 1_000_000L
+
+    fun sample(): TrafficSample {
+        val peer = wire
+        val now = nowMs()
+        fun age(start: Long) = if (start == Long.MIN_VALUE) null else (now - start).coerceAtLeast(0)
+        return TrafficSample(
+            sent, received, filtered, dropped, peer?.lastResponseMs(), age(lastData),
+            peer?.pings ?: 0, peer?.pongs ?: 0, tcpAttempts, age(writingSince) ?: 0L
+        )
+    }
 
     fun lastResponseMs(): Long? = wire?.lastResponseMs()
 
@@ -86,7 +116,6 @@ internal class Transfer(
 
     // Socket closure, heartbeat expiry and a blocked writer can race. Report
     // just the first cause and suppress errors after a deliberate stop.
-    // 套接字关闭、心跳超时和写入阻塞可能同时发生。仅报告首个原因，主动停止后忽略后续错误。
     @Synchronized private fun fail(fault: Fault, error: Exception? = null) {
         if (ended) return
         ended = true
@@ -121,14 +150,13 @@ internal class Transfer(
 
     // The relay ID and window handshake are unbuffered. Only after both are
     // complete may heartbeat/control bytes appear between whole IPv4 packets.
-    // 中继 ID 传输和连接许可握手都不使用缓冲。两者完成后，才能在完整的 IPv4 包之间插入心跳或控制字节。
     @Synchronized private fun startWire(socket: Socket) {
         if (ended) throw IOException("Closed")
         if (!enhanced) return
-        val peer = PeerWire(socket, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) })
+        val peer = PeerWire(socket, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) },
+            onLate = checkQuality)
         wire = peer
         // PeerWire owns closure, including a pending STOP.
-        // 由 PeerWire 负责关闭套接字，包括处理待发送的 STOP。
         resources.remove(socket)
         peer.start()
     }
@@ -143,19 +171,30 @@ internal class Transfer(
         val output = DataOutputStream(socket.getOutputStream())
 
         fun write(packet: ByteArray, size: Int) {
-            wire?.write(packet, size) ?: output.write(packet, 0, size)
+            writingSince = nowMs()
+            try {
+                val peer = wire
+                if (peer == null) output.write(packet, 0, size)
+                else if (!peer.write(packet, size)) return
+                sent += size
+            } finally {
+                writingSince = Long.MIN_VALUE
+            }
         }
 
         fun read(packet: ByteArray): Int {
             val size = wire?.read(packet) ?: Frames.read(input, packet)
             if (size < 0) fail(Fault.REMOTE_STOP)
+            else {
+                lastData = nowMs()
+                received += size
+            }
             return size
         }
     }
 
     // Each direction has its own state so failures on simultaneous reads and
     // writes are attributed to the operation that actually failed.
-    // 两个传输方向分别维护状态，以便在并发读写时准确定位失败的操作。
     private class Io(var step: Fault)
 
     @Synchronized private fun runIo(initial: Fault, block: Io.() -> Unit) {
@@ -177,7 +216,6 @@ internal class Transfer(
         }
         runIo(Fault.LISTEN) {
             // Listen only on this Aware link's scoped address. Never open a LAN listener.
-            // 仅监听这条 Aware 链路上带作用域的地址，不在局域网上监听。
             val server = track(ServerSocket())
             server.reuseAddress = true
             server.bind(InetSocketAddress(local, DATA_PORT), 1)
@@ -193,14 +231,11 @@ internal class Transfer(
 
     internal fun connect(endpoint: InetSocketAddress, bind: (Socket) -> Unit) = runIo(Fault.NETWORK_BIND) {
         // Both network callbacks can arrive before A has opened its socket.
-        // 在 A 打开套接字前，两个网络回调就可能都已到达。
         for (retry in 1..15) {
             step = Fault.NETWORK_BIND
             val socket = track(Socket())
             // Android creates a Socket's native descriptor lazily. Network.bindSocket
             // initializes it; VpnService.protect(Socket) only reads the existing fd.
-            // Android 按需创建 Socket 的原生文件描述符。
-            // Network.bindSocket 负责初始化，VpnService.protect(Socket) 只读取已有的描述符。
             bind(socket)
             step = Fault.VPN_PROTECT
             if (!protect(socket)) {
@@ -209,6 +244,7 @@ internal class Transfer(
                 return@runIo
             }
             step = Fault.TCP_CONNECT
+            tcpAttempts = retry
             try {
                 socket.connect(endpoint, 1500)
             } catch (e: IOException) {
@@ -269,7 +305,7 @@ internal class Transfer(
             if (Frames.allowed(buf, n)) {
                 step = Fault.RELAY_WRITE
                 out.write(buf, 0, n)
-            }
+            } else filtered++
         }
     }
 
@@ -282,7 +318,6 @@ internal class Transfer(
             val offered = peer.input.readLong()
             if (window != null && window != offered) {
                 // No ACK: A cannot start its relay or mark the link active.
-                // 不发送 ACK，A 就无法启动中继传输或将链路标记为已连接。
                 socket.close()
                 fail(Fault.WINDOW_CHANGED)
                 return
@@ -291,20 +326,20 @@ internal class Transfer(
             offered
         } else null
         // Unmodified gnirehtet client ID.
-        // gnirehtet 原始客户端 ID。
         peer.input.readInt()
         socket.soTimeout = 0
         startWire(socket)
         step = Fault.VPN_START
         attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
-            if (!ended && Frames.allowed(packet, size)) {
+            if (ended) return@attach
+            if (Frames.allowed(packet, size)) {
                 try {
                     dnsMonitor?.observe(packet, size, reply = false)
                     peer.write(packet, size)
                 } catch (e: Exception) {
                     fail(Fault.PEER_WRITE, e)
                 }
-            }
+            } else filtered++
         }
         activate(id)
         val buf = ByteArray(65535)
@@ -313,8 +348,16 @@ internal class Transfer(
             val n = peer.read(buf)
             if (ended) return
             step = Fault.VPN_WRITE
-            dnsMonitor?.observe(buf, n, reply = true)
-            attempt.write(buf, n)
+            if (attempt.write(buf, n)) {
+                dnsMonitor?.observe(buf, n, reply = true)
+            } else {
+                dropped++
+                val now = nowMs()
+                if (now >= nextDropNotice) {
+                    nextDropNotice = now + 5_000
+                    checkQuality()
+                }
+            }
         }
     }
 }

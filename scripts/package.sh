@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 # Linux x86_64 with Android SDK, NDK and the Rust aarch64-linux-android target.
-# 在 Linux x86_64 上安装 Android SDK、NDK 和 Rust 的 aarch64-linux-android 编译目标。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)

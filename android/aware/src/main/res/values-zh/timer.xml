@@ -1,7 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="timer_managed" tools:ignore="TypographyDashes">使用带 --timer 参数的 Termux 中继</string>
+    <string name="timer_managed" tools:ignore="TypographyDashes">使用 --timer 中继</string>
     <string name="timer_label">共享计时器</string>
-    <string name="timer_help">等待 B 连接的时间也计算在内。共享期间可调整或关闭计时器。倒计时结束或点按“停止允许连接”时，共享和 Termux 中继会同时停止。</string>
+    <string name="timer_help">待机也计入时长。共享期间可调整或关闭计时器。</string>
     <string name="timer_duration">时长（分钟）</string>
     <string name="timer_range">1–1440 分钟</string>
     <string name="timer_setup">请先停止之前的中继。首次使用时，运行 <tt>pkg install python</tt> 安装 Python。每次共享前运行以下命令。首次运行时，在 Termux 中设置 PIN 码，然后在下方输入，应用会将它保存在 A 上。</string>
@@ -16,7 +16,7 @@
     <string name="timer_alarm_settings">打开设置</string>
     <string name="timer_alarm_unavailable">请先在 Android 设置中允许 WGNI 设置闹钟和提醒，再启动计时器。</string>
     <string name="timer_remaining">共享剩余时间 %1$s</string>
-    <string name="timer_edit_hint">应用新时长后将从现在开始重新计时。关闭计时器可继续共享，不限时长。</string>
+    <string name="timer_edit_hint">新时长从现在开始计算。关闭计时器即可不限时共享。</string>
     <string name="timer_off">计时器已关闭。可手动结束共享或随时启动计时器。</string>
     <string name="timer_updating">正在等待 Termux 确认更改…</string>
     <string name="timer_start">启动计时器</string>

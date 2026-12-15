@@ -11,11 +11,11 @@ import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 
 // poll() waits briefly. Both packet operations are nonblocking.
-// poll() 会短暂等待。数据包的读写均为非阻塞操作。
 internal interface TunDevice : Closeable {
     fun poll(): Boolean
     fun read(packet: ByteArray): Int
-    fun write(packet: ByteArray, size: Int)
+    // False indicates a packet discarded because the nonblocking queue was full.
+    fun write(packet: ByteArray, size: Int): Boolean
 }
 
 internal class AndroidTun(private val tun: ParcelFileDescriptor) : TunDevice {
@@ -45,13 +45,14 @@ internal class AndroidTun(private val tun: ParcelFileDescriptor) : TunDevice {
         }
     }
 
-    override fun write(packet: ByteArray, size: Int) {
+    override fun write(packet: ByteArray, size: Int): Boolean {
         try {
             if (Os.write(fd, packet, 0, size) != size) throw IOException("Partial VPN packet")
+            return true
         } catch (e: ErrnoException) {
             // Drop a full packet if the TUN queue is full. Never split it.
-            // TUN 队列已满时丢弃整个数据包，不拆包。
             if (e.errno != OsConstants.EAGAIN) throw e
+            return false
         }
     }
 
@@ -60,7 +61,6 @@ internal class AndroidTun(private val tun: ParcelFileDescriptor) : TunDevice {
 
 // B owns one VPN for the whole user session. Each peer connection gets a
 // short-lived handle. Closing a stale handle cannot detach a later connection.
-// B 在整个用户会话中使用同一个 VPN。每次连接都分配一个短期句柄，关闭旧句柄不会断开后续连接。
 internal class TunnelSession(private val failure: (Fault, Exception?) -> Unit) : Closeable {
     private val state = Any()
     private val opening = Any()
@@ -82,7 +82,6 @@ internal class TunnelSession(private val failure: (Fault, Exception?) -> Unit) :
 
         // Only worker threads wait for a competing establish() or the reader.
         // A user stop can invalidate this handle during either operation.
-        // 只有工作线程会等待并发的 establish() 调用或读取线程。用户在任一过程中停止连接都会使该句柄失效。
         fun attach(open: () -> TunDevice?, send: (ByteArray, Int) -> Unit) = synchronized(opening) {
             val first = synchronized(state) {
                 checkCurrent()
@@ -137,7 +136,6 @@ internal class TunnelSession(private val failure: (Fault, Exception?) -> Unit) :
                     } else {
                         // Drain any backlog before switching peers. Bound the
                         // drain so a continuously busy app cannot starve recovery.
-                        // 切换对端前清理积压的数据包。限制清理数量，避免应用持续发送数据导致连接无法恢复。
                         if (size == 0 || ++dropped >= 1024) {
                             flush = null
                             dropped = 0
@@ -148,7 +146,6 @@ internal class TunnelSession(private val failure: (Fault, Exception?) -> Unit) :
                 }
                 // Disconnected reads are discarded. Socket writes must never
                 // block disconnect(), and can only target the original peer.
-                // 断开期间丢弃读到的数据包。套接字写入只能发往原对端，且不得阻塞 disconnect()。
                 if (size > 0) send?.invoke(packet, size)
             }
         } catch (e: Exception) {

@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Build the pinned, unmodified gnirehtet relay for 64-bit ARM Termux on Linux x86_64.
-# 在 Linux x86_64 上为 64 位 ARM 版 Termux 构建指定版本的原版 gnirehtet 中继程序。
 set -euo pipefail
-out=${1:?output directory required / 请指定输出目录}
+out=${1:?output directory required}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 work=$(mktemp -d)
@@ -14,7 +13,7 @@ export CARGO_TARGET_DIR="$work/target"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
 test -x "$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER" || {
-    echo 'Set ANDROID_NDK_HOME to an Android NDK for Linux x86_64. / 请将 ANDROID_NDK_HOME 设为 Linux x86_64 版 Android NDK 的路径。' >&2
+    echo 'Set ANDROID_NDK_HOME to an Android NDK for Linux x86_64.' >&2
     exit 1
 }
 git clone -q --branch v2.5.1 --single-branch --depth=1 https://github.com/Genymobile/gnirehtet.git source
@@ -39,7 +38,7 @@ with open(sys.argv[1], "w", encoding="utf-8") as notice:
         folder = Path(dep["manifest_path"]).parent
         licenses = sorted(folder.glob("LICENSE*"))
         if not licenses:
-            sys.exit(f"Missing license / 缺少许可证 · {dep['name']}")
+            sys.exit(f"Missing license · {dep['name']}")
         for path in licenses:
             print(path.read_text(), file=notice)
 PY

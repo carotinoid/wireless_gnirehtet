@@ -1,0 +1,160 @@
+package io.github.gys0821.wgni
+
+import android.content.Context
+import android.text.format.DateUtils
+import android.text.format.Formatter
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+// Render the same typed evidence in history, the live view and the text export.
+internal class LogText(private val context: Context) {
+    private fun text(id: Int, vararg values: Any) = context.getString(id, *values)
+    private val clock = DateTimeFormatter.ofPattern("HH:mm:ss", context.resources.configuration.locales[0])
+    private fun local(time: Long) = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault())
+
+    fun time(entry: ConnectionLog.Entry): String = local(entry.time).format(clock)
+
+    fun title(entry: ConnectionLog.Entry): String = when (entry.event) {
+        LogEvent.TIMER_SET -> {
+            val end = local(entry.value)
+            val date = if (end.toLocalDate() == local(entry.time).toLocalDate()) "" else "${end.toLocalDate()} "
+            text(entry.event.title, date + end.format(clock))
+        }
+        LogEvent.RETRY, LogEvent.RETURN, LogEvent.RECONNECTING -> text(entry.event.title, entry.value)
+        else -> text(entry.event.title)
+    }
+
+    fun metadata(entry: ConnectionLog.Entry): String {
+        val mode = text(R.string.session_mode,
+            text(if (entry.host) R.string.provider else R.string.receiver),
+            text(if (entry.fixed) R.string.fixed else R.string.once))
+        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), mode)
+        return if (entry.session > 0) "$label  ·  ${text(R.string.log_session, entry.session)}" else label
+    }
+
+    fun reason(entry: ConnectionLog.Entry): String? {
+        val snapshot = entry.snapshot
+        if (snapshot?.probe != null) return text(R.string.diag_probe, text(snapshot.probe.title), snapshot.probeMs ?: 0L)
+        return entry.reason?.let { text(it) }
+    }
+
+    fun code(entry: ConnectionLog.Entry) = listOfNotNull(entry.fault?.name, entry.snapshot?.error?.label())
+        .joinToString(" · ").ifEmpty { null }
+
+    fun isIssue(entry: ConnectionLog.Entry) = entry.fault != Fault.REMOTE_STOP &&
+        entry.event.issue
+
+    fun issueTitle(entry: ConnectionLog.Entry): String = when (entry.fault) {
+        Fault.DATA_LOST -> text(R.string.log_aware_failure)
+        Fault.HEARTBEAT -> text(R.string.log_peer_timeout)
+        Fault.PEER_READ, Fault.PEER_WRITE -> text(R.string.log_peer_failure)
+        Fault.RELAY_CONNECT, Fault.RELAY_ID, Fault.RELAY_READ, Fault.RELAY_WRITE -> text(R.string.log_relay_failure)
+        Fault.VPN_START, Fault.VPN_ROUTE, Fault.VPN_READ, Fault.VPN_WRITE, Fault.VPN_PROTECT -> text(R.string.log_vpn_failure)
+        else -> title(entry)
+    }
+
+    fun hint(entry: ConnectionLog.Entry): String? {
+        val data = entry.snapshot
+        val id = when {
+            entry.event == LogEvent.UNFINISHED -> R.string.hint_unfinished
+            entry.event == LogEvent.SERVICE_ENDED -> R.string.hint_service
+            entry.event == LogEvent.DNS_SLOW -> R.string.hint_dns
+            entry.event == LogEvent.DNS_ERROR -> R.string.hint_dns_error
+            entry.event == LogEvent.VPN_DROP -> R.string.hint_drop
+            entry.event == LogEvent.DATA_STALL -> R.string.hint_stall
+            entry.event == LogEvent.PROBE_FAILED -> R.string.hint_probe
+            entry.event == LogEvent.ROUTE_CHANGED -> R.string.hint_route
+            entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 -> R.string.hint_write
+            entry.event == LogEvent.PEER_SLOW || entry.fault == Fault.HEARTBEAT -> R.string.hint_missed
+            data?.error?.errno == ErrorInfo.Errno.ECONNREFUSED -> R.string.hint_refused
+            data?.error?.errno == ErrorInfo.Errno.ECONNRESET -> R.string.hint_reset
+            data?.error?.errno == ErrorInfo.Errno.ETIMEDOUT || data?.error?.type == ErrorInfo.Type.TIMEOUT ->
+                R.string.hint_timeout
+            else -> return null
+        }
+        return text(id)
+    }
+
+    private fun channel(mhz: Int): String {
+        val band = when (mhz) {
+            in 2400..2499 -> "2.4"
+            in 4900..5924 -> "5"
+            in 5925..7125 -> "6"
+            else -> return text(R.string.link_mhz, mhz)
+        }
+        return text(R.string.link_channel, band, mhz)
+    }
+
+    private fun enabled(value: Boolean) = text(if (value) R.string.diag_on else R.string.diag_off)
+
+    fun overview(s: Snapshot): String = buildList {
+        s.elapsedMs?.let {
+            val duration = DateUtils.formatElapsedTime(it / 1000)
+            val age = s.traffic?.peerAgeMs
+            add(if (age == null) text(R.string.link_duration, duration) else text(R.string.link_response, duration, age / 1000))
+        }
+        s.traffic?.let {
+            add(it.dataAgeMs?.let { age -> text(R.string.diag_data_age, age / 1000) } ?: text(R.string.diag_no_data))
+        }
+        s.rate?.let {
+            add(text(R.string.diag_rate, Formatter.formatShortFileSize(context, it.sent),
+                Formatter.formatShortFileSize(context, it.received)))
+        }
+    }.joinToString("\n")
+
+    fun readings(s: Snapshot, host: Boolean, live: Boolean = false): String = buildList {
+        val stage = when (s.stage) {
+            Stage.PREPARE -> R.string.stage_prepare
+            Stage.DISCOVERY -> R.string.stage_discovery
+            Stage.REPLY -> R.string.stage_reply
+            Stage.PATH -> R.string.stage_path
+            Stage.TRANSFER -> R.string.stage_transfer
+            Stage.ACTIVE -> R.string.stage_active
+            Stage.WAITING -> R.string.stage_waiting
+        }
+        if (!live || s.stage != Stage.ACTIVE) add(text(R.string.diag_stage, text(stage)))
+        if (!live) overview(s).takeIf { it.isNotEmpty() }?.let { add(it) }
+        s.route?.let {
+            val route = when (it) {
+                Route.NONE -> R.string.route_none
+                Route.WIFI -> R.string.route_wifi
+                Route.VPN -> R.string.route_vpn
+                Route.OTHER -> R.string.route_other
+                Route.CELLULAR_UNVALIDATED -> R.string.route_unvalidated
+                Route.CELLULAR -> R.string.route_cellular
+            }
+            add(text(R.string.diag_route, text(route)))
+        }
+        if (s.channels.isNotEmpty()) add(text(R.string.link_frequency, s.channels.joinToString(", ", transform = ::channel)))
+        add(text(R.string.diag_power, text(if (s.interactive) R.string.diag_awake else R.string.diag_asleep),
+            enabled(s.saving), enabled(s.idle)))
+        if (s.replyTimeouts > 0) add(text(R.string.diag_timeouts, s.replyTimeouts))
+        s.traffic?.let {
+            add("")
+            add(text(R.string.diag_traffic, Formatter.formatShortFileSize(context, it.sent),
+                Formatter.formatShortFileSize(context, it.received)))
+            if (host) add(text(R.string.diag_filtered, it.filtered))
+            else add(text(R.string.diag_drops, it.dropped, it.filtered))
+            if (it.peerAgeMs != null) add(text(R.string.diag_heartbeat, it.pings, it.pongs))
+            if (it.writeMs > 0) add(text(R.string.diag_write, it.writeMs))
+            if (it.tcpAttempts > 0) add(text(R.string.diag_connects, it.tcpAttempts))
+        }
+        s.dns?.let {
+            add("")
+            add(text(R.string.diag_dns, it.pending, it.slow, it.errors))
+            it.lastMs?.let { ms -> add(text(R.string.diag_dns_time, ms)) }
+            it.lastError?.let { code -> add(text(R.string.diag_dns_error, code)) }
+        }
+    }.joinToString("\n")
+
+    fun details(entry: ConnectionLog.Entry) = listOfNotNull(
+        "${time(entry)}  ·  ${metadata(entry)}", reason(entry), code(entry), hint(entry),
+        entry.snapshot?.let { readings(it, entry.host) }
+    ).joinToString("\n\n")
+
+    fun export(items: List<ConnectionLog.Entry>) = items.joinToString("\n\n", postfix = "\n") { entry ->
+        val stamp = local(entry.time).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        "$stamp  ${entry.event.name}  ${title(entry)}\n${details(entry)}"
+    }
+}

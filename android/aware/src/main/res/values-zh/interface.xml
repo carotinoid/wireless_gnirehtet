@@ -1,0 +1,15 @@
+<resources>
+    <string name="settings">设置</string>
+    <string name="back">返回</string>
+    <string name="language">语言</string>
+    <string name="language_system">跟随系统</string>
+    <string name="device_role">本机角色</string>
+    <string name="code_mode">配对方式</string>
+    <string name="receiver_dns">接收端 DNS</string>
+    <string name="dns_idle">在 B 下次连接 VPN 时生效。</string>
+    <string name="dns_locked">请先结束当前会话再更改 DNS 设置。</string>
+    <string name="quick_minutes">%1$d 分钟</string>
+    <string name="about_version">版本 %1$s</string>
+    <string name="receiver_safety">请只连接可信的提供端。B 的流量将通过 A 转发。</string>
+    <string name="session_mode">%1$s  /  %2$s</string>
+</resources>

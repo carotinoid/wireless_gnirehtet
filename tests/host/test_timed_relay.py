@@ -1,6 +1,4 @@
-"""Exercise the timed Termux launcher with a real Linux relay.
-使用真实的 Linux 中继程序测试 Termux 定时启动脚本。
-"""
+"""Exercise the timed Termux launcher with a real Linux relay."""
 
 import hashlib
 import hmac
@@ -26,7 +24,7 @@ def now_ms():
 
 @unittest.skipUnless(
     os.environ.get("GNIREHTET_LINUX"),
-    "Set GNIREHTET_LINUX or run tests/host/run.sh / 请设置 GNIREHTET_LINUX 或运行 tests/host/run.sh",
+    "Set GNIREHTET_LINUX or run tests/host/run.sh",
 )
 class TimedRelayTest(unittest.TestCase):
     def setUp(self):
@@ -86,9 +84,10 @@ class TimedRelayTest(unittest.TestCase):
             output += chunk
             if b"Waiting for WGNI Aware" in output:
                 self.assertIn(b"gnirehtet: OK", output)
+                self.assertNotRegex(output.decode(), r"[\u3400-\u9fff]")
                 self.assertNotIn(self.pin.encode(), output)
                 return
-        self.fail("Relay did not start / 中继未能启动")
+        self.fail("Relay did not start")
 
     def stop(self):
         if self.process.poll() is None:
@@ -143,6 +142,38 @@ class TimedRelayTest(unittest.TestCase):
         self.assert_closed(RELAY)
         self.assert_closed(CONTROL)
 
+    def test_english_launcher_output_with_localized_environment(self):
+        self.env.update(LC_ALL="C.UTF-8", LANGUAGE="zh_CN:zh")
+        # Check the locale even on hosts without translation catalogs.
+        (self.home / "getprop").write_text(
+            '#!/bin/sh\n[ "$LC_ALL" = C ] && [ "$LANGUAGE" = C ] || exit 1\necho 35\n'
+        )
+        pin = self.set_pin(self.pin, self.pin)
+        self.assertEqual(pin.returncode, 0, pin.stderr)
+        self.assertEqual(pin.stdout.splitlines(), [b"gnirehtet: OK", b"Relay PIN saved."])
+        self.assertFalse(pin.stderr)
+        self.start()
+        with self.connect(0):
+            self.assertTrue(select.select([self.process.stdout], [], [], 4)[0])
+            self.assertEqual(
+                self.process.stdout.readline(), b"Relay running. Press Ctrl+C to stop.\n"
+            )
+        self.assert_stopped()
+
+        # Exit immediately after launching the regular relay.
+        arm = self.home / "arm64"
+        relay = arm / "gnirehtet"
+        relay.write_text("#!/bin/sh\nexit 0\n")
+        digest = hashlib.sha256(relay.read_bytes()).hexdigest()
+        (arm / "SHA256SUMS").write_text(f"{digest}  gnirehtet\n")
+        normal = subprocess.run(
+            ["bash", "relay.sh"], cwd=self.home, env=self.env, capture_output=True, timeout=4,
+        )
+        self.assertEqual(normal.returncode, 0, normal.stderr)
+        self.assertIn(b"Starting relay.", normal.stdout)
+        self.assertNotRegex(normal.stdout.decode(), r"[\u3400-\u9fff]")
+        self.assertFalse(normal.stderr)
+
     def test_requires_valid_pin_and_deadline_then_stops_on_eof(self):
         self.start()
         wrong = f"{(int(self.pin) + 1) % 100_000_000:08d}"
@@ -162,7 +193,6 @@ class TimedRelayTest(unittest.TestCase):
 
     def shorten_minimum(self):
         # Shorten the minimum only in the temporary copy. Keep the real clock.
-        # 仅在临时副本中缩短最短时长，保留真实时钟。
         script = self.home / "timed_relay.py"
         script.rename(self.home / "companion.py")
         script.write_text(

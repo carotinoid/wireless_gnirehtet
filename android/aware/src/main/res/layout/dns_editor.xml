@@ -2,23 +2,34 @@
     android:layout_width="match_parent" android:layout_height="wrap_content"
     android:importantForAutofill="noExcludeDescendants">
     <LinearLayout android:orientation="vertical" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:paddingHorizontal="24dp" android:paddingVertical="12dp">
+        android:layout_height="wrap_content" android:paddingHorizontal="20dp" android:paddingVertical="12dp">
         <TextView style="@style/Body" android:text="@string/dns_help"/>
-        <Spinner android:id="@+id/dns_preset" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:minHeight="48dp" android:layout_marginTop="8dp"/>
+        <RadioGroup android:id="@+id/dns_preset" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginVertical="8dp">
+            <RadioButton android:id="@+id/preset_default" style="@style/Option" android:text="@string/dns_default"
+                android:minHeight="48dp" android:layout_marginTop="6dp"/>
+            <RadioButton android:id="@+id/preset_google" style="@style/Option" android:text="@string/dns_google"
+                android:minHeight="48dp" android:layout_marginTop="6dp"/>
+            <RadioButton android:id="@+id/preset_cloudflare" style="@style/Option" android:text="@string/dns_cloudflare"
+                android:minHeight="48dp" android:layout_marginTop="6dp"/>
+            <RadioButton android:id="@+id/preset_quad9" style="@style/Option" android:text="@string/dns_quad9"
+                android:minHeight="48dp" android:layout_marginTop="6dp"/>
+            <RadioButton android:id="@+id/preset_adguard" style="@style/Option" android:text="@string/dns_adguard"
+                android:minHeight="48dp" android:layout_marginTop="6dp"/>
+            <RadioButton android:id="@+id/preset_custom" style="@style/Option" android:text="@string/dns_custom"
+                android:minHeight="48dp" android:layout_marginTop="6dp"/>
+        </RadioGroup>
         <TextView android:id="@+id/dns_preview" style="@style/Body" android:accessibilityLiveRegion="polite"/>
         <LinearLayout android:id="@+id/dns_custom" android:visibility="gone"
             android:orientation="vertical" android:layout_width="match_parent" android:layout_height="wrap_content">
             <TextView style="@style/Body" android:text="@string/dns_custom_help"/>
             <TextView style="@style/Label" android:text="@string/dns_primary" android:layout_marginTop="12dp"
                 android:labelFor="@id/dns_primary"/>
-            <EditText android:id="@+id/dns_primary" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:minHeight="48dp" android:singleLine="true"
+            <EditText android:id="@+id/dns_primary" style="@style/Input"
                 android:inputType="textUri|textNoSuggestions" android:imeOptions="actionNext"/>
             <TextView style="@style/Label" android:text="@string/dns_secondary" android:layout_marginTop="8dp"
                 android:labelFor="@id/dns_secondary"/>
-            <EditText android:id="@+id/dns_secondary" android:layout_width="match_parent"
-                android:layout_height="wrap_content" android:minHeight="48dp" android:singleLine="true"
+            <EditText android:id="@+id/dns_secondary" style="@style/Input"
                 android:inputType="textUri|textNoSuggestions" android:imeOptions="actionDone"/>
         </LinearLayout>
     </LinearLayout>

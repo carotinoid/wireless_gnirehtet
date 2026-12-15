@@ -18,7 +18,6 @@ import org.junit.Test
 
 class PeerWireTest {
     // Advance directly to the wake-up time. The watchdog never uses wall time in these tests.
-    // 直接将时间推进到唤醒时刻。这些测试中的看门狗不读取系统时钟。
     private class Timer : ScheduledThreadPoolExecutor(1) {
         var now = 0L
         private val checks = PriorityQueue<Pair<Long, Runnable>>(compareBy { it.first })
@@ -53,7 +52,8 @@ class PeerWireTest {
         override fun getInputStream(): InputStream = input
         override fun getOutputStream(): OutputStream = output
         override fun close() = closed.countDown()
-        fun wire() = PeerWire(this, { events.add("timeout") }, { events.add("error") }, { timer.now }, timer)
+        fun wire(onLate: () -> Unit = {}) =
+            PeerWire(this, { events.add("timeout") }, { events.add("error") }, { timer.now }, timer, onLate)
         fun expect(vararg bytes: Byte) = assertArrayEquals(bytes, sent.poll(3, SECONDS))
     }
 
@@ -65,7 +65,6 @@ class PeerWireTest {
         this[24] = ((n - 20) ushr 8).toByte()
         this[25] = (n - 20).toByte()
         // Control values inside ordinary payload/header fields must be preserved.
-        // 包头或载荷中与控制信号同值的字节必须原样保留。
         this[16] = 1
         this[17] = 2
         this[18] = 3
@@ -156,13 +155,40 @@ class PeerWireTest {
                 assertTrue(peer.events.isEmpty())
             }
             // PONG is consumed. The following EOF comes from the test stream.
-            // PONG 已处理，随后的 EOF 来自测试流。
             assertThrows(EOFException::class.java) { wire.read(ByteArray(40)) }
             assertEquals(0L, wire.lastResponseMs())
             peer.timer.advance(10_000)
             assertTrue(peer.events.isEmpty())
             peer.timer.advance(10_000)
             peer.expect(1)
+        }
+    }
+
+    @Test fun lateNotificationIsPerQuietSpellAndCountersMeasureActualControls() {
+        val packet = packet()
+        val peer = Peer(byteArrayOf(2) + packet)
+        var warnings = 0
+        peer.wire { warnings++ }.use { wire ->
+            wire.start()
+            peer.timer.advance(20_000)
+            peer.expect(1)
+            assertEquals(0, warnings)
+            repeat(2) {
+                peer.timer.advance(10_000)
+                peer.expect(1)
+                assertEquals(1, warnings)
+            }
+            // Serialize with the writer so the last PING has completed.
+            wire.write(packet, packet.size)
+            assertArrayEquals(packet, peer.sent.poll(3, SECONDS))
+            assertEquals(3, wire.pings)
+            assertEquals(0, wire.pongs)
+            wire.read(ByteArray(40))
+            assertEquals(1, wire.pongs)
+            peer.timer.advance(20_000)
+            peer.expect(1)
+            peer.timer.advance(10_000)
+            assertEquals(2, warnings)
         }
     }
 
@@ -218,6 +244,8 @@ class PeerWireTest {
                     } else {
                         repeat(3) { peer.timer.advance(10_000) }
                         assertEquals("timeout", peer.events.poll())
+                        assertEquals(0, wire.pings)
+                        assertEquals(0, wire.pongs)
                     }
                     write.get(3, SECONDS)
                     assertTrue(peer.closed.await(3, SECONDS))

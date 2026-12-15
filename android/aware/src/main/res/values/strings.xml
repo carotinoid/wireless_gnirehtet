@@ -1,11 +1,10 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
-    <string name="brand">WGNI   /   Wi-Fi Aware</string>
     <string name="title">Connect devices directly</string>
     <string name="intro">Turn on Wi-Fi on both devices. WGNI finds the other device without a hotspot. You can skip the Wi-Fi network list.</string>
     <string name="provider">A · Provider</string>
     <string name="receiver">B · Receiver</string>
-    <string name="provide_help">Turn on mobile data and run the relay in Termux. Tap Start sharing to get a code for B.</string>
+    <string name="provide_help">Turn on Wi-Fi and mobile data. Run the relay in Termux, then start sharing to get a code for B.</string>
     <string name="receive_help">Enter the code shown on A, then approve the VPN connection. Spaces are optional.</string>
     <string name="start_provider">Start sharing</string>
     <string name="start_receiver">Connect</string>
@@ -13,7 +12,7 @@
     <string name="key_label">One-time code</string>
     <string name="enter_key">16-character code</string>
     <string name="invalid_key">Check the 16 letters and digits shown on A.</string>
-    <string name="safety">Enter the code only on the device you want to connect. When finished, disconnect in the app and press Ctrl+C in Termux on A.</string>
+    <string name="safety">Enter the code only on B. When done, disconnect and press Ctrl+C in Termux on A.</string>
     <string name="idle">Ready to connect</string>
     <string name="permission">Allow access to nearby devices. On Android 11 and 12, grant precise location access and turn on Location.</string>
     <string name="vpn_permission">Approve the VPN connection on B.</string>
@@ -22,7 +21,8 @@
     <string name="mobile">On A, disconnect from Wi-Fi networks and VPNs, then check mobile data. Keep Wi-Fi turned on.</string>
     <string name="waiting">Looking for the other device…</string>
     <string name="connecting">Setting up a secure connection…</string>
-    <string name="active">Connected · Check internet access on B.</string>
+    <string name="active">Connected</string>
+    <string name="active_hint">Check internet access on B.</string>
     <string name="dns_config_error">Cannot use the saved DNS settings. Check the settings on B and save them again.</string>
     <string name="dns_delay">Connected · DNS response delayed\nCheck mobile data on A and DNS settings on B.</string>
     <string name="relay_error">Start the relay in Termux on A and try again.</string>
@@ -50,7 +50,7 @@
     <string name="fixed">Fixed code</string>
     <string name="fixed_provider_help">Start the relay in Termux, then tap Allow connections. A will wait for another connection when B disconnects.</string>
     <string name="fixed_receiver_help">Save the same fixed code as on A and tap Connect. If both devices support automatic recovery, B will try to reconnect if the connection drops.</string>
-    <string name="fixed_notice">Any device with the code can connect, one at a time. To revoke access, tap Stop allowing on A and change the code.</string>
+    <string name="fixed_notice">Anyone with the code can connect, one device at a time. To revoke access, tap Stop allowing on A and change the code.</string>
     <string name="fixed_saved_host">A · Provider code saved</string>
     <string name="fixed_saved_receiver">B · Receiver code saved</string>
     <string name="fixed_missing">Set a fixed code first.</string>
@@ -80,7 +80,7 @@
     <string name="recovery_notification">Reconnecting · VPN still on. Tap Disconnect to use another network.</string>
     <string name="mobile_wait">Waiting for mobile data · A will resume listening when mobile data is the default connection again.</string>
     <string name="relay_wait">Allowing connections · Restart the relay in Termux on A. WGNI will check it again when B connects.</string>
-    <string name="heartbeat_timeout">The other device missed three consecutive heartbeat checks.</string>
+    <string name="heartbeat_timeout">No peer traffic arrived before the heartbeat timeout. Check both devices.</string>
     <string name="remote_stop">The other device ended the connection.</string>
     <string name="window_changed">A stopped allowing connections. Tap Connect to start a new session.</string>
     <string name="legacy_peer">The other device is running an older version. Update both devices to enable heartbeats and automatic recovery.</string>

@@ -1,0 +1,158 @@
+package io.github.gys0821.wgni
+
+import android.net.NetworkCapabilities
+import android.system.ErrnoException
+import android.system.OsConstants
+import java.io.EOFException
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.BindException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class Route {
+    NONE, WIFI, VPN, OTHER, CELLULAR_UNVALIDATED, CELLULAR;
+
+    companion object {
+        fun from(caps: NetworkCapabilities?): Route = when {
+            caps == null -> NONE
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> VPN
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ->
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) CELLULAR
+                else CELLULAR_UNVALIDATED
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> WIFI
+            else -> OTHER
+        }
+    }
+}
+
+internal enum class Stage { PREPARE, DISCOVERY, REPLY, PATH, TRANSFER, ACTIVE, WAITING }
+
+// Only these categories can enter the history, even for custom exception subclasses.
+internal data class ErrorInfo(val type: Type, val errno: Errno?) {
+    enum class Type(val standard: Class<out Exception>) {
+        TIMEOUT(SocketTimeoutException::class.java), CONNECT(ConnectException::class.java),
+        BIND(BindException::class.java), ROUTE(NoRouteToHostException::class.java),
+        HOST(UnknownHostException::class.java), SOCKET(SocketException::class.java),
+        EOF(EOFException::class.java), INTERRUPTED(InterruptedIOException::class.java),
+        IO(IOException::class.java), SYSTEM(ErrnoException::class.java),
+        SECURITY(SecurityException::class.java), STATE(IllegalStateException::class.java),
+        ARGUMENT(IllegalArgumentException::class.java), OTHER(Exception::class.java)
+    }
+
+    enum class Errno {
+        EACCES, EADDRINUSE, EADDRNOTAVAIL, EAFNOSUPPORT, EAGAIN, EBADF, ECONNABORTED,
+        ECONNREFUSED, ECONNRESET, EHOSTUNREACH, EINTR, EINVAL, EIO, EMFILE, EMSGSIZE,
+        ENETDOWN, ENETRESET, ENETUNREACH, ENFILE, ENOBUFS, ENODEV, ENOMEM, ENOTCONN,
+        ENOTSOCK, EPERM, EPIPE, EPROTO, ETIMEDOUT
+    }
+
+    fun label(): String = listOfNotNull(type.standard.simpleName, errno?.name).joinToString(" · ")
+
+    fun json(): JSONObject = JSONObject().put("type", type.standard.simpleName).put("errno", errno?.name)
+
+    companion object {
+        fun from(error: Exception?): ErrorInfo? {
+            if (error == null) return null
+            val number = generateSequence<Throwable>(error) { it.cause }
+                .take(5).filterIsInstance<ErrnoException>().firstOrNull()?.errno
+            val name = number?.let(OsConstants::errnoName)
+            return ErrorInfo(Type.entries.first { it.standard.isInstance(error) },
+                Errno.entries.firstOrNull { it.name == name })
+        }
+
+        fun read(json: JSONObject): ErrorInfo {
+            val type = json.getString("type")
+            val errno = json.optString("errno")
+            return ErrorInfo(Type.entries.first { it.standard.simpleName == type },
+                Errno.entries.firstOrNull { it.name == errno })
+        }
+    }
+}
+
+internal data class TransferRate(val sent: Long, val received: Long)
+
+internal data class Snapshot(
+    val stage: Stage = Stage.PREPARE,
+    val route: Route? = null,
+    val interactive: Boolean = true,
+    val saving: Boolean = false,
+    val idle: Boolean = false,
+    val elapsedMs: Long? = null,
+    val channels: List<Int> = emptyList(),
+    val traffic: TrafficSample? = null,
+    val dns: DnsSample? = null,
+    val replyTimeouts: Int = 0,
+    val error: ErrorInfo? = null,
+    val probe: ProbeResult? = null,
+    val probeMs: Long? = null,
+    val rate: TransferRate? = null
+) {
+    fun json(): JSONObject = JSONObject().apply {
+        put("stage", stage.name)
+        put("route", route?.name)
+        put("interactive", interactive)
+        put("saving", saving)
+        put("idle", idle)
+        put("elapsedMs", elapsedMs)
+        if (channels.isNotEmpty()) put("channels", JSONArray(channels))
+        traffic?.let {
+            put("traffic", JSONObject()
+                .put("sent", it.sent).put("received", it.received)
+                .put("filtered", it.filtered).put("dropped", it.dropped)
+                .put("peerAgeMs", it.peerAgeMs).put("dataAgeMs", it.dataAgeMs)
+                .put("pings", it.pings).put("pongs", it.pongs)
+                .put("tcpAttempts", it.tcpAttempts).put("writeMs", it.writeMs))
+        }
+        dns?.let {
+            put("dns", JSONObject().put("pending", it.pending).put("slow", it.slow)
+                .put("errors", it.errors).put("lastMs", it.lastMs).put("lastError", it.lastError))
+        }
+        if (replyTimeouts != 0) put("replyTimeouts", replyTimeouts)
+        put("error", error?.json())
+        put("probe", probe?.name)
+        put("probeMs", probeMs)
+        rate?.let { put("rate", JSONObject().put("sent", it.sent).put("received", it.received)) }
+    }
+
+    companion object {
+        // Absent readings must stay distinct from a measurement of zero.
+        private fun JSONObject.millis(key: String) = if (isNull(key)) null else getLong(key)
+
+        fun read(json: JSONObject): Snapshot = with(json) {
+            Snapshot(
+                stage = Stage.valueOf(getString("stage")),
+                route = if (isNull("route")) null else Route.valueOf(getString("route")),
+                interactive = getBoolean("interactive"),
+                saving = getBoolean("saving"),
+                idle = getBoolean("idle"),
+                elapsedMs = millis("elapsedMs"),
+                channels = optJSONArray("channels")?.let { List(it.length(), it::getInt) }.orEmpty(),
+                traffic = optJSONObject("traffic")?.let {
+                    TrafficSample(
+                        sent = it.getLong("sent"), received = it.getLong("received"),
+                        filtered = it.getLong("filtered"), dropped = it.getLong("dropped"),
+                        peerAgeMs = it.millis("peerAgeMs"), dataAgeMs = it.millis("dataAgeMs"),
+                        pings = it.getInt("pings"), pongs = it.getInt("pongs"),
+                        tcpAttempts = it.getInt("tcpAttempts"), writeMs = it.getLong("writeMs")
+                    )
+                },
+                dns = optJSONObject("dns")?.let {
+                    DnsSample(it.getInt("pending"), it.getInt("slow"), it.getInt("errors"),
+                        it.millis("lastMs"), if (it.isNull("lastError")) null else it.getInt("lastError"))
+                },
+                replyTimeouts = optInt("replyTimeouts"),
+                error = optJSONObject("error")?.let(ErrorInfo::read),
+                probe = if (isNull("probe")) null else ProbeResult.valueOf(getString("probe")),
+                probeMs = millis("probeMs"),
+                rate = optJSONObject("rate")?.let { TransferRate(it.getLong("sent"), it.getLong("received")) }
+            )
+        }
+    }
+}

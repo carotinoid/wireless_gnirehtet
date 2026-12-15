@@ -17,6 +17,7 @@ class TransferSessionTest {
     private val window = Long.MIN_VALUE + 17
     private val a = LinkedBlockingQueue<String>()
     private val b = LinkedBlockingQueue<String>()
+    private val quality = LinkedBlockingQueue<Boolean>()
     private fun listener() = ServerSocket(0, 2, local).apply { soTimeout = 3000 }
     private fun <T> LinkedBlockingQueue<T>.next() = poll(3, TimeUnit.SECONDS)
 
@@ -29,17 +30,18 @@ class TransferSessionTest {
     private fun receiver(enhanced: Boolean, previous: Long?, session: TunnelSession? = null) = Transfer(
         protect = { true }, establish = { b.add("unexpected VPN"); null },
         active = { b.add("active") }, failure = { fault, _ -> b.add(fault.name) },
-        enhanced = enhanced, window = previous, accepted = { b.add(it.toString()) }, tunnel = session
+        enhanced = enhanced, window = previous, accepted = { b.add(it.toString()) }, tunnel = session,
+        checkQuality = { quality.add(true) }
     )
 
     // Exercise both actual TCP endpoints. Only Android's TUN and the relay's
     // Internet connection are replaced, and the same TUN survives reconnects.
-    // 使用两个真实的 TCP 端点，仅替换 Android 的 TUN 和中继的外网连接。重连后继续使用同一个 TUN。
     private class TestTun : TunDevice {
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val ready = Semaphore(0)
         val incoming = LinkedBlockingQueue<ByteArray>()
         @Volatile var closed = false
+        @Volatile var dropNext = 0
 
         fun send(packet: ByteArray) {
             outgoing.add(packet)
@@ -52,7 +54,11 @@ class TransferSessionTest {
             next.copyInto(packet)
             return next.size
         }
-        override fun write(packet: ByteArray, size: Int) { incoming.add(packet.copyOf(size)) }
+        override fun write(packet: ByteArray, size: Int): Boolean {
+            if (dropNext == 0) return incoming.add(packet.copyOf(size))
+            dropNext--
+            return false
+        }
         override fun close() { closed = true }
     }
 
@@ -63,7 +69,6 @@ class TransferSessionTest {
         this[16] = 8
         this[25] = 11
         // Control values inside a packet are data.
-        // 包内与控制信号同值的字节属于数据。
         byteArrayOf(1, 2, 3).copyInto(this, 28)
     }
 
@@ -96,7 +101,15 @@ class TransferSessionTest {
                                 for (transfer in listOf(host, guest)) {
                                     if (enhanced) assertTrue(requireNotNull(transfer.lastResponseMs()) >= 0)
                                     else assertNull(transfer.lastResponseMs())
+                                    val sample = transfer.sample()
+                                    assertEquals(enhanced, sample.peerAgeMs != null)
+                                    assertNull(sample.dataAgeMs)
+                                    assertEquals(0L, sample.sent)
+                                    assertEquals(0L, sample.received)
+                                    assertEquals(0L, sample.dropped)
                                 }
+                                assertEquals(1, guest.sample().tcpAttempts)
+                                assertEquals(0, host.sample().tcpAttempts)
                                 tun.send(udp.copyOf().apply { this[16] = 127 })
                                 tun.send(udp)
                                 val received = ByteArray(udp.size)
@@ -107,6 +120,24 @@ class TransferSessionTest {
                                     write(udp.copyOfRange(7, udp.size) + udp)
                                 }
                                 repeat(2) { assertArrayEquals(udp, tun.incoming.next()) }
+                                val bytes = udp.size.toLong()
+                                assertEquals(bytes, host.sample().received)
+                                assertEquals(1L, guest.sample().filtered)
+                                assertEquals(2 * bytes, guest.sample().received)
+                                assertNotNull(guest.sample().dataAgeMs)
+                                assertNull(quality.poll())
+
+                                // A saturated TUN loses two packets. Only the first drop
+                                // signals the monitor, and each transfer starts at zero.
+                                tun.dropNext = 2
+                                relay.getOutputStream().write(udp + udp + udp)
+                                assertEquals(true, quality.next())
+                                assertArrayEquals(udp, tun.incoming.next())
+                                assertEquals(2L, guest.sample().dropped)
+                                assertEquals(bytes, guest.sample().sent)
+                                assertEquals(5 * bytes, guest.sample().received)
+                                assertNull(quality.poll())
+                                assertNull(tun.incoming.poll())
                                 if (round == 1) host.requestStop()
                                 host.close()
                                 assertEquals(if (round == 1) "REMOTE_STOP" else "PEER_READ", b.next())
