@@ -1,13 +1,14 @@
 package io.github.gys0821.wgni
 
+import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.io.FilterInputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
@@ -34,34 +35,6 @@ class TransferSessionTest {
         checkQuality = { quality.add(true) }
     )
 
-    // Exercise both actual TCP endpoints. Only Android's TUN and the relay's
-    // Internet connection are replaced, and the same TUN survives reconnects.
-    private class TestTun : TunDevice {
-        private val outgoing = LinkedBlockingQueue<ByteArray>()
-        private val ready = Semaphore(0)
-        val incoming = LinkedBlockingQueue<ByteArray>()
-        @Volatile var closed = false
-        @Volatile var dropNext = 0
-
-        fun send(packet: ByteArray) {
-            outgoing.add(packet)
-            ready.release()
-        }
-
-        override fun poll() = ready.tryAcquire(20, TimeUnit.MILLISECONDS)
-        override fun read(packet: ByteArray): Int {
-            val next = outgoing.poll() ?: return 0
-            next.copyInto(packet)
-            return next.size
-        }
-        override fun write(packet: ByteArray, size: Int): Boolean {
-            if (dropNext == 0) return incoming.add(packet.copyOf(size))
-            dropNext--
-            return false
-        }
-        override fun close() { closed = true }
-    }
-
     private val udp = ByteArray(31).apply {
         this[0] = 0x45
         this[3] = 31
@@ -71,11 +44,31 @@ class TransferSessionTest {
         // Control values inside a packet are data.
         byteArrayOf(1, 2, 3).copyInto(this, 28)
     }
+    private val tcp = ByteArray(1500).apply {
+        this[0] = 0x45
+        this[2] = (size ushr 8).toByte()
+        this[3] = size.toByte()
+        this[9] = 6
+        this[16] = 8
+        this[32] = 0x50
+    }
 
     @Test fun enhancedReattachesSameWindowAndDistinguishesStopFromDisconnect() = exchange(true)
     @Test fun legacyTransfersBareIpv4WithoutHeartbeatOrWindow() = exchange(false)
 
-    private fun exchange(enhanced: Boolean) {
+    @Test fun classicAndCodedStreamsAuthenticateCountTrafficAndReattachTheSameVpn() {
+        for (transport in listOf(Transport.CLASSIC, Transport.CODED)) exchange(true, transport)
+    }
+
+    // Expose only Bluetooth-like streams with short reads, no TCP socket options.
+    private fun stream(socket: Socket) = PeerStream(Closeable { socket.close() },
+        object : FilterInputStream(socket.getInputStream()) {
+            override fun read(b: ByteArray, off: Int, len: Int) = super.read(b, off, minOf(13, len))
+        }, socket.getOutputStream())
+
+    private val code = "ABCDEFGHJKLMNPQR"
+
+    private fun exchange(enhanced: Boolean, transport: Transport? = null) {
         val tun = TestTun()
         TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
             session.attempt().use { it.attach({ tun }) { _, _ -> } }
@@ -85,9 +78,17 @@ class TransferSessionTest {
                     receiver(enhanced, previous, session).use { guest ->
                         listener().use { server ->
                             lateinit var outbound: Socket
-                            guest.connect(InetSocketAddress(local, server.localPort)) { outbound = it }
-                            val inbound = server.accept()
-                            host.bridge(inbound, server.localPort)
+                            val inbound: Socket
+                            if (transport == null) {
+                                guest.connect(InetSocketAddress(local, server.localPort)) { outbound = it }
+                                inbound = server.accept()
+                                host.bridge(inbound, server.localPort)
+                            } else {
+                                outbound = Socket(local, server.localPort)
+                                inbound = server.accept()
+                                guest.bluetooth(stream(outbound), false, transport, code, true)
+                                host.bluetooth(stream(inbound), true, transport, code, true, server.localPort)
+                            }
                             server.accept().use { relay ->
                                 relay.soTimeout = 3000
                                 DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)
@@ -95,8 +96,8 @@ class TransferSessionTest {
                                 if (enhanced) assertEquals(window.toString(), b.next())
                                 assertEquals("active", b.next())
                                 for (socket in listOf(outbound, inbound)) {
-                                    assertTrue(socket.keepAlive)
-                                    assertTrue(socket.tcpNoDelay)
+                                    assertEquals(transport == null, socket.keepAlive)
+                                    assertEquals(transport == null, socket.tcpNoDelay)
                                 }
                                 for (transfer in listOf(host, guest)) {
                                     if (enhanced) assertTrue(requireNotNull(transfer.lastResponseMs()) >= 0)
@@ -107,23 +108,28 @@ class TransferSessionTest {
                                     assertEquals(0L, sample.sent)
                                     assertEquals(0L, sample.received)
                                     assertEquals(0L, sample.dropped)
+                                    assertEquals(0L, sample.filtered)
+                                    assertEquals(0L, sample.writeMs)
                                 }
-                                assertEquals(1, guest.sample().tcpAttempts)
+                                assertEquals(if (transport == null) 1 else 0, guest.sample().tcpAttempts)
                                 assertEquals(0, host.sample().tcpAttempts)
                                 tun.send(udp.copyOf().apply { this[16] = 127 })
                                 tun.send(udp)
-                                val received = ByteArray(udp.size)
+                                tun.send(tcp)
+                                val received = ByteArray(udp.size + tcp.size)
                                 DataInputStream(relay.getInputStream()).readFully(received)
-                                assertArrayEquals(udp, received)
+                                assertArrayEquals(udp + tcp, received)
                                 relay.getOutputStream().apply {
                                     write(udp, 0, 7)
-                                    write(udp.copyOfRange(7, udp.size) + udp)
+                                    write(udp.copyOfRange(7, udp.size) + udp + tcp)
                                 }
                                 repeat(2) { assertArrayEquals(udp, tun.incoming.next()) }
+                                assertArrayEquals(tcp, tun.incoming.next())
                                 val bytes = udp.size.toLong()
-                                assertEquals(bytes, host.sample().received)
+                                assertEquals(bytes + tcp.size, host.sample().received)
+                                assertNotNull(host.sample().dataAgeMs)
                                 assertEquals(1L, guest.sample().filtered)
-                                assertEquals(2 * bytes, guest.sample().received)
+                                assertEquals(2 * bytes + tcp.size, guest.sample().received)
                                 assertNotNull(guest.sample().dataAgeMs)
                                 assertNull(quality.poll())
 
@@ -134,8 +140,8 @@ class TransferSessionTest {
                                 assertEquals(true, quality.next())
                                 assertArrayEquals(udp, tun.incoming.next())
                                 assertEquals(2L, guest.sample().dropped)
-                                assertEquals(bytes, guest.sample().sent)
-                                assertEquals(5 * bytes, guest.sample().received)
+                                assertEquals(bytes + tcp.size, guest.sample().sent)
+                                assertEquals(5 * bytes + tcp.size, guest.sample().received)
                                 assertNull(quality.poll())
                                 assertNull(tun.incoming.poll())
                                 if (round == 1) host.requestStop()
@@ -151,6 +157,22 @@ class TransferSessionTest {
         }
         assertTrue(tun.closed)
         assertNull(b.poll())
+    }
+
+    @Test fun wrongBluetoothCodeFailsBeforeTheRelayOrVpnOpens() {
+        provider(true).use { host ->
+            receiver(true, null).use { guest ->
+                listener().use { server ->
+                    val socket = Socket(local, server.localPort)
+                    guest.bluetooth(stream(socket), false, Transport.CODED, code.reversed(), false)
+                    host.bluetooth(stream(server.accept()), true, Transport.CODED, code, false, server.localPort)
+                    assertEquals("BT_AUTH", a.next())
+                    assertEquals("BT_AUTH", b.next())
+                    server.soTimeout = 100
+                    assertThrows(java.net.SocketTimeoutException::class.java) { server.accept() }
+                }
+            }
+        }
     }
 
     @Test fun changedWindowCannotStartEitherEndpointOrContactRelay() {

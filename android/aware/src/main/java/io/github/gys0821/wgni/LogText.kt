@@ -15,7 +15,16 @@ internal class LogText(private val context: Context) {
 
     fun time(entry: ConnectionLog.Entry): String = local(entry.time).format(clock)
 
+    private fun discovery(transport: Transport, host: Boolean) = when (transport) {
+        Transport.AWARE -> R.string.stage_discovery
+        Transport.CLASSIC -> if (host) R.string.stage_rfcomm_listen else R.string.stage_rfcomm_connect
+        Transport.CODED -> if (host) R.string.stage_coded_advertise else R.string.stage_coded_scan
+    }
+
     fun title(entry: ConnectionLog.Entry): String = when (entry.event) {
+        LogEvent.SEARCH -> text(if (entry.transport == Transport.AWARE) entry.event.title
+            else discovery(entry.transport, entry.host))
+        LogEvent.PAUSED -> text(if (entry.reason == R.string.bt_disabled) R.string.log_bt_wait else entry.event.title)
         LogEvent.TIMER_SET -> {
             val end = local(entry.value)
             val date = if (end.toLocalDate() == local(entry.time).toLocalDate()) "" else "${end.toLocalDate()} "
@@ -29,7 +38,7 @@ internal class LogText(private val context: Context) {
         val mode = text(R.string.session_mode,
             text(if (entry.host) R.string.provider else R.string.receiver),
             text(if (entry.fixed) R.string.fixed else R.string.once))
-        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), mode)
+        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), mode, text(entry.transport.label))
         return if (entry.session > 0) "$label  ·  ${text(R.string.log_session, entry.session)}" else label
     }
 
@@ -46,6 +55,11 @@ internal class LogText(private val context: Context) {
         entry.event.issue
 
     fun issueTitle(entry: ConnectionLog.Entry): String = when (entry.fault) {
+        Fault.BT_PERMISSION, Fault.BT_PAIR, Fault.BT_LISTEN, Fault.BT_CONNECT,
+        Fault.BT_ADVERTISE, Fault.BT_SCAN -> text(R.string.log_bt_setup)
+        Fault.BT_AUTH -> text(R.string.log_bt_auth)
+        Fault.BT_PHY -> text(R.string.log_bt_phy)
+        Fault.BT_LOST -> text(R.string.log_bt_lost)
         Fault.DATA_LOST -> text(R.string.log_aware_failure)
         Fault.HEARTBEAT -> text(R.string.log_peer_timeout)
         Fault.PEER_READ, Fault.PEER_WRITE -> text(R.string.log_peer_failure)
@@ -65,8 +79,15 @@ internal class LogText(private val context: Context) {
             entry.event == LogEvent.DATA_STALL -> R.string.hint_stall
             entry.event == LogEvent.PROBE_FAILED -> R.string.hint_probe
             entry.event == LogEvent.ROUTE_CHANGED -> R.string.hint_route
-            entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 -> R.string.hint_write
+            entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 ->
+                if (entry.transport == Transport.AWARE) R.string.hint_write else R.string.hint_bt_write
             entry.event == LogEvent.PEER_SLOW || entry.fault == Fault.HEARTBEAT -> R.string.hint_missed
+            entry.transport != Transport.AWARE && (entry.fault == Fault.BT_CONNECT ||
+                entry.reason == R.string.timeout || entry.reason == R.string.fixed_timeout) -> when {
+                data?.stage == Stage.TRANSFER -> R.string.hint_bt_transfer
+                entry.transport == Transport.CLASSIC -> R.string.hint_rfcomm
+                else -> R.string.hint_coded
+            }
             data?.error?.errno == ErrorInfo.Errno.ECONNREFUSED -> R.string.hint_refused
             data?.error?.errno == ErrorInfo.Errno.ECONNRESET -> R.string.hint_reset
             data?.error?.errno == ErrorInfo.Errno.ETIMEDOUT || data?.error?.type == ErrorInfo.Type.TIMEOUT ->
@@ -104,16 +125,28 @@ internal class LogText(private val context: Context) {
     }.joinToString("\n")
 
     fun readings(s: Snapshot, host: Boolean, live: Boolean = false): String = buildList {
+        // History and exported details already show the transport in metadata.
+        if (live) add(text(s.transport.label))
+        val aware = s.transport == Transport.AWARE
         val stage = when (s.stage) {
             Stage.PREPARE -> R.string.stage_prepare
-            Stage.DISCOVERY -> R.string.stage_discovery
+            Stage.DISCOVERY -> discovery(s.transport, host)
             Stage.REPLY -> R.string.stage_reply
-            Stage.PATH -> R.string.stage_path
-            Stage.TRANSFER -> R.string.stage_transfer
+            Stage.PATH -> when (s.transport) {
+                Transport.AWARE -> R.string.stage_path
+                Transport.CLASSIC -> R.string.stage_rfcomm_connect
+                Transport.CODED -> R.string.stage_coded_channel
+            }
+            Stage.TRANSFER -> if (aware) R.string.stage_transfer else R.string.stage_bt_transfer
             Stage.ACTIVE -> R.string.stage_active
             Stage.WAITING -> R.string.stage_waiting
         }
         if (!live || s.stage != Stage.ACTIVE) add(text(R.string.diag_stage, text(stage)))
+        if (!aware && (s.stage == Stage.TRANSFER || s.stage == Stage.ACTIVE)) {
+            add(text(R.string.diag_bt_channel, if (s.transport == Transport.CLASSIC) "RFCOMM" else "LE L2CAP CoC"))
+            // Only B reads the actual PHY over GATT, before opening the LE channel.
+            if (!host && s.transport == Transport.CODED && s.stage == Stage.ACTIVE) add(text(R.string.diag_coded_phy))
+        }
         if (!live) overview(s).takeIf { it.isNotEmpty() }?.let { add(it) }
         s.route?.let {
             val route = when (it) {
@@ -126,10 +159,12 @@ internal class LogText(private val context: Context) {
             }
             add(text(R.string.diag_route, text(route)))
         }
-        if (s.channels.isNotEmpty()) add(text(R.string.link_frequency, s.channels.joinToString(", ", transform = ::channel)))
+        if (aware && s.channels.isNotEmpty()) {
+            add(text(R.string.link_frequency, s.channels.joinToString(", ", transform = ::channel)))
+        }
         add(text(R.string.diag_power, text(if (s.interactive) R.string.diag_awake else R.string.diag_asleep),
             enabled(s.saving), enabled(s.idle)))
-        if (s.replyTimeouts > 0) add(text(R.string.diag_timeouts, s.replyTimeouts))
+        if (aware && s.replyTimeouts > 0) add(text(R.string.diag_timeouts, s.replyTimeouts))
         s.traffic?.let {
             add("")
             add(text(R.string.diag_traffic, Formatter.formatShortFileSize(context, it.sent),
@@ -138,7 +173,7 @@ internal class LogText(private val context: Context) {
             else add(text(R.string.diag_drops, it.dropped, it.filtered))
             if (it.peerAgeMs != null) add(text(R.string.diag_heartbeat, it.pings, it.pongs))
             if (it.writeMs > 0) add(text(R.string.diag_write, it.writeMs))
-            if (it.tcpAttempts > 0) add(text(R.string.diag_connects, it.tcpAttempts))
+            if (aware && it.tcpAttempts > 0) add(text(R.string.diag_connects, it.tcpAttempts))
         }
         s.dns?.let {
             add("")

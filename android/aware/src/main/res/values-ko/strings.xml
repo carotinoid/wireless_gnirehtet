@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
     <string name="title">기기 간 직접 연결</string>
-    <string name="intro">두 기기에서 Wi-Fi를 켜세요. WGNI가 핫스팟 없이도 상대 기기를 찾습니다. Wi-Fi 네트워크 목록을 열 필요는 없습니다.</string>
+    <string name="intro">WGNI는 Wi-Fi Aware, 블루투스 클래식 또는 장거리 블루투스 LE로 모바일 데이터를 공유합니다. 두 기기에서 같은 무선 통신 방식을 선택하세요.</string>
     <string name="provider">A · 제공 기기</string>
     <string name="receiver">B · 수신 기기</string>
-    <string name="provide_help">Wi-Fi와 모바일 데이터를 켜고 Termux에서 릴레이를 실행하세요. 공유를 시작하면 코드가 표시됩니다.</string>
+    <string name="provide_help">모바일 데이터를 켜고 Termux에서 릴레이를 실행하세요. 공유를 시작하면 코드가 표시됩니다.</string>
     <string name="receive_help">A에 표시된 코드를 입력하고 VPN 연결을 허용하세요. 공백은 생략해도 됩니다.</string>
     <string name="start_provider">공유 시작</string>
     <string name="start_receiver">연결</string>
@@ -18,7 +18,7 @@
     <string name="vpn_permission">B에서 VPN 연결을 허용하세요.</string>
     <string name="unsupported">이 기기는 Wi-Fi Aware를 지원하지 않아 연결할 수 없습니다.</string>
     <string name="unavailable">Wi-Fi Aware를 사용할 수 없습니다. Wi-Fi를 켜고 핫스팟과 Wi-Fi Direct를 끄세요.</string>
-    <string name="mobile">A에서 Wi-Fi 기능은 켜 둔 채 Wi-Fi 네트워크와 VPN 연결을 해제하고 모바일 데이터를 확인하세요.</string>
+    <string name="mobile">A에서 Wi-Fi 네트워크와 VPN 연결을 해제하고 모바일 데이터를 확인하세요.</string>
     <string name="waiting">상대 기기를 찾는 중…</string>
     <string name="connecting">보안 연결을 설정하는 중…</string>
     <string name="active">연결됨</string>
@@ -44,8 +44,8 @@
     <string name="vpn_route_error">B에서 VPN 네트워크 경로를 복구할 수 없습니다. 다시 시도하는 중…</string>
     <string name="vpn_io_error">B에서 VPN을 통한 데이터 전송이 중단되었습니다. VPN 연결을 확인하세요.</string>
     <string name="peer_io_error">기기 간 데이터 전송이 중단되었습니다. 상대 기기의 진단 정보도 확인하세요.</string>
-    <string name="failed">연결을 시작할 수 없습니다. Wi-Fi Aware 사용 가능 여부와 앱 권한을 확인하세요.</string>
-    <string name="notification">Wi-Fi Aware 연결 사용 중</string>
+    <string name="failed">연결을 시작할 수 없습니다. 선택한 무선 통신 방식과 앱 권한을 확인하세요.</string>
+    <string name="notification">WGNI 연결 사용 중</string>
     <string name="once">일회용 코드</string>
     <string name="fixed">고정 코드</string>
     <string name="fixed_provider_help">Termux에서 릴레이를 켜고 ‘연결 허용’을 누르세요. B의 연결이 끊겨도 A는 계속 대기합니다.</string>

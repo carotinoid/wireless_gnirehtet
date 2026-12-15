@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
     <string name="title">设备直连</string>
-    <string name="intro">请在两台设备上开启 Wi-Fi。WGNI 会直接查找另一台设备，无需开启热点或从 Wi-Fi 列表中选择网络。</string>
+    <string name="intro">WGNI 可通过 Wi-Fi Aware、经典蓝牙或低功耗蓝牙长距离模式共享移动数据。请在两台设备上选择相同的连接方式。</string>
     <string name="provider">A · 提供端</string>
     <string name="receiver">B · 接收端</string>
-    <string name="provide_help">开启 Wi-Fi 和移动数据，在 Termux 中运行中继。点按“开始共享”即可获取连接代码。</string>
+    <string name="provide_help">开启移动数据，在 Termux 中运行中继。点按“开始共享”即可获取连接代码。</string>
     <string name="receive_help">请输入 A 上显示的代码，然后批准 VPN 连接请求。代码中可以包含空格。</string>
     <string name="start_provider">开始共享</string>
     <string name="start_receiver">连接</string>
@@ -18,7 +18,7 @@
     <string name="vpn_permission">请在 B 上批准 VPN 连接请求。</string>
     <string name="unsupported">此设备不支持 Wi-Fi Aware，无法建立连接。</string>
     <string name="unavailable">Wi-Fi Aware 不可用。请开启 Wi-Fi，并关闭热点和 Wi-Fi 直连。</string>
-    <string name="mobile">请在 A 上断开 Wi-Fi 网络和 VPN 连接，然后检查移动数据。请保持 Wi-Fi 开启。</string>
+    <string name="mobile">请在 A 上断开 Wi-Fi 网络和 VPN 连接，然后检查移动数据。</string>
     <string name="waiting">正在查找另一台设备…</string>
     <string name="connecting">正在建立安全连接…</string>
     <string name="active">已连接</string>
@@ -44,8 +44,8 @@
     <string name="vpn_route_error">B 无法恢复 VPN 的网络路由，正在重试…</string>
     <string name="vpn_io_error">B 上的 VPN 数据传输已中断。请检查 VPN 连接。</string>
     <string name="peer_io_error">设备间的数据传输已中断。请同时查看另一台设备的诊断信息。</string>
-    <string name="failed">无法建立连接。请检查 Wi-Fi Aware 是否可用以及应用权限是否齐全。</string>
-    <string name="notification">正在使用 Wi-Fi Aware 连接</string>
+    <string name="failed">无法建立连接。请检查所选连接方式是否可用以及应用权限是否齐全。</string>
+    <string name="notification">正在使用 WGNI 连接</string>
     <string name="once">一次性代码</string>
     <string name="fixed">固定代码</string>
     <string name="fixed_provider_help">请在 Termux 中启动中继，然后点按“允许连接”。B 断开连接后，A 会继续等待下一次连接。</string>

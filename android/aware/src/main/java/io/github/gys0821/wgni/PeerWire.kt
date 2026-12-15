@@ -2,17 +2,32 @@ package io.github.gys0821.wgni
 
 import java.io.Closeable
 import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit.MILLISECONDS
 
-// Only used after both peers have negotiated controls on the encrypted Aware link.
+// RFCOMM and LE CoC provide streams but no IP socket or Android Network.
+// The service bounds Bluetooth setup by closing the socket on timeout.
+internal class PeerStream(val socket: Closeable, input: InputStream, output: OutputStream) {
+    constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
+    val input = DataInputStream(input)
+    val output = DataOutputStream(output)
+
+    fun readTimeout(ms: Int) {
+        (socket as? Socket)?.soTimeout = ms
+    }
+}
+
+// Only used after both peers have negotiated controls on an encrypted link.
 // At a frame boundary, a valid IPv4 header starts with 0x45..0x4f. Other byte
 // values in a packet (including the three controls below) are always opaque.
 internal class PeerWire(
-    private val socket: Socket,
+    private val peer: PeerStream,
     private val onTimeout: () -> Unit,
     private val onError: (Exception) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -30,8 +45,8 @@ internal class PeerWire(
     }
 
     private enum class State { OPEN, STOPPING, REMOTE_STOP, CLOSED }
-    private val input = DataInputStream(socket.getInputStream().buffered())
-    private val output = socket.getOutputStream()
+    private val input = DataInputStream(peer.input.buffered())
+    private val output = peer.output
     private val writeLock = Any()
     private val writer = Executors.newSingleThreadExecutor()
     private val pending = mutableSetOf<Int>()
@@ -54,7 +69,7 @@ internal class PeerWire(
     @Synchronized fun lastResponseMs(): Long = (clock() - lastReceived).coerceAtLeast(0)
 
     // The sole reader consumes every control locally. Only an explicit STOP
-    // returns -1. A TCP EOF, including mid-frame, remains a transport failure.
+    // returns -1. An EOF, including mid-frame, remains a transport failure.
     fun read(buf: ByteArray): Int {
         while (true) {
             input.mark(1)
@@ -185,7 +200,7 @@ internal class PeerWire(
     }
 
     private fun shutdown() {
-        runCatching { socket.close() }
+        runCatching { peer.socket.close() }
         writer.shutdownNow()
         timer.shutdownNow()
     }

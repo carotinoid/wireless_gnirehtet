@@ -4,7 +4,6 @@ import android.net.Network
 import android.os.ParcelFileDescriptor
 import java.io.Closeable
 import java.io.DataInputStream
-import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Inet6Address
 import java.net.InetSocketAddress
@@ -45,7 +44,7 @@ internal object Frames {
             !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
 }
 
-// WG01, only on enhanced Aware links
+// WG01, only on enhanced links
 private const val WINDOW_HELLO = 0x57473031
 private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
@@ -150,47 +149,43 @@ internal class Transfer(
 
     // The relay ID and window handshake are unbuffered. Only after both are
     // complete may heartbeat/control bytes appear between whole IPv4 packets.
-    @Synchronized private fun startWire(socket: Socket) {
+    @Synchronized private fun startWire(stream: PeerStream) {
         if (ended) throw IOException("Closed")
         if (!enhanced) return
-        val peer = PeerWire(socket, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) },
+        val peer = PeerWire(stream, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) },
             onLate = checkQuality)
         wire = peer
         // PeerWire owns closure, including a pending STOP.
-        resources.remove(socket)
+        resources.remove(stream.socket)
         peer.start()
     }
 
-    private inner class Peer(socket: Socket) {
-        init {
-            socket.keepAlive = true
-            socket.tcpNoDelay = true
-        }
+    private fun tcp(socket: Socket): PeerStream {
+        socket.keepAlive = true
+        socket.tcpNoDelay = true
+        return PeerStream(socket)
+    }
 
-        val input = DataInputStream(socket.getInputStream())
-        val output = DataOutputStream(socket.getOutputStream())
-
-        fun write(packet: ByteArray, size: Int) {
-            writingSince = nowMs()
-            try {
-                val peer = wire
-                if (peer == null) output.write(packet, 0, size)
-                else if (!peer.write(packet, size)) return
-                sent += size
-            } finally {
-                writingSince = Long.MIN_VALUE
-            }
+    private fun PeerStream.write(packet: ByteArray, size: Int) {
+        writingSince = nowMs()
+        try {
+            val peer = wire
+            if (peer == null) output.write(packet, 0, size)
+            else if (!peer.write(packet, size)) return
+            sent += size
+        } finally {
+            writingSince = Long.MIN_VALUE
         }
+    }
 
-        fun read(packet: ByteArray): Int {
-            val size = wire?.read(packet) ?: Frames.read(input, packet)
-            if (size < 0) fail(Fault.REMOTE_STOP)
-            else {
-                lastData = nowMs()
-                received += size
-            }
-            return size
+    private fun PeerStream.read(packet: ByteArray): Int {
+        val size = wire?.read(packet) ?: Frames.read(input, packet)
+        if (size < 0) fail(Fault.REMOTE_STOP)
+        else {
+            lastData = nowMs()
+            received += size
         }
+        return size
     }
 
     // Each direction has its own state so failures on simultaneous reads and
@@ -225,7 +220,7 @@ internal class Transfer(
             server.close()
             step = Fault.PEER_CHECK
             if (client.inetAddress != peer) throw IOException("Wrong peer")
-            serve(client, RELAY_PORT)
+            serve(tcp(client), RELAY_PORT)
         }
     }
 
@@ -253,25 +248,37 @@ internal class Transfer(
                 Thread.sleep(300)
                 continue
             }
-            receive(socket)
+            receive(tcp(socket))
             return@runIo
         }
     }
 
     internal fun bridge(client: Socket, relayPort: Int = RELAY_PORT) = runIo(Fault.PEER_CHECK) {
-        serve(track(client), relayPort)
+        serve(tcp(track(client)), relayPort)
     }
 
-    private fun Io.serve(client: Socket, relayPort: Int) {
-        val peer = Peer(client)
+    // Own the socket before scheduling work so even an immediate stop closes it.
+    @Synchronized fun bluetooth(
+        peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean,
+        relayPort: Int = RELAY_PORT
+    ) {
+        check(enhanced)
+        track(peer.socket)
+        runIo(Fault.BT_AUTH) {
+            BluetoothProtocol.authenticate(peer.input, peer.output, host, transport, code, fixed)
+            if (host) serve(peer, relayPort) else receive(peer)
+        }
+    }
+
+    private fun Io.serve(peer: PeerStream, relayPort: Int) {
         if (enhanced) {
             step = Fault.SEND_ID
             peer.output.writeInt(WINDOW_HELLO)
             peer.output.writeLong(requireNotNull(window))
             step = Fault.PEER_READ
-            client.soTimeout = 8000
+            peer.readTimeout(8000)
             if (peer.input.readUnsignedByte() != WINDOW_ACK) throw IOException("Window not accepted")
-            client.soTimeout = 0
+            peer.readTimeout(0)
         }
         step = Fault.RELAY_CONNECT
         val relay = track(Socket())
@@ -284,7 +291,7 @@ internal class Transfer(
         relay.soTimeout = 0
         step = Fault.SEND_ID
         peer.output.writeInt(id)
-        startWire(client)
+        startWire(peer)
         activate()
         runIo(Fault.RELAY_READ) {
             val buf = ByteArray(65535)
@@ -309,16 +316,15 @@ internal class Transfer(
         }
     }
 
-    private fun Io.receive(socket: Socket) {
+    private fun Io.receive(peer: PeerStream) {
         step = Fault.RECEIVE_ID
-        val peer = Peer(socket)
-        socket.soTimeout = 8000
+        peer.readTimeout(8000)
         val id = if (enhanced) {
             if (peer.input.readInt() != WINDOW_HELLO) throw IOException("Invalid window header")
             val offered = peer.input.readLong()
             if (window != null && window != offered) {
                 // No ACK: A cannot start its relay or mark the link active.
-                socket.close()
+                peer.socket.close()
                 fail(Fault.WINDOW_CHANGED)
                 return
             }
@@ -327,8 +333,8 @@ internal class Transfer(
         } else null
         // Unmodified gnirehtet client ID.
         peer.input.readInt()
-        socket.soTimeout = 0
-        startWire(socket)
+        peer.readTimeout(0)
+        startWire(peer)
         step = Fault.VPN_START
         attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
             if (ended) return@attach

@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">WGNI Aware</string>
     <string name="title">Connect devices directly</string>
-    <string name="intro">Turn on Wi-Fi on both devices. WGNI finds the other device without a hotspot. You can skip the Wi-Fi network list.</string>
+    <string name="intro">WGNI shares mobile data over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. Choose the same connection method on both devices.</string>
     <string name="provider">A · Provider</string>
     <string name="receiver">B · Receiver</string>
-    <string name="provide_help">Turn on Wi-Fi and mobile data. Run the relay in Termux, then start sharing to get a code for B.</string>
+    <string name="provide_help">Turn on mobile data. Run the relay in Termux, then start sharing to get a code for B.</string>
     <string name="receive_help">Enter the code shown on A, then approve the VPN connection. Spaces are optional.</string>
     <string name="start_provider">Start sharing</string>
     <string name="start_receiver">Connect</string>
@@ -18,7 +18,7 @@
     <string name="vpn_permission">Approve the VPN connection on B.</string>
     <string name="unsupported">This device cannot connect because it lacks Wi-Fi Aware support.</string>
     <string name="unavailable">Wi-Fi Aware is unavailable. Turn on Wi-Fi and turn off the hotspot and Wi-Fi Direct.</string>
-    <string name="mobile">On A, disconnect from Wi-Fi networks and VPNs, then check mobile data. Keep Wi-Fi turned on.</string>
+    <string name="mobile">On A, disconnect from Wi-Fi networks and VPNs, then check mobile data.</string>
     <string name="waiting">Looking for the other device…</string>
     <string name="connecting">Setting up a secure connection…</string>
     <string name="active">Connected</string>
@@ -44,8 +44,8 @@
     <string name="vpn_route_error">B could not restore the network route for the VPN. Retrying…</string>
     <string name="vpn_io_error">Data transfer through the VPN on B stopped. Check the VPN connection.</string>
     <string name="peer_io_error">Data transfer between devices stopped. Check the diagnostics on the other device too.</string>
-    <string name="failed">Could not start the connection. Check Wi-Fi Aware availability and app permissions.</string>
-    <string name="notification">Wi-Fi Aware connection in use</string>
+    <string name="failed">Could not start the connection. Check the selected connection method and app permissions.</string>
+    <string name="notification">WGNI connection in use</string>
     <string name="once">One-time code</string>
     <string name="fixed">Fixed code</string>
     <string name="fixed_provider_help">Start the relay in Termux, then tap Allow connections. A will wait for another connection when B disconnects.</string>

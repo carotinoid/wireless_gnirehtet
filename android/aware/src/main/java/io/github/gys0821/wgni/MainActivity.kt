@@ -1,12 +1,13 @@
 package io.github.gys0821.wgni
 
 import android.Manifest.permission.*
-import android.content.Context
+import android.annotation.SuppressLint
+import android.app.AlertDialog
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.location.LocationManager
 import android.net.VpnService
-import android.net.wifi.aware.WifiAwareManager
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -16,16 +17,12 @@ import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.View
+import android.view.WindowManager
 import android.widget.*
-
-internal fun Context.awareError(): Int? = when {
-    !packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) -> R.string.unsupported
-    getSystemService(WifiAwareManager::class.java)?.isAvailable != true -> R.string.unavailable
-    else -> null
-}
 
 // Main-thread state. Keep the code out of notifications, saved instance state and logs.
 internal object Link {
+    var transport = Transport.AWARE
     var message = R.string.idle
         private set
     var provider: Boolean? = null
@@ -107,7 +104,9 @@ class MainActivity : WgniActivity() {
     private val dialogs by lazy { CodeDialogs(this, codes) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
-    private val permission = if (Build.VERSION.SDK_INT >= 33) NEARBY_WIFI_DEVICES else ACCESS_FINE_LOCATION
+    private val picker by lazy { findViewById<Button>(R.id.transport_picker) }
+    private var transport = Transport.AWARE
+    private var chooser: AlertDialog? = null
     private fun text(id: Int) = findViewById<TextView>(id)
     private val timing by lazy { text(R.id.link_timing) }
     private val tick = Runnable { renderTiming() }
@@ -126,6 +125,9 @@ class MainActivity : WgniActivity() {
         }
         codes = FixedCodes(this)
         timer = TimerControls(this, { codes }, ::render)
+        val saved = options.getString("transport", null)
+        transport = Transport.entries.firstOrNull { it.name == saved } ?: Transport.AWARE
+        picker.setOnClickListener { chooseTransport() }
         val config = resources.configuration
         if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
             findViewById<View>(R.id.brand).visibility = View.GONE
@@ -151,13 +153,11 @@ class MainActivity : WgniActivity() {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
                 startService(Intent(this, LinkService::class.java).setAction(LinkService.STOP))
-            } else if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
-                val required = if (Build.VERSION.SDK_INT >= 33) {
-                    arrayOf(NEARBY_WIFI_DEVICES, POST_NOTIFICATIONS)
-                } else {
-                    arrayOf(ACCESS_COARSE_LOCATION, ACCESS_FINE_LOCATION)
-                }
-                requestPermissions(required, 1)
+            } else if (!hasTransportPermissions(transport, host)) {
+                val required = transport.permissions(host).toMutableList()
+                if (ACCESS_FINE_LOCATION in required) required.add(ACCESS_COARSE_LOCATION)
+                if (Build.VERSION.SDK_INT >= 33) required.add(POST_NOTIFICATIONS)
+                requestPermissions(required.toTypedArray(), 1)
             } else begin()
         }
     }
@@ -169,18 +169,19 @@ class MainActivity : WgniActivity() {
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
         if (code != 1 || Link.provider != null) return
-        if (checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) begin()
-        else rejected(R.string.permission)
+        if (hasTransportPermissions(transport, host)) begin()
+        else rejected(transport.permissionError)
     }
 
     private fun rejected(reason: Int) {
-        ConnectionLog(this).record(host, fixed, LogEvent.FAILED, reason)
+        ConnectionLog(this).record(host, fixed, LogEvent.FAILED, reason, transport = transport)
         Link.show(reason)
     }
 
     private fun begin() {
-        awareError()?.let { rejected(it); return }
-        if (Build.VERSION.SDK_INT < 33 && getSystemService(LocationManager::class.java)?.isLocationEnabled != true) {
+        transportError(transport, host)?.let { rejected(it); return }
+        if (transport == Transport.AWARE && Build.VERSION.SDK_INT < 33 &&
+            getSystemService(LocationManager::class.java)?.isLocationEnabled != true) {
             rejected(R.string.permission)
             return
         }
@@ -204,9 +205,57 @@ class MainActivity : WgniActivity() {
         if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
     }
 
-    private fun launch() {
+    private fun showChooser(dialog: AlertDialog) {
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        chooser = dialog
+        dialog.setOnDismissListener { if (chooser === dialog) chooser = null }
+        dialog.show()
+    }
+
+    private fun chooseTransport() {
+        val labels = Transport.entries.map { getString(it.label) }
+        showChooser(AlertDialog.Builder(this).setTitle(R.string.transport_method)
+            .setSingleChoiceItems(labels.toTypedArray(), transport.ordinal) { dialog, index ->
+                dialog.dismiss()
+                if (Link.provider == null && index != transport.ordinal) {
+                    transport = Transport.entries[index]
+                    options.edit().putString("transport", transport.name).apply()
+                    Link.show(R.string.idle)
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null).create())
+    }
+
+    // Keep the selected address only for this connection and its retries.
+    @SuppressLint("MissingPermission")
+    private fun chooseProvider() {
+        try {
+            val paired = getSystemService(BluetoothManager::class.java)?.adapter?.bondedDevices.orEmpty()
+                .filter { it.type != BluetoothDevice.DEVICE_TYPE_LE }
+                .sortedBy { it.address }
+            if (paired.isEmpty()) {
+                rejected(R.string.bt_pair_first)
+                return
+            }
+            val labels = paired.map { listOfNotNull(it.name, it.address).joinToString("\n") }
+            showChooser(AlertDialog.Builder(this).setTitle(R.string.bt_choose)
+                .setItems(labels.toTypedArray()) { _, index ->
+                    if (Link.provider == null && !host && transport == Transport.CLASSIC) launch(paired[index].address)
+                }
+                .setNegativeButton(android.R.string.cancel, null).create())
+        } catch (_: SecurityException) {
+            rejected(R.string.bt_permission)
+        }
+    }
+
+    private fun launch(device: String? = null) {
+        if (!host && transport == Transport.CLASSIC && device == null) {
+            chooseProvider()
+            return
+        }
         val intent = Intent(this, LinkService::class.java)
-            .putExtra("host", host).putExtra("fixed", fixed)
+            .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
+        if (device != null) intent.putExtra("device", device)
         if (host && fixed && timer.selected && !timer.prepare(intent)) return
         if (!fixed) {
             val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
@@ -236,6 +285,8 @@ class MainActivity : WgniActivity() {
         if (Link.listener == ::render) Link.listener = null
         resumed = false
         timing.removeCallbacks(tick)
+        chooser?.dismiss()
+        chooser = null
         timer.dismiss()
         dialogs.dismiss()
         dns.dismiss()
@@ -281,7 +332,7 @@ class MainActivity : WgniActivity() {
         val running = Link.provider != null
         renderSelectors(running)
         val saved = fixed && codes.exists(host)
-        val unavailable = if (running) null else awareError()
+        val unavailable = if (running) null else transportError(transport, host)
         timer.render(host && fixed, running)
         renderCodes(running, saved)
         renderStatus(running, unavailable)
@@ -312,7 +363,11 @@ class MainActivity : WgniActivity() {
         if (running) {
             roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
             modes.check(if (Link.fixed) R.id.fixed else R.id.once)
+            transport = Link.transport
         }
+        picker.isEnabled = !running
+        picker.setText(transport.label)
+        text(R.id.transport_intro).setText(transport.intro)
         for (group in listOf(roles, modes)) {
             for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = !running
         }
@@ -329,10 +384,10 @@ class MainActivity : WgniActivity() {
             else -> R.color.secondary
         }
         text(R.id.transport).apply {
-            text = if (running) getString(R.string.session_mode,
+            val mode = if (running) getString(R.string.session_mode,
                 getString(if (host) R.string.provider else R.string.receiver),
-                getString(if (fixed) R.string.fixed else R.string.once))
-            else getString(R.string.transport_name)
+                getString(if (fixed) R.string.fixed else R.string.once)) else null
+            text = listOfNotNull(getString(transport.label), mode).joinToString("\n")
             setTextColor(getColor(accent))
             compoundDrawableTintList = getColorStateList(accent)
         }
@@ -347,7 +402,7 @@ class MainActivity : WgniActivity() {
         text(R.id.help).apply {
             visibility = when {
                 status == R.string.active -> View.VISIBLE
-                running || status == R.string.unsupported -> View.GONE
+                running || status == unavailable -> View.GONE
                 else -> View.VISIBLE
             }
             setText(when {

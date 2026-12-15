@@ -1,0 +1,14 @@
+<resources>
+    <string name="transport_method">连接方式</string>
+    <string name="transport_classic">经典蓝牙</string>
+    <string name="transport_coded">低功耗蓝牙长距离模式</string>
+    <string name="aware_intro">请在两台设备上开启 Wi-Fi。WGNI 会直接查找另一台设备，无需开启热点。</string>
+    <string name="classic_intro">请先在 Android 蓝牙设置中将 A 和 B 配对。在 B 上点按“连接”，然后从已配对的设备中选择 A。</string>
+    <string name="coded_intro">请在两台设备上开启蓝牙。首次连接时请将两台设备靠近，确认配对请求来自对方后再同意。LE Coded PHY 模式优先考虑传输距离，速度较慢。</string>
+    <string name="bt_choose">选择 A · 已配对的提供端</string>
+    <string name="bt_pair_first">请先在 Android 蓝牙设置中将 A 和 B 配对，然后再次点按“连接”。</string>
+    <string name="bt_permission">请授予“附近的设备”权限。运行 Android 11 的 B 在扫描低功耗蓝牙设备时还需精确位置权限，并且要开启定位服务。</string>
+    <string name="bt_disabled">请在两台设备上开启蓝牙。</string>
+    <string name="bt_unsupported">此设备不支持经典蓝牙。</string>
+    <string name="coded_unsupported">长距离模式需要低功耗蓝牙 LE Coded PHY 和扩展广播支持。请尝试使用经典蓝牙。</string>
+</resources>

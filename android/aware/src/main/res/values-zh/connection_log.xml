@@ -2,7 +2,7 @@
     <string name="log_short">日志</string>
     <string name="log_title">连接日志</string>
     <string name="log_info">本机保留最近 %1$d 条记录，不保存连接码、PIN、地址或数据包内容。</string>
-    <string name="log_metadata">%1$s  ·  %2$s</string>
+    <string name="log_metadata">%1$s  ·  %2$s  ·  %3$s</string>
     <string name="log_empty">暂无连接记录</string>
     <string name="log_empty_hint">开始共享或连接其他设备后，连接状态的变化会显示在这里。</string>
     <string name="log_clear">清空</string>

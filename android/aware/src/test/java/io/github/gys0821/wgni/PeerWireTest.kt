@@ -53,7 +53,7 @@ class PeerWireTest {
         override fun getOutputStream(): OutputStream = output
         override fun close() = closed.countDown()
         fun wire(onLate: () -> Unit = {}) =
-            PeerWire(this, { events.add("timeout") }, { events.add("error") }, { timer.now }, timer, onLate)
+            PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer, onLate)
         fun expect(vararg bytes: Byte) = assertArrayEquals(bytes, sent.poll(3, SECONDS))
     }
 

@@ -92,9 +92,11 @@ internal data class Snapshot(
     val error: ErrorInfo? = null,
     val probe: ProbeResult? = null,
     val probeMs: Long? = null,
-    val rate: TransferRate? = null
+    val rate: TransferRate? = null,
+    val transport: Transport = Transport.AWARE
 ) {
     fun json(): JSONObject = JSONObject().apply {
+        put("transport", transport.name)
         put("stage", stage.name)
         put("route", route?.name)
         put("interactive", interactive)
@@ -151,7 +153,8 @@ internal data class Snapshot(
                 error = optJSONObject("error")?.let(ErrorInfo::read),
                 probe = if (isNull("probe")) null else ProbeResult.valueOf(getString("probe")),
                 probeMs = millis("probeMs"),
-                rate = optJSONObject("rate")?.let { TransferRate(it.getLong("sent"), it.getLong("received")) }
+                rate = optJSONObject("rate")?.let { TransferRate(it.getLong("sent"), it.getLong("received")) },
+                transport = Transport.valueOf(optString("transport", Transport.AWARE.name))
             )
         }
     }

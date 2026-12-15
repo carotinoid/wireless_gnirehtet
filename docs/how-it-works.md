@@ -2,7 +2,7 @@
 
 [Setup](../README.md) · [DNS](#dns-server-selection-and-response-checks) · [Reconnection](#standby-and-reconnection) · [Sharing timer](#sharing-timer) · [Diagnostics](#connection-log) · [Source](#source)
 
-**When B opens a web page, the Termux relay on A connects to the web server.** Wi-Fi Aware carries packets between the devices. A uses mobile data to reach the internet.
+**When B opens a web page, the Termux relay on A connects to the web server.** The selected wireless link carries packets between the devices. A uses mobile data to reach the internet. The diagram shows Wi-Fi Aware, the default. [Bluetooth setup](#bluetooth-setup) changes how A and B establish the stream before exchanging the session ID.
 
 ```mermaid
 sequenceDiagram
@@ -43,7 +43,7 @@ Open [**Settings → Language**](../README.md#language-settings) to choose **Sys
 
 On A, tap **Start sharing** in one-time mode or **Allow connections** in fixed mode. WGNI checks that Android has validated the default cellular network and that it is outside a VPN. When you tap **Connect** on B, the app requests Android VPN consent if needed. B creates the VPN interface only after the relay responds.
 
-In one-time mode, A generates a random code each time sharing starts. In fixed mode, each device reads its own saved code. Both modes use the 16-character code for two purposes.
+In one-time mode, A generates a random code each time sharing starts. In fixed mode, each device reads its own saved code. With Wi-Fi Aware, both modes use the 16-character code for two purposes.
 
 - **Discovery.** Each device hashes a mode-specific prefix followed by the code with SHA-256. The prefix is `wgni-v2/` for one-time codes and `wgni-fixed-v1/` for fixed codes. The same code in different modes produces different service names. Each device takes the first 12 bytes of the hash, encodes them as 24 hexadecimal characters and adds the prefix `wgni-`. A answers discovery requests for this service name. B actively searches for it. A mistyped code will usually cause discovery to time out.
 - **Link encryption.** Both devices remove spaces and convert letters to uppercase before supplying the code as the Wi-Fi Aware passphrase. The app keeps the code out of discovery messages. Share it only with the intended peer, since anyone holding it can attempt to connect.
@@ -56,7 +56,7 @@ A advertises its protocol version in the discovery service information. With 0.4
 
 ## 2. From the wireless link to the relay
 
-Android supplies link-local IPv6 addresses and identifies the network interface for the data path. These addresses are used only between the two devices. Android selects the frequency band. On Android 13 and later, **Log → Diagnostics** shows the frequency when Android reports channel information.
+For Wi-Fi Aware, Android supplies link-local IPv6 addresses and identifies the network interface for the data path. These addresses are used only between the two devices. Android selects the frequency band. On Android 13 and later, **Log → Diagnostics** shows the frequency when Android reports channel information.
 
 1. WGNI on A accepts one TCP connection on port `31417` of its Wi-Fi Aware address. It checks that the connecting address matches the peer reported by Android.
 2. B calls `Network.bindSocket()` to bind the socket to Wi-Fi Aware, then `VpnService.protect()` to keep the tunnel socket outside the VPN. It then connects to A. Since 0.2.1, WGNI **initializes the socket before requesting protection**. This fixes a failure in 0.2.0 that could disconnect B just after code entry.
@@ -65,6 +65,15 @@ Android supplies link-local IPv6 addresses and identifies the network interface 
 5. After reading all four bytes, B opens **TUN**, Android’s virtual network interface. During recovery it reuses the existing interface. WGNI reads outbound IP packets from TUN and writes returning packets to it.
 
 A displays **Connected** after sending the client ID. B displays it when TUN is ready. Neither step tests access to a remote server. To check internet access, disable B’s mobile data and other internet connections, then open a fresh HTTPS page on B. See the [device test checklist](aware-test.md) for more checks.
+
+### Bluetooth setup
+
+Bluetooth replaces steps 1 and 2 above. A and B derive a service UUID from the code, code type and selected method using HMAC-SHA256. The UUID is observable and repeats when the same fixed code is reused. Choose a randomly generated code and share it only with the intended peer.
+
+- **Classic** uses Android’s secure RFCOMM sockets. B opens the service on the paired provider selected by the user.
+- **Long Range** uses connectable extended advertising with LE Coded PHY. A advertises the service UUID and the dynamic channel number (PSM). B filters for matching coded advertisements and uses GATT to request S=8 and read the negotiated transmit and receive PHY. Both must report LE Coded. Android does not confirm the exact coding scheme or guarantee a distance. B keeps GATT open to observe PHY changes. The secure LE L2CAP connection-oriented channel carries the packets.
+
+Both peers exchange fresh nonces and verify a role-specific HMAC-SHA256 proof of the code over the encrypted socket. They then continue at step 3 with the same session, relay, VPN, DNS monitoring and heartbeat protocol as Wi-Fi Aware. Bluetooth sockets operate outside the IP network. The diagnostics show the selected method and channel, and the receiver reports the initial LE Coded check. See the [device test guide](bluetooth-test.md).
 
 ## DNS server selection and response checks
 
@@ -177,6 +186,8 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 | [FixedCodes.kt](../android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | Encrypted storage for fixed codes and the relay PIN |
 | [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | Code generation and service name derivation |
 | [AwareLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | Discovery, rediscovery and encrypted data path |
+| [BluetoothConnector.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
+| [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID and mutual authentication |
 | [LinkService.kt](../android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | Standby, retries, VPN setup and cleanup |
 | [TimerControls.kt](../android/aware/src/main/java/io/github/gys0821/wgni/TimerControls.kt) | Duration, Relay PIN and alarm access |
 | [ShareTimer.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ShareTimer.kt) · [timed_relay.py](../termux/timed_relay.py) | Sharing deadline and relay shutdown |

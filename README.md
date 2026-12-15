@@ -1,19 +1,21 @@
 # WGNI Aware 0.5.0
 
-Share device A’s LTE or 5G connection with device B over an encrypted Wi-Fi Aware link. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
+Share device A’s LTE or 5G connection with device B over Wi-Fi Aware (default), Bluetooth Classic or Bluetooth LE Long Range. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
+
+**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Look for **Connection method** on the main screen to identify this build. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
 
 ```mermaid
 flowchart LR
-    B["B · Local VPN"] <-->|"Wi-Fi Aware"| A["A · WGNI"]
+    B["B · Local VPN"] <-->|"Wi-Fi Aware or Bluetooth"| A["A · WGNI"]
     A <-->|"127.0.0.1:31416"| R["A · Termux relay"]
     R <-->|"LTE / 5G"| S["Internet"]
 ```
 
 ## Requirements
 
-Both devices need **Android 11 or later** and **Wi-Fi Aware**. Keep Wi-Fi on. WGNI discovers nearby devices directly, so you can skip the Wi-Fi network list. You can use WGNI without root access, wireless debugging or a separate Gnirehtet APK.
+Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). You can use WGNI without root access, wireless debugging or a separate Gnirehtet APK.
 
 | Device | What to install | What it does |
 | --- | --- | --- |
@@ -53,9 +55,17 @@ Tap the **Settings** gear at the top of the main screen. Under **Language**, cho
 
 ## Connect the devices
 
-Keep the devices nearby. Leave Wi-Fi enabled on both, disconnect from access points and turn off hotspots, Wi-Fi Direct and other VPNs. Check that A can open a web page over LTE or 5G. For the first test, disable B’s mobile data so you can verify the shared connection.
+Keep the devices nearby. Disconnect from access points and turn off hotspots, Wi-Fi Direct and other VPNs. Check that A can open a web page over LTE or 5G. For the first test, disable B’s mobile data so you can verify the shared connection.
 
-Grant **Nearby devices** access on Android 13 and later. On Android 11 and 12, grant **Precise location** and turn on Location services. Select **A · Provider** on A and **B · Receiver** on B. Under **Pairing method**, select the same code type on both devices.
+Select **A · Provider** on A and **B · Receiver** on B. Choose the same **Connection method** and code type under **Pairing method** on both devices.
+
+| Connection method | Setup |
+| --- | --- |
+| Wi-Fi Aware | Keep Wi-Fi on. Grant **Nearby devices** access on Android 13 and later. On Android 11 and 12, grant **Precise location** and turn on Location services. |
+| Bluetooth Classic | Pair both devices in Android Bluetooth settings first. On B, select A from the paired devices after tapping **Connect** and approving the VPN. |
+| Bluetooth LE Long Range | Both devices need LE Coded PHY and extended advertising. Turn Bluetooth on and approve pairing only with the intended peer. On Android 11, B needs **Precise location** and Location services for scanning. |
+
+For Bluetooth on Android 12 and later, grant **Nearby devices** access when requested. Wi-Fi can remain off. Long Range requests S=8 and verifies LE Coded in both directions. Range and throughput depend on the controllers and environment. If setup fails, select another method manually on both devices.
 
 ### One-time code
 
@@ -116,7 +126,7 @@ If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least
 
 ## Connection log
 
-Tap **Log** on either device to open **Connection log**.
+Tap **Log** on either device to open **Connection log**. Diagnostics, history and text exports identify the connection method. Earlier 0.5.0 entries appear as Wi-Fi Aware. Bluetooth diagnostics show the setup stage and channel. On B, an active Long Range session shows the bidirectional PHY check made at connection time.
 
 - **History** lists the latest events first. Tap an event to see its details. After a disconnect, compare the first warning or failure before the retries on **both devices**. Match the local times and device roles. Session numbers are local to each device.
 - **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s mobile data and relay, then B’s DNS and VPN counters.
@@ -132,6 +142,10 @@ Open **Log → History** on **both devices** before retrying. Keep the pairing c
 | --- | --- |
 | `DISCOVERY_SEND`, `DISCOVERY_REPLY` | Discovery messages failed or a reply timed out. Check that A is still waiting for B and move the devices closer. |
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
+| `BT_PERMISSION`, `BT_PAIR` | Check the permissions above. For Classic, pair the devices in Android settings. |
+| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Verify the selected provider, code and code type on both devices. Check for pending pairing prompts. |
+| `BT_ADVERTISE`, `BT_SCAN`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. For a scan failure, wait 30 seconds before retrying. |
+| `BT_LOST` | Check Bluetooth and battery settings on both devices and move closer. |
 | `RELAY_CONNECT`, `RELAY_ID` | Verify that the Termux relay is running on A. |
 | `VPN_PROTECT`, `VPN_START` | Check VPN permission on B and close other VPNs. |
 | `DNS_CONFIG` | Save valid IPv4 addresses or select **Default** on B. |

@@ -2,7 +2,7 @@
     <string name="log_short">Log</string>
     <string name="log_title">Connection log</string>
     <string name="log_info">Local event limit · %1$d. No codes, PINs, addresses or packet contents.</string>
-    <string name="log_metadata">%1$s  ·  %2$s</string>
+    <string name="log_metadata">%1$s  ·  %2$s  ·  %3$s</string>
     <string name="log_empty">No connection events yet</string>
     <string name="log_empty_hint">Start sharing or connect to another device to see updates here.</string>
     <string name="log_clear">Clear</string>

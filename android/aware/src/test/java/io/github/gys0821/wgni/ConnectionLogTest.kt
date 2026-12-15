@@ -13,6 +13,7 @@ import android.widget.Button
 import android.widget.ListView
 import android.widget.TextView
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -168,6 +169,88 @@ class ConnectionLogTest {
         assertEquals(Fault.PEER_READ, entry.fault)
         assertNull(entry.snapshot)
         assertFalse(LogText(app).export(listOf(entry)).contains("private.example"))
+    }
+
+    @Test fun mixedHistoryRetainsTheOriginalTransportAcrossUpgradeAndRecovery() {
+        history.record(true, false, LogEvent.STOPPED, snapshot = Snapshot(channels = listOf(5180)))
+        val prefs = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE)
+        val legacy = org.json.JSONObject(prefs.getString("1", "")!!).apply {
+            remove("transport")
+            getJSONObject("snapshot").remove("transport")
+        }
+        prefs.edit().putString("1", legacy.toString()).apply()
+        val first = history.begin(false, true, Transport.CLASSIC)
+        history.record(false, true, LogEvent.RETRY, fault = Fault.BT_CONNECT, session = first,
+            snapshot = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CLASSIC))
+        val next = ConnectionLog(app)
+        val second = next.begin(true, false, Transport.CODED)
+        next.record(true, false, LogEvent.FAILED, R.string.bt_permission, session = second, transport = Transport.CODED)
+        val items = next.entries().reversed()
+        assertEquals(listOf(LogEvent.STOPPED, LogEvent.START, LogEvent.RETRY, LogEvent.UNFINISHED,
+            LogEvent.START, LogEvent.FAILED), items.map { it.event })
+        assertEquals(Transport.AWARE, items.first().transport)
+        assertEquals(Transport.AWARE, items.first().snapshot?.transport)
+        assertTrue(items.filter { it.session == first }.all { it.transport == Transport.CLASSIC })
+        assertTrue(items.filter { it.session == second }.all { it.transport == Transport.CODED })
+        assertEquals(Transport.CLASSIC, items[2].snapshot?.transport)
+        assertEquals(R.string.bt_permission, items.last().reason)
+        val log = LogText(app).export(items)
+        for (transport in Transport.entries) assertTrue(log.contains(app.getString(transport.label)))
+        assertTrue(log.contains("5180 MHz"))
+    }
+
+    @Test fun bluetoothDiagnosticsAndExportUseLocalLabelsWithoutAddressesOrAwareHints() {
+        val secrets = listOf("22:33:44:55:66:77", "My receiver", PairCode.generate(), java.util.UUID.randomUUID().toString())
+        val snapshot = Snapshot(stage = Stage.PATH, transport = Transport.CODED,
+            error = ErrorInfo.from(IOException(secrets.joinToString())))
+        history.record(false, true, LogEvent.FAILED, fault = Fault.BT_PHY, snapshot = snapshot)
+        history.record(true, true, LogEvent.WRITE_STALL, snapshot = Snapshot(stage = Stage.ACTIVE,
+            transport = Transport.CLASSIC, traffic = TrafficSample(writeMs = 6_000)))
+        val entries = history.entries()
+        val stored = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE).all.toString()
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            val output = format.export(entries)
+            assertEquals(locale.getString(R.string.log_bt_phy), format.issueTitle(entries.last()))
+            for (id in listOf(Transport.CODED.label, Transport.CLASSIC.label, R.string.bt_phy_error,
+                R.string.hint_bt_write, R.string.stage_coded_channel)) assertTrue(output.contains(locale.getString(id)))
+            assertTrue(output.contains("BT_PHY · IOException"))
+            assertTrue(output.contains("RFCOMM"))
+            assertFalse(output.contains("Wi-Fi Aware"))
+            assertFalse(output.contains(locale.getString(R.string.diag_coded_phy)))
+            for (value in secrets) {
+                assertFalse(stored.contains(value))
+                assertFalse(output.contains(value))
+            }
+        }
+    }
+
+    @Test fun liveDiagnosticsReportCodedPhyOnlyAfterConnectionOnB() {
+        val coded = Snapshot(stage = Stage.ACTIVE, transport = Transport.CODED, channels = listOf(5180),
+            traffic = TrafficSample(tcpAttempts = 3, peerAgeMs = 500, pings = 2, pongs = 1),
+            dns = DnsSample(0, 1, 2, 16, 5))
+        val confirmed = app.getString(R.string.diag_coded_phy)
+        val format = LogText(app)
+        assertFalse(format.readings(coded, true, live = true).contains(confirmed))
+        Link.show(R.string.active, false)
+        Link.inspect = { coded }
+        val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
+        val screen = controller.get()
+        screen.findViewById<View>(R.id.diagnostics_tab).performClick()
+        val details = screen.findViewById<TextView>(R.id.live_readings)
+        assertTrue(details.text.contains(screen.getString(Transport.CODED.label)))
+        assertTrue(details.text.contains("LE L2CAP CoC"))
+        assertTrue(details.text.contains(confirmed))
+        assertTrue(details.text.contains("RCODE 5"))
+        assertTrue(details.text.contains(screen.getString(R.string.diag_heartbeat, 2, 1)))
+        assertFalse(details.text.contains("5180"))
+        assertFalse(details.text.contains(screen.getString(R.string.diag_connects, 3)))
+        Link.inspect = { Snapshot(stage = Stage.DISCOVERY, transport = Transport.CODED) }
+        main.idleFor(java.time.Duration.ofSeconds(1))
+        assertTrue(details.text.contains(screen.getString(R.string.stage_coded_scan)))
+        assertFalse(details.text.contains(confirmed))
+        controller.pause().stop().destroy()
     }
 
     @Test @Config(sdk = [30, 35])

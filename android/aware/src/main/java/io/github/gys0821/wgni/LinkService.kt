@@ -1,6 +1,9 @@
 package io.github.gys0821.wgni
 
 import android.app.*
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -8,6 +11,7 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.net.*
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Build
@@ -15,6 +19,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import java.io.Closeable
+import java.io.IOException
 import java.net.InetAddress
 import java.security.SecureRandom
 
@@ -33,8 +39,13 @@ class LinkService : VpnService() {
     private var running = false
     private var stopping = false
     private var monitoring = false
-    private var watchingAware = false
-    private var link: AwareLink? = null
+    private var watchingRadio = false
+    private var transport = Transport.AWARE
+    private var device: String? = null
+    private val bluetooth get() = transport != Transport.AWARE
+    private val unavailable get() = if (bluetooth) R.string.bt_disabled else R.string.unavailable
+    private var link: Closeable? = null
+    private val enhanced get() = bluetooth || (link as? AwareLink)?.enhanced == true
     private var transfer: Transfer? = null
     private var tunnel: TunnelSession? = null
     private var dnsServers: List<InetAddress> = emptyList()
@@ -76,7 +87,7 @@ class LinkService : VpnService() {
     private fun snapshot(error: Exception? = null): Snapshot {
         val power = getSystemService(PowerManager::class.java)!!
         return Snapshot(
-            stage = stage, route = if (host) runCatching { route() }.getOrNull() else null,
+            transport = transport, stage = stage, route = if (host) runCatching { route() }.getOrNull() else null,
             interactive = power.isInteractive, saving = power.isPowerSaveMode, idle = power.isDeviceIdleMode,
             elapsedMs = Link.activeSince?.takeIf { active }?.let { SystemClock.elapsedRealtime() - it },
             channels = Link.frequencies, traffic = transfer?.sample(), dns = dnsMonitor?.sample(),
@@ -87,7 +98,7 @@ class LinkService : VpnService() {
 
     private fun record(event: LogEvent, reason: Int? = null, fault: Fault? = null, value: Long = 0,
                        snapshot: Snapshot? = null) {
-        history.record(host, fixed, event, reason, fault, value, logSession, snapshot)
+        history.record(host, fixed, event, reason, fault, value, logSession, snapshot, transport = transport)
     }
 
     private val labels get() = AppLanguage.localized(this)
@@ -137,13 +148,20 @@ class LinkService : VpnService() {
     }
     private var lastRoute: Route? = null
 
+    private fun radioError(): Int? {
+        if (bluetooth && !hasTransportPermissions(transport, host)) return R.string.bt_permission
+        return transportError(transport, host)
+    }
+
     private val availability = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (!running || stopping || !watchingAware) return
-            if (awareError() == R.string.unavailable) {
-                if (accepting || resumable) pauseUntil(R.string.unavailable)
-                else finish(R.string.unavailable)
-            } else if (waitingFor == R.string.unavailable) startAttempt()
+            if (!running || stopping || !watchingRadio) return
+            // Read the adapter state directly, ignoring the broadcast payload.
+            val error = radioError()
+            if (error != null) {
+                if (error == unavailable && (accepting || resumable)) pauseUntil(error)
+                else finish(error)
+            } else if (waitingFor == unavailable) startAttempt()
         }
     }
 
@@ -159,10 +177,19 @@ class LinkService : VpnService() {
         fixed = intent?.getBooleanExtra("fixed", false) == true
         running = true
         try {
-            startForeground(1, notification())
+            transport = intent?.getStringExtra("transport")?.let(Transport::valueOf) ?: Transport.AWARE
+            Link.transport = transport
+            device = intent?.getStringExtra("device")
+            // On Android 11 BLE receiver scans count as location access, including
+            // when reconnecting after the user has left the activity.
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (Build.VERSION.SDK_INT == 30 && transport == Transport.CODED && !host) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            startForeground(1, notification(), types)
             stage = Stage.PREPARE
             replyTimeouts = 0
-            logSession = history.begin(host, fixed)
+            logSession = history.begin(host, fixed, transport)
             Link.inspect = { snapshot() }
             secret = if (fixed) {
                 try {
@@ -176,7 +203,7 @@ class LinkService : VpnService() {
                 finish(R.string.invalid_key)
                 return START_NOT_STICKY
             }
-            awareError()?.let { finish(it); return START_NOT_STICKY }
+            radioError()?.let { finish(it); return START_NOT_STICKY }
             if (host) {
                 if (!mobile()) {
                     finish(R.string.mobile)
@@ -208,7 +235,7 @@ class LinkService : VpnService() {
             }
             beginSession()
         } catch (e: SecurityException) {
-            finish(R.string.permission, error = e)
+            finish(transport.permissionError, error = e)
         } catch (e: RuntimeException) {
             finish(R.string.failed, error = e)
         }
@@ -269,16 +296,19 @@ class LinkService : VpnService() {
                 monitoring = true
                 window = SecureRandom().nextLong()
             }
-            if (fixed) {
-                val filter = IntentFilter(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
-                if (Build.VERSION.SDK_INT >= 33) registerReceiver(availability, filter, RECEIVER_NOT_EXPORTED)
-                else registerReceiver(availability, filter)
-                watchingAware = true
+            if (fixed || bluetooth) {
+                val filter = IntentFilter(if (bluetooth) BluetoothAdapter.ACTION_STATE_CHANGED
+                    else WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED)
+                if (Build.VERSION.SDK_INT >= 33) {
+                    // The Bluetooth state broadcast comes from a separate privileged UID.
+                    registerReceiver(availability, filter, if (bluetooth) RECEIVER_EXPORTED else RECEIVER_NOT_EXPORTED)
+                } else registerReceiver(availability, filter)
+                watchingRadio = true
             }
             if (!accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
             startAttempt()
         } catch (e: SecurityException) {
-            finish(R.string.permission, error = e)
+            finish(transport.permissionError, error = e)
         } catch (e: RuntimeException) {
             finish(R.string.failed, error = e)
         }
@@ -286,8 +316,8 @@ class LinkService : VpnService() {
 
     private fun requestStop(message: Int) {
         if (!running || stopping) return
-        if (host && active && link?.enhanced == true) {
-            // Allow the peer to receive STOP before closing the relay and the Aware link.
+        if (host && active && enhanced) {
+            // Allow the peer to receive STOP before closing the relay and the link.
             stopping = true
             Link.changeTimer = null
             Link.listener?.invoke()
@@ -297,12 +327,14 @@ class LinkService : VpnService() {
         } else finish(message)
     }
 
-    internal fun vpnBuilder(network: Network, servers: List<InetAddress>): Builder {
+    internal fun vpnBuilder(network: Network?, servers: List<InetAddress>): Builder {
         require(servers.isNotEmpty())
         val builder = Builder().setSession(labels.getString(R.string.app_name))
             .addAddress(InetAddresses.parseNumericAddress("10.0.0.2"), 32)
             .addRoute(InetAddresses.parseNumericAddress("0.0.0.0"), 0)
-            .setMtu(1500).setUnderlyingNetworks(arrayOf(network)).setBlocking(false)
+            .setMtu(1500).setBlocking(false)
+        // Only Aware has an IP socket and a corresponding Android Network.
+        if (network != null) builder.setUnderlyingNetworks(arrayOf(network))
         servers.forEach { builder.addDnsServer(it) }
         return builder
     }
@@ -319,8 +351,8 @@ class LinkService : VpnService() {
         waitingFor = 0
         val attempt = generation
         try {
-            awareError()?.let {
-                if (it == R.string.unavailable && (accepting || resumable)) pauseUntil(it, previousWait) else finish(it)
+            radioError()?.let {
+                if (it == unavailable && (accepting || resumable)) pauseUntil(it, previousWait) else finish(it)
                 return
             }
             if (host && !mobile()) {
@@ -342,18 +374,23 @@ class LinkService : VpnService() {
                 Link.show(if (accepting) R.string.fixed_waiting else R.string.waiting, host,
                     if (host && !fixed) code else null, diagnostic = lastIssue, fixed = fixed)
             }
+            val progress = {
+                if (current(attempt)) {
+                    // The peer setup timeout is independent of A’s sharing timer.
+                    if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
+                    stage = Stage.PATH
+                    record(LogEvent.CONNECTING)
+                    if (!resumable) Link.show(R.string.connecting, host, fixed = fixed)
+                }
+            }
+            if (bluetooth) {
+                startBluetooth(attempt, code, progress)
+                return
+            }
             val next = AwareLink(this, main, host, code, fixed,
                 frequencies = { if (current(attempt)) Link.updateFrequencies(it) },
                 waitingReply = { if (current(attempt)) stage = Stage.REPLY },
-                progress = {
-                    if (current(attempt)) {
-                        // The peer setup timeout is independent of A’s sharing timer.
-                        if (accepting) main.postDelayed(timeout, SETUP_TIMEOUT)
-                        stage = Stage.PATH
-                        record(LogEvent.CONNECTING)
-                        if (!resumable) Link.show(R.string.connecting, host, fixed = fixed)
-                    }
-                },
+                progress = progress,
                 rediscover = { fault ->
                     if (current(attempt) && fixed && !host) {
                         stage = Stage.REPLY
@@ -373,7 +410,6 @@ class LinkService : VpnService() {
                 ready = { network, local, peer ->
                     if (current(attempt)) {
                         stage = Stage.TRANSFER
-                        val enhanced = link?.enhanced == true
                         if (resumable && !enhanced) {
                             // Never silently drop the pinned allowance on a retry.
                             finish(Fault.WINDOW_CHANGED.message, Fault.WINDOW_CHANGED)
@@ -390,13 +426,55 @@ class LinkService : VpnService() {
             link = next
             next.start()
         } catch (e: SecurityException) {
-            finish(R.string.permission, error = e)
+            finish(transport.permissionError, error = e)
         } catch (e: RuntimeException) {
             endAttempt(R.string.failed, error = e)
         }
     }
 
-    private fun newTransfer(attempt: Long, network: Network, enhanced: Boolean): Transfer {
+    private fun startBluetooth(attempt: Long, code: String, progress: () -> Unit) {
+        val serviceId = BluetoothProtocol.serviceId(transport, code, fixed)
+        fun failed(fault: Fault, error: Exception?) {
+            if (current(attempt)) disconnected(fault, error)
+        }
+
+        fun ready(socket: BluetoothSocket) {
+            if (!current(attempt)) {
+                runCatching { socket.close() }
+                return
+            }
+            if (transport == Transport.CLASSIC) progress()
+            stage = Stage.TRANSFER
+            // BluetoothSocket lacks SO_TIMEOUT. Bound the mutual proof and
+            // relay handshake without extending the original discovery deadline.
+            main.postDelayed(timeout, BLUETOOTH_HANDSHAKE_MS)
+            try {
+                val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
+                val task = newTransfer(attempt, null, enhanced = true)
+                transfer = task
+                task.bluetooth(peer, host, transport, code, fixed)
+            } catch (e: SecurityException) {
+                runCatching { socket.close() }
+                failed(Fault.BT_PERMISSION, e)
+            } catch (e: IOException) {
+                runCatching { socket.close() }
+                failed(Fault.BT_CONNECT, e)
+            }
+        }
+
+        if (transport == Transport.CLASSIC) {
+            val adapter = requireNotNull(getSystemService(BluetoothManager::class.java)?.adapter)
+            val connector = BluetoothConnector(main, ::ready, ::failed)
+            link = connector
+            connector.classic(adapter, host, device, serviceId)
+        } else {
+            val coded = CodedLink(this, main, host, serviceId, progress, ::ready, ::failed)
+            link = coded
+            coded.start()
+        }
+    }
+
+    private fun newTransfer(attempt: Long, network: Network?, enhanced: Boolean): Transfer {
         val servers = dnsServers
         var acceptedWindow: Long? = null
         dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
@@ -425,13 +503,13 @@ class LinkService : VpnService() {
         )
     }
 
-    private fun connected(network: Network, enhanced: Boolean, acceptedWindow: Long?) {
+    private fun connected(network: Network?, enhanced: Boolean, acceptedWindow: Long?) {
         main.removeCallbacks(timeout)
         if (resumable) {
-            // The VPN outlives each Aware network. Don't report recovery if
-            // Android rejected the new bearer or revoked the user's VPN grant.
+            // Restore the Aware network or clear the disconnected override for
+            // Bluetooth. Only report recovery once Android accepts the route.
             try {
-                if (!setUnderlyingNetworks(arrayOf(network))) {
+                if (!setUnderlyingNetworks(network?.let { arrayOf(it) })) {
                     if (prepare(this) != null) finish(R.string.vpn_permission)
                     else disconnected(Fault.VPN_ROUTE)
                     return
@@ -473,6 +551,10 @@ class LinkService : VpnService() {
 
     private fun disconnected(fault: Fault, error: Exception? = null) {
         when (fault) {
+            Fault.BT_PERMISSION, Fault.BT_PAIR -> {
+                finish(fault.message, fault, error)
+                return
+            }
             Fault.REMOTE_STOP, Fault.WINDOW_CHANGED, Fault.VPN_PROTECT, Fault.VPN_START,
             Fault.VPN_READ, Fault.VPN_WRITE, Fault.DNS_CONFIG -> if (!host) {
                 finish(fault.message, fault, error)
@@ -492,9 +574,10 @@ class LinkService : VpnService() {
     private fun pauseUntil(reason: Int, previousWait: Int = 0) {
         if (waitingFor == reason) return
         // Periodic availability checks are not new transitions.
-        if (previousWait != reason) record(LogEvent.PAUSED, reason, snapshot = snapshot())
+        val loss = if (reason == R.string.bt_disabled && active) Fault.BT_LOST else null
+        if (previousWait != reason) record(LogEvent.PAUSED, reason, loss, snapshot = snapshot())
         if (active && resumable) {
-            recoveryReason = Fault.AWARE_SESSION.diagnostic(false)
+            recoveryReason = (loss ?: Fault.AWARE_SESSION).diagnostic(false)
             retries = 1
         }
         closeAttempt()
@@ -507,7 +590,7 @@ class LinkService : VpnService() {
 
     private fun endAttempt(message: Int, fault: Fault? = null, error: Exception? = null, left: Boolean = false) {
         if (!running || stopping) return
-        if ((!accepting && !resumable) || message == R.string.permission || message == R.string.unsupported) {
+        if ((!accepting && !resumable) || message == transport.permissionError || message == R.string.unsupported) {
             finish(message, fault, error)
             return
         }
@@ -547,6 +630,7 @@ class LinkService : VpnService() {
         return Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(labels.getString(R.string.app_name))
+            .apply { if (bluetooth) setSubText(labels.getString(transport.label)) }
             .setContentText(labels.getString(when {
                 recovering -> R.string.recovery_notification
                 timer?.deadlineMs != null -> R.string.timer_notification
@@ -621,6 +705,7 @@ class LinkService : VpnService() {
         tunnel = null
         window = null
         secret = null
+        device = null
         dnsServers = emptyList()
         retries = 0
         recoveries = 0
@@ -629,8 +714,8 @@ class LinkService : VpnService() {
         lastIssue = null
         if (monitoring) cm.unregisterNetworkCallback(monitor)
         monitoring = false
-        if (watchingAware) unregisterReceiver(availability)
-        watchingAware = false
+        if (watchingRadio) unregisterReceiver(availability)
+        watchingRadio = false
         Link.show(message, diagnostic = fault?.diagnostic(host, error))
         stopForeground(STOP_FOREGROUND_REMOVE)
     }
@@ -646,6 +731,7 @@ class LinkService : VpnService() {
     companion object {
         internal const val STOP = "io.github.gys0821.wgni.STOP"
         private val RETRY_SECONDS = intArrayOf(1, 2, 4, 8, 15, 30)
+        private const val BLUETOOTH_HANDSHAKE_MS = 20_000L
         private const val SETUP_TIMEOUT = 120000L
     }
 }

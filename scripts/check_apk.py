@@ -1,4 +1,4 @@
-"""Verify Wi-Fi Aware support in the packaged DEX files."""
+"""Check packaged DEX files for Wi-Fi Aware and secure Bluetooth APIs."""
 
 from pathlib import Path
 import sys
@@ -13,12 +13,28 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"setWifiApEnabled",
         b"WifiP2pManager",
         b"HotspotService;",
+        b"listenUsingInsecureRfcommWithServiceRecord",
+        b"createInsecureRfcommSocketToServiceRecord",
+        b"listenUsingInsecureL2capChannel",
+        b"createInsecureL2capChannel",
     ):
         if symbol in code:
-            sys.exit(f"Unexpected hotspot API in APK · {symbol!r}")
-    for symbol in (b"WifiAwareManager", b"setPskPassphrase", b"VpnService"):
+            sys.exit(f"Unexpected network API in APK · {symbol!r}")
+    for symbol in (
+        b"WifiAwareManager",
+        b"setPskPassphrase",
+        b"VpnService",
+        b"listenUsingRfcommWithServiceRecord",
+        b"createRfcommSocketToServiceRecord",
+        b"listenUsingL2capChannel",
+        b"createL2capChannel",
+        b"startAdvertisingSet",
+        b"setPreferredPhy",
+        b"readPhy",
+    ):
         if symbol not in code:
-            sys.exit(f"Missing Aware component · {symbol!r}")
+            sys.exit(f"Missing transport component · {symbol!r}")
 print(
-    "Aware transport present. No known SoftAP, Wi-Fi Direct or tethering entry points."
+    "Aware, RFCOMM and LE CoC present. No known hotspot, Wi-Fi Direct, "
+    "tethering or insecure Bluetooth socket entry points."
 )

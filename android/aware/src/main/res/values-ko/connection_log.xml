@@ -2,7 +2,7 @@
     <string name="log_short">로그</string>
     <string name="log_title">연결 로그</string>
     <string name="log_info">기기에 최근 %1$d건을 보관합니다. 코드, PIN, 주소, 통신 내용은 저장하지 않습니다.</string>
-    <string name="log_metadata">%1$s  ·  %2$s</string>
+    <string name="log_metadata">%1$s  ·  %2$s  ·  %3$s</string>
     <string name="log_empty">아직 연결 기록이 없습니다</string>
     <string name="log_empty_hint">공유를 시작하거나 다른 기기에 연결하면 여기에 기록이 표시됩니다.</string>
     <string name="log_clear">지우기</string>

@@ -49,12 +49,15 @@ class DiagnosticsTest {
         )
         assertEquals("IOException · ECONNRESET", full.error?.label())
         val empty = Snapshot(traffic = TrafficSample(), dns = DnsSample())
-        for (snapshot in listOf(full, empty, Snapshot())) {
+        for (snapshot in listOf(full, empty, Snapshot(), empty.copy(transport = Transport.CLASSIC),
+            empty.copy(transport = Transport.CODED))) {
             val encoded = snapshot.json().toString()
             assertFalse(encoded.contains("private"))
             assertFalse(encoded.contains("secret"))
             assertEquals(snapshot, Snapshot.read(JSONObject(encoded)))
         }
+        val legacy = full.json().apply { remove("transport") }
+        assertEquals(full, Snapshot.read(legacy))
     }
 
     @Test fun failureClassificationRetainsOnlyKnownNames() {

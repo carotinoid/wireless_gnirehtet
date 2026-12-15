@@ -1,6 +1,15 @@
 package io.github.gys0821.wgni
 
 internal enum class Fault(val message: Int) {
+    BT_PERMISSION(R.string.bt_permission),
+    BT_PAIR(R.string.bt_pair_first),
+    BT_LISTEN(R.string.bt_listen_error),
+    BT_CONNECT(R.string.bt_connect_error),
+    BT_ADVERTISE(R.string.bt_advertise_error),
+    BT_SCAN(R.string.bt_scan_error),
+    BT_PHY(R.string.bt_phy_error),
+    BT_AUTH(R.string.bt_auth_error),
+    BT_LOST(R.string.bt_lost),
     AWARE_SESSION(R.string.aware_session),
     DISCOVERY_REPLY(R.string.fault_reply),
     DISCOVERY_SEND(R.string.fault_send),
