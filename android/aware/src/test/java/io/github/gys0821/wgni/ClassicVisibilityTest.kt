@@ -45,10 +45,12 @@ class ClassicVisibilityTest {
         visibility.refresh()
         assertEquals(listOf(false), changes)
         visibility.approval(90)
+        assertTrue(visibility.estimated)
         main.idleFor(Duration.ofMillis(89_999))
         assertEquals(listOf(false, true), changes)
         main.idleFor(Duration.ofMillis(1))
         assertEquals(listOf(false, true, false), changes)
+        assertTrue(visibility.estimated)
         assertEquals(PackageManager.PERMISSION_DENIED, app.checkSelfPermission(BLUETOOTH_SCAN))
     }
 
@@ -77,9 +79,11 @@ class ClassicVisibilityTest {
         visibility.approval(120)
         shadowOf(adapter).setState(BluetoothAdapter.STATE_OFF)
         visibility.refresh()
+        assertFalse(visibility.estimated)
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
         visibility.refresh()
-        assertEquals(listOf(true, false), changes)
+        assertTrue(visibility.estimated)
+        assertEquals(listOf(true, false, false), changes)
     }
 
     @Test fun actualScanModeCanEndAnApprovedGrantEarly() {
@@ -88,11 +92,37 @@ class ClassicVisibilityTest {
         // A fresh positive result takes precedence while the system updates its mode.
         visibility.approval(120)
         assertEquals(listOf(true), changes)
+        assertTrue(visibility.estimated)
         mode(BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE)
         visibility.refresh()
+        assertFalse(visibility.estimated)
         mode(BluetoothAdapter.SCAN_MODE_CONNECTABLE)
         visibility.refresh()
+        assertEquals(listOf(true, true, false), changes)
+    }
+
+    @Test fun approvalRechecksTheAdapterAfterAnImmediateResumeEvenWithoutBroadcasts() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        mode(BluetoothAdapter.SCAN_MODE_CONNECTABLE)
+        visibility.approval(120)
+        visibility.refresh()
+        assertTrue(visibility.estimated)
+        main.idleFor(Duration.ofSeconds(1))
+        assertFalse(visibility.estimated)
         assertEquals(listOf(true, false), changes)
+    }
+
+    @Test fun delayedAdapterConfirmationReplacesTheEstimateBeforeExpiry() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        mode(BluetoothAdapter.SCAN_MODE_CONNECTABLE)
+        visibility.approval(120)
+        mode(BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE)
+        main.idleFor(Duration.ofSeconds(1))
+        assertFalse(visibility.estimated)
+        assertEquals(listOf(true, true), changes)
+        mode(BluetoothAdapter.SCAN_MODE_CONNECTABLE)
+        main.idleFor(Duration.ofSeconds(15))
+        assertEquals(listOf(true, true, false), changes)
     }
 
     @Test @Config(sdk = [30, 35])

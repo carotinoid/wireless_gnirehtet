@@ -4,22 +4,31 @@
 
 ## 준비
 
-1. Android 11 이상인 두 기기에 `test/bluetooth-0.5.0`에서 빌드한 동일한 APK를 설치합니다. 버전은 0.5.0(11)입니다. 두 기기 모두 보조 검색과 전환 취소가 포함된 동일한 테스트 APK로 업데이트하세요. 이전 테스트 APK도 버전 번호가 같습니다. 기존 설정과 기록을 유지하려면 이전 설치본과 서명 키가 같아야 합니다.
+1. Android 11 이상인 두 기기에 `test/bluetooth-0.5.0`에서 빌드한 동일한 APK를 설치합니다. 버전은 0.5.0(11)입니다. 두 기기 모두 클래식 역방향 연결과 BLE 보조 검색이 포함된 동일한 테스트 APK로 업데이트하세요. 이전 테스트 APK도 버전 번호가 같습니다. 기존 설정과 기록을 유지하려면 이전 설치본과 서명 키가 같아야 합니다.
 2. **A · 제공 기기**에서 LTE 또는 5G로 웹 페이지를 열어 보고 Termux에서 `bash "$HOME/wgni-0.5.0/relay.sh"`를 실행합니다. **B · 수신 기기**의 모바일 데이터와 다른 VPN을 끕니다. 세 방식을 모두 시험할 때에는 양쪽 기기에서 Wi-Fi와 블루투스를 켜고 Wi-Fi 공유기 연결은 해제합니다.
-3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 양쪽 코드 종류와 코드는 일치해야 합니다. 앱에서 생성한 임의의 코드를 사용하세요. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
+3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. A가 역방향 탐색을 하려면 A에도 같은 설정이 필요합니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 양쪽 코드 종류와 코드는 일치해야 합니다. 앱에서 생성한 임의의 코드를 사용하세요. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
 
 ## B에서 통신 방식 선택과 전환
 
 1. A에서 **자동 · B가 선택**으로 공유를 시작합니다. 블루투스 클래식을 포함하려면 Android의 임시 기기 공개 요청을 허용합니다. **A에서 연결 또는 대기 중** 목록에 실제 지원하는 방식이 나타나는지 확인합니다.
-2. B에서 **Wi-Fi Aware**를 선택하고 연결합니다. B에서 **통신 방식 전환 → 블루투스 클래식**을 누른 뒤 **장거리 블루투스 LE**, **Wi-Fi Aware** 순으로 바꿔 봅니다. A에서 통신 방식을 직접 바꾸거나 코드를 다시 입력할 필요가 없습니다. 공개 시간이 지난 뒤 클래식으로 처음 전환할 때에는 A에서 **A 다시 공개**를 눌러야 할 수 있습니다.
+2. B에서 **Wi-Fi Aware**를 선택하고 연결합니다. B에서 **통신 방식 전환 → 블루투스 클래식**을 누른 뒤 **장거리 블루투스 LE**, **Wi-Fi Aware** 순으로 바꿔 봅니다. A에서 통신 방식을 직접 바꾸거나 코드를 다시 입력할 필요가 없습니다. 클래식으로 전환할 때 B에 Android 기기 공개 요청이 뜨면 역방향 연결 시험을 위해 허용합니다.
 3. 각 전환 뒤 두 화면과 **로그 → 진단**의 방식이 일치하는지, B에서 새 HTTPS 페이지가 열리는지 확인합니다. VPN과 DNS 설정은 유지됩니다. 전환 중 인터넷이 잠시 끊기고 기존 TCP 연결은 다시 열어야 할 수 있습니다. 타이머를 사용하면 남은 시간이 초기화되지 않는지도 확인합니다.
 4. A에서 사용하지 않는 통신 기능을 끄고 B에서 해당 방식으로 변경해 보세요. 45초 안에 새 경로를 찾지 못해도 기존 경로가 정상이라면 웹 페이지를 열 수 있어야 합니다.
 5. **로그 → 기록**에서 직접 전환 요청, 전환 성공과 실패, 대기 모드 변화를 확인합니다. A가 특정 방식 한 가지만 허용한 경우에는 전환 버튼이 표시되지 않습니다. B가 선택하는 방식은 A에서 허용한 통신 방식이며 실제 연결에는 두 기기에서 해당 무선 기능이 작동해야 합니다.
 
+## 블루투스 클래식 역방향 연결 확인
+
+1. 두 기기에 동일한 새 고정 코드를 설정합니다. A에서 공유를 시작하고, A의 공개 시간이 끝날 때까지 기다립니다. A는 공유를 계속합니다. B에서 클래식을 선택하고 기기 공개를 허용합니다. 이미 연결한 적이 있는 고정 코드를 사용하면 기기 탐색을 생략할 수 있습니다.
+2. B는 먼저 A를 탐색합니다. 약 14초 후에도 연결되지 않으면 지원 기기에서 B의 RFCOMM 수신 소켓을 열고 일반 BLE 1M으로 요청을 알립니다. 진행 중인 탐색에 따라 몇 초 더 걸릴 수 있습니다. A가 해당 요청을 감지하면 자동으로 B를 탐색하고 연결합니다. 이 과정에서 A의 화면을 조작하지 않습니다.
+3. 양쪽 **로그 → 기록**에서 **A에서 B로 연결한 RFCOMM 소켓 선택** 표시와 연결 성공을 모두 확인합니다. B에서 모바일 데이터를 끈 채 새 웹 페이지를 엽니다. BLE 보조 광고와 장거리 블루투스 LE 전송은 별개입니다.
+4. **자동 · B가 선택**에서도 새 코드로 Wi-Fi Aware에 먼저 연결한 뒤 위 시험을 반복합니다. 역방향 대기 중 **전환 취소**를 누르는 경우도 확인합니다.
+5. 연결이 안 되면 **로그 → 진단** 또는 **로그 → 기록**에서 양쪽의 검색 요청·시작·종료, Android 감지 알림 수, 후보 수, SDP 조회, BLE 광고 감지, 역방향 검색 수를 비교합니다. B의 후보와 SDP가 0회여도 역방향 연결이나 저장한 기기 직접 연결이 성공할 수 있습니다.
+6. 고정 코드로 클래식 연결을 완료하고 공유를 다시 시작합니다. B는 마지막 인증 기기를 최대 7일간 암호화해 보관합니다. B에서 고정 코드를 바꾸거나 삭제하면 해당 기기 정보도 지워집니다.
+
 ## 보조 검색과 전환 취소
 
 1. 양쪽에서 지원하는 무선 기능과 앱 권한을 모두 켭니다. Wi-Fi Aware로 연결한 뒤 B에서 블루투스 클래식으로 전환합니다. **로그 → 진단**에서 선택한 방식과 보조 검색 방식을 확인합니다. 기존 연결로 A에 대기 강화를 요청하고, 다른 사용 가능한 방식으로도 같은 세션의 A를 찾습니다. 보조 검색이 성공해도 데이터는 선택한 방식으로만 전환됩니다.
-2. A의 클래식 공개 시간이 끝날 때까지 기다립니다. 기기 공개 상태가 연결 대기 목록과 별도로 표시되는지 확인합니다. B에서 A를 찾을 수 없다면 **A 다시 공개**를 누릅니다. 주변 기기가 많을 때는 B의 진단에서 기기 감지, 서비스 조회, 시간 초과와 늦은 일치 응답을 살펴봅니다.
+2. A의 클래식 공개 시간이 끝날 때까지 기다립니다. 기기 공개 상태가 연결 대기 목록과 별도로 표시되는지 확인합니다. A를 다시 공개하지 않고 B에서 클래식으로 전환합니다. 아래 절차에 따라 역방향 연결을 확인합니다. 주변 기기가 많을 때는 B의 진단에서 기기 감지, 서비스 조회, 시간 초과와 늦은 일치 응답을 살펴봅니다.
 3. B에서 새 방식을 탐색하거나 인증하는 중에 **전환 취소**를 누릅니다. 기존 경로로 새 웹 페이지를 열고 VPN과 타이머가 유지되는지 확인합니다. **로그 → 기록**에 취소가 남고 45초 뒤 전환 실패가 추가되지 않아야 합니다. 새 경로로 VPN이 바뀌면 취소 버튼이 사라집니다.
 4. 전환을 시도하는 동안 기존 경로를 끄고 취소합니다. 원래 무선 기능을 다시 켜면 남은 복구 시간 내에 원래 방식으로 연결을 시도해야 합니다. 취소 후 같은 방식을 다시 골라도 앞선 시도의 결과가 개입하지 않아야 합니다.
 5. 장거리 블루투스 LE와 클래식을 함께 검색하면 선택한 방식에 먼저 3초를 줍니다. 연결 설정이 시작되면 다른 블루투스 검색을 중단합니다. Android의 검색 제한에 따라 보조 검색이 늦어질 수 있습니다.
@@ -28,7 +37,7 @@
 
 1. A에서 **자동 · B가 선택**을 켜고 양쪽에서 Wi-Fi와 블루투스를 허용합니다. Wi-Fi Aware로 연결한 뒤 A에서 **절전 대기 모드**가 표시되는지 확인합니다. 별도의 속도 측정은 하지 않습니다.
 2. 양쪽의 Wi-Fi만 꺼서 기존 연결을 끊습니다. B의 **연결 끊김** 화면에서 90초 안에 **통신 방식 전환**을 눌러 장거리 블루투스 LE를 선택합니다. A가 **집중 대기 모드**로 전환해 새 연결을 수락하는지 확인합니다. A에서 별도로 공유를 다시 시작할 필요가 없습니다.
-3. 같은 시험을 블루투스 클래식에서 Wi-Fi Aware로 진행합니다. B가 새 경로를 찾는 도중에 기존 연결을 끊어도 선택이 유지되는지 확인합니다. 클래식으로 처음 연결할 때는 Android의 기기 공개 시간이 만료되면 **A 다시 공개**가 필요할 수 있습니다.
+3. 같은 시험을 블루투스 클래식에서 Wi-Fi Aware로 진행합니다. B가 새 경로를 찾는 도중에 기존 연결을 끊어도 선택이 유지되는지 확인합니다. 다시 클래식으로 전환할 때는 이전에 인증한 기기로 직접 연결을 시도하는지 확인합니다.
 4. 기존 경로가 동작할 때는 B가 선택한 방식으로만 전환되는지 확인합니다. 대기 중 LE 광고 간격은 평상시 1초, 집중 대기 시 0.1초를 요청합니다. A에서 대기 경로가 실패하면 30초 또는 2초 후에 재시도합니다. 기기 상태에 따라 실제 시간은 달라질 수 있습니다.
 5. 두 경로 모두 끊어 둔 상태에서 각 기기가 연결 끊김을 감지한 후 최대 90초가 지나면 일회용 연결은 종료되고 고정 코드 연결은 일반 재연결 정책을 따릅니다. 이 과정에서 공유 종료나 타이머 만료 후에 새 연결이 시작되지 않는지 확인합니다.
 
@@ -40,7 +49,7 @@
 | 장거리 블루투스 LE | 두 기기 모두 LE Coded PHY와 확장 광고를 지원해야 합니다. A에서 공유를 시작하고 B에서 같은 코드로 연결합니다. B가 A의 광고를 자동으로 찾는지 확인합니다. B의 진단에서 LE L2CAP CoC와 송수신 양방향 LE Coded PHY 확인 문구를 확인합니다. |
 | Wi-Fi Aware | 공유를 종료하고 양쪽의 Wi-Fi를 켠 뒤 액세스 포인트 연결을 해제합니다. [기존 테스트 절차](aware-test.md)로 연결과 복구를 확인합니다. |
 
-두 방식 모두 Android 설정에서 미리 페어링할 필요가 없습니다. 클래식의 기기 공개는 Android가 관리하며 주변 블루투스 기기에도 최대 5분간 A가 보일 수 있습니다. 공개 시간이 지나도 기존 연결은 유지됩니다. 고정 코드로 대기 중 B가 A를 찾지 못하면 **A 다시 공개**를 누르세요. 자동 모드에서 공개 요청을 거절하면 클래식을 제외한 다른 방식으로 계속 대기할 수 있습니다. 클래식만 허용한 경우에는 공유가 시작되지 않습니다.
+블루투스 두 방식 모두 사전 페어링 없이 시험할 수 있습니다. Android에서 공개를 허용한 기기는 최대 5분간 주변 기기에 표시됩니다. 공개 시간이 끝나도 기존 연결은 유지됩니다. 공유를 시작할 때 A에서 공개를 거절하면 자동 모드는 클래식을 제외하고 대기합니다. 클래식 단독 모드는 공유를 시작하지 않습니다. B에서 공개를 거절하면 정방향 탐색을 계속합니다.
 
 장거리 모드는 S=8을 요청합니다. Android에서 확인되는 값은 송수신 PHY 종류입니다. 양방향 LE Coded를 확인할 수 없으면 연결을 중단하며, 다른 통신 방식으로 자동 전환하지 않습니다. 가까이에서 먼저 연결한 뒤 거리를 늘리며 확인하세요. 통신 거리와 속도는 기기와 환경에 따라 달라집니다.
 
@@ -54,7 +63,7 @@
 ## English checklist
 
 1. Install the same test-branch build on both devices and [start the relay on A](../README.md#install-or-update). Keep A on cellular data, disable B’s mobile data and disconnect both devices from Wi-Fi access points. Enable both radios for switching tests.
-2. Start with two unpaired devices on the same build. Set A to **Auto · B chooses**. On B, connect and use **Switch connection method** to move between the offered methods. Verify that the VPN remains open and a sharing timer continues to count down. Follow [Connect the devices](../README.md#connect-the-devices) for each method. Allow temporary Classic visibility on A. Verify that B discovers A without a device picker. Try **Make A visible again** after visibility expires in fixed mode. Check RFCOMM for Classic and LE L2CAP CoC for Long Range in **Log → Diagnostics**. B should show the initial bidirectional LE Coded check. S=8 is a preference. Test first at close range, then increase distance.
+2. Start with two unpaired devices on the same build. Set A to **Auto · B chooses**. On B, connect and use **Switch connection method** to move between the offered methods. Verify that the VPN remains open and a sharing timer continues to count down. Follow [Connect the devices](../README.md#connect-the-devices) for each method. Allow temporary Classic visibility on A. Verify that B discovers A without a device picker. After A’s visibility expires, allow B to be visible and check that a reverse connection works without touching A. See the [reverse test checklist](aware-test.md#10-test-classic-discovery-and-switching). Check RFCOMM for Classic and LE L2CAP CoC for Long Range in **Log → Diagnostics**. B should show the initial bidirectional LE Coded check. S=8 is a preference. Test first at close range, then increase distance.
 3. Open a new HTTPS page on B. Compare traffic, DNS and peer activity. Optionally approve [Check internet](../README.md#connection-log) on each device. Verify that a mismatched code prevents access.
 4. In fixed mode, toggle Bluetooth on B and check reconnection to the same session. Test a deliberate stop and timer expiry separately. Compare **Log → History** on both devices and verify that the exported text includes the method and omits secrets and device addresses.
 5. Repeat the [Wi-Fi Aware tests](aware-test.md) with Wi-Fi enabled. Record device models, Android versions, method, distance and any error codes for each run.

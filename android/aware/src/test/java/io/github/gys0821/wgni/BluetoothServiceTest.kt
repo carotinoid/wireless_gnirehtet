@@ -721,4 +721,65 @@ class BluetoothServiceTest {
         assertTrue(history.none { it.event == LogEvent.SWITCH_FAILED })
         assertFalse(tun.closed)
     }
+
+    @Test fun fixedReceiverTriesStoredAuthenticatedAddressThenProvesTheCodeAgain() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        ClassicMemory(app, codes).save(code, device)
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        intent.putExtra("fixed", true)
+        start()
+        val session = getField<TunnelSession>(service, "tunnel")
+        val tun = TestTun()
+        // Attach the simulated TUN before dispatching the socket callback.
+        session.attempt().use { it.attach({ tun }) { _, _ -> } }
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+        assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
+        assertFalse(adapter.isDiscovering)
+        assertEquals(0, shadowOf(device).fetchUuidsWithSdpCount)
+        val peer = asProvider(Transport.CLASSIC, code, true)
+        assertEquals(device, getField<BluetoothDevice?>(service, "classicProvider"))
+        val stats = requireNotNull(history.last().snapshot?.classic)
+        assertTrue(stats.remembered)
+        assertEquals(1, stats.dials)
+        assertFalse(LogText(app).export(history).contains(device.address))
+        peer.output.writeByte(3)
+        await { Link.provider == null }
+    }
+
+    @Test @Config(shadows = [Routes::class, ClassicBeaconTest.Radio::class])
+    fun reverseFirstConnectionAdmitsOnlyAfterTheProviderProofAndRelay() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN, BLUETOOTH_ADVERTISE)
+        ReflectionHelpers.setField(shadowOf(adapter), "scanMode", BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE)
+        start()
+        val service = controller.get()
+        val session = getField<TunnelSession>(service, "tunnel")
+        val tun = TestTun()
+        session.attempt().use { it.attach({ tun }) { _, _ -> } }
+        val radio = Shadow.extract<ClassicBeaconTest.Radio>(requireNotNull(adapter.bluetoothLeAdvertiser))
+        main.idleFor(Duration.ofSeconds(19))
+        await { radio.starts > 0 }
+        radio.callback.onStartSuccess(radio.settings)
+        assertFalse(adapter.isDiscovering)
+        val listener = getField<BluetoothConnector>(getField<ClassicLink>(service, "link"), "reverseListener")
+        val server = synchronized(listener) { getField<BluetoothServerSocket>(listener, "pending") }
+        shadowOf(server).deviceConnected(device)
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+        assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
+        val peer = asProvider(Transport.CLASSIC, code, false)
+        assertEquals(device, getField<BluetoothDevice?>(service, "classicProvider"))
+        val stats = requireNotNull(history.last().snapshot?.classic)
+        assertTrue(stats.reverse)
+        assertTrue(stats.reverseReady)
+        assertEquals(0, stats.found)
+        assertEquals(0, stats.queried)
+        assertEquals(0, stats.dials)
+        assertEquals(1, radio.stops)
+        assertFalse(tun.closed)
+        peer.output.writeByte(3)
+        await { Link.provider == null }
+    }
 }

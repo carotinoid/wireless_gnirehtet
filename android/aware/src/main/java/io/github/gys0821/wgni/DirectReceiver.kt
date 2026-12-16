@@ -24,6 +24,8 @@ internal class DirectReceiver(
     private var link: Closeable? = null
     private var closed = false
     private var delivered = false
+    var remembered: BluetoothDevice? = null
+    var scanBudget: ScanWindow? = null
     var previousService: java.util.UUID? = null
     val classicStats: ClassicStats? get() = (link as? ClassicLink)?.stats
     val provider: BluetoothDevice? get() = (link as? ClassicLink)?.provider
@@ -58,7 +60,8 @@ internal class DirectReceiver(
                         val classic = ClassicLink(context, main, false, id, ::progress, ::ready, ::fault)
                         classic.previousService = previousService
                         link = classic
-                        classic.start(resume)
+                        classic.assist(code, fixed, scanBudget)
+                        classic.start(resume, remembered)
                     } else {
                         val coded = CodedLink(context, main, false, id, ::progress, ::ready, ::fault)
                         link = coded

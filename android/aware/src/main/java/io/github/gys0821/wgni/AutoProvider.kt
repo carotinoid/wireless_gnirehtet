@@ -39,6 +39,8 @@ internal class AutoProvider(
     @Volatile private var winner: Candidate? = null
     private var closed = false
     private var fastStandby = false
+    private var lastClassic: ClassicStats? = null
+    val classicStats: ClassicStats? get() = candidates[Transport.CLASSIC]?.classicStats ?: lastClassic
     private var reported: Set<Transport>? = null
     val listeningMethods: Set<Transport> get() = reported.orEmpty()
     var acceptedSession: StandbySession? = null
@@ -54,6 +56,7 @@ internal class AutoProvider(
         if (!direct || closed) return
         fastStandby = fast
         candidates[Transport.CODED]?.setStandby(fast)
+        candidates[Transport.CLASSIC]?.setStandby(fast)
     }
 
     fun refresh(methods: Set<Transport>) {
@@ -85,6 +88,7 @@ internal class AutoProvider(
         // second device with only the original sharing code claim a handover.
         private val credential = if (direct) requireNotNull(standby).secret(method) else code
         private var link: Closeable? = null
+        val classicStats get() = (link as? ClassicLink)?.stats
         private var transfer: Transfer? = null
         private var enhanced = false
         private var issued: StandbySession? = null
@@ -97,6 +101,7 @@ internal class AutoProvider(
 
         fun setStandby(fast: Boolean) {
             (link as? CodedLink)?.setStandby(fast)
+            (link as? ClassicLink)?.setStandby(fast)
         }
 
         fun start() {
@@ -124,6 +129,8 @@ internal class AutoProvider(
                     if (method == Transport.CLASSIC) {
                         val classic = ClassicLink(context, main, true, id, ::negotiating, ::ready, ::fault)
                         link = classic
+                        classic.assist(credential, fixed)
+                        classic.setStandby(!direct || fastStandby)
                         classic.start(null)
                     } else {
                         val coded = CodedLink(context, main, true, id, ::negotiating, ::ready, ::fault)
@@ -234,6 +241,7 @@ internal class AutoProvider(
         private fun stop(reason: Int, fault: Fault? = null, error: Exception? = null) {
             synchronized(gate) {
                 if (!current()) return
+                lastClassic = classicStats ?: lastClassic
                 candidates.remove(method)
             }
             // A main-thread timeout or radio loss may beat the posted selection.

@@ -63,10 +63,13 @@ class LinkService : VpnService() {
     private var boostedUntil = 0L
     private var nextBoost = 0L
     private var receiverMove: ReceiverMove? = null
+    private var lastMoveClassic: ClassicStats? = null
     private var requested: Transport? = null
     private var transport = Transport.AWARE
     // Only a successfully authenticated Classic link or probe can set this.
-    // Do not substitute an LE address, and never persist it across sessions.
+    // Only an in-session hit can use the resumable path. A stored fixed-code
+    // address is a speculative hint with a separate, bounded fallback.
+    private var rememberedClassic: BluetoothDevice? = null
     private var classicProvider: BluetoothDevice? = null
     private val bluetooth get() = transport.isBluetooth
     private val unavailable get() = when {
@@ -145,8 +148,18 @@ class LinkService : VpnService() {
     }
 
     private fun classicStats(): ClassicStats? {
-        if (host) return null
+        if (host) {
+            val current = when (val radio = link) {
+                is ClassicLink -> radio.stats
+                is AutoProvider -> radio.classicStats
+                else -> null
+            }
+            val evidence = standbyProvider?.classicStats ?: current
+                ?: if (Link.classicVisible != null) ClassicStats(host = true) else return null
+            return evidence.copy(estimated = Link.classicVisibilityEstimated)
+        }
         receiverMove?.classicStats?.let { return it }
+        if (requested == Transport.CLASSIC && lastMoveClassic != null) return lastMoveClassic
         assistance?.classicStats?.let { return it }
         return when (val radio = link) {
             is ClassicLink -> radio.stats
@@ -287,7 +300,9 @@ class LinkService : VpnService() {
             // On Android 11 Bluetooth scans count as location access, including
             // when reconnecting after the user has left the activity.
             var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-            if (Build.VERSION.SDK_INT == 30 && bluetooth && !host) {
+            val hostScan = host && !skipClassic && (auto || transport == Transport.CLASSIC) &&
+                checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT == 30 && ((bluetooth && !host) || hostScan)) {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
             startForeground(1, notification(), types)
@@ -318,8 +333,9 @@ class LinkService : VpnService() {
                     packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH)) {
                     val tracker = ClassicVisibility(this, main) { visible ->
                         val previous = Link.classicVisible
+                        Link.classicVisibilityEstimated = visibility?.estimated == true
                         Link.classicVisible = visible
-                        if (visible || previous != null) {
+                        if (!Link.classicVisibilityEstimated && (visible || previous != null)) {
                             record(if (visible) LogEvent.CLASSIC_VISIBLE else LogEvent.CLASSIC_HIDDEN,
                                 snapshot = snapshot(), method = Transport.CLASSIC)
                         }
@@ -353,6 +369,7 @@ class LinkService : VpnService() {
                     }
                 }
                 tunnel = session
+                if (fixed) rememberedClassic = ClassicMemory(this, codes).load(requireNotNull(secret))
             }
             beginSession()
         } catch (e: SecurityException) {
@@ -758,7 +775,7 @@ class LinkService : VpnService() {
                         main.removeCallbacks(standbyRetry)
                     }
                     if (!main.hasCallbacks(standbyRetry)) {
-                        record(LogEvent.METHOD_FAILED, reason, fault, method = method)
+                        record(LogEvent.METHOD_FAILED, reason, fault, method = method, snapshot = snapshot(error))
                         val fast = Link.standbyFast == true || SystemClock.elapsedRealtime() < boostedUntil
                         main.postDelayed(standbyRetry, if (fast) 2_000L else standbyPolicy.retryMs)
                     }
@@ -846,6 +863,7 @@ class LinkService : VpnService() {
                     if (found && receiverMove == null && target != Transport.CODED) scheduleDirectRetry(0)
                 }
             }
+            job.scanBudget = leScans
             job.previousService = secret?.let { BluetoothProtocol.serviceId(Transport.CLASSIC, it, fixed) }
             assistance = job
             job
@@ -903,6 +921,7 @@ class LinkService : VpnService() {
         action = choose@{ target ->
             if (Link.switchTransport !== action || !current(attempt) || direct !== session || target == transport ||
                 target !in receivedOffers || requested != null || !usable(target)) return@choose
+            lastMoveClassic = null
             requested = target
             bluetoothAssistAt = SystemClock.uptimeMillis() + 3_000L
             record(LogEvent.DIRECT_REQUEST, method = target)
@@ -935,7 +954,7 @@ class LinkService : VpnService() {
         requested = null
         if (!bluetooth) receiverForeground(false)
         if (cancelled) record(LogEvent.SWITCH_CANCELLED, method = target, snapshot = details)
-        else record(LogEvent.SWITCH_FAILED, R.string.switch_failed, method = target)
+        else record(LogEvent.SWITCH_FAILED, R.string.switch_failed, method = target, snapshot = details)
         enableDirect()
         // If the original path has dropped, retain the existing recovery
         // deadline. Cancelling a search must never restart the sharing timer.
@@ -1041,6 +1060,11 @@ class LinkService : VpnService() {
             if (method == Transport.CLASSIC) {
                 // An old SDP response can identify a likely peer, but the socket
                 // and all verification still use the new session's credential.
+                radio.scanBudget = leScans
+                if (!usingKnown) {
+                    radio.remembered = rememberedClassic
+                    rememberedClassic = null
+                }
                 radio.previousService = secret?.let { BluetoothProtocol.serviceId(method, it, fixed) }
             }
             main.postDelayed(deadline, when {
@@ -1056,7 +1080,10 @@ class LinkService : VpnService() {
                 if (issue != null) disconnected(issue, error) else directLoss(reason, null, error)
             } else if (pending()) {
                 val stats = classicStats
-                if (stats != null) record(LogEvent.CLASSIC_SEARCH, method = method, snapshot = snapshot(error))
+                if (stats != null) {
+                    lastMoveClassic = stats
+                    record(LogEvent.CLASSIC_SEARCH, method = method, snapshot = snapshot(error))
+                }
                 if (usingKnown && (issue == Fault.BT_CONNECT || reason == R.string.timeout)) {
                     // A cached device can become unreachable. Re-run inquiry
                     // instead of repeatedly dialing it for the whole timeout.
@@ -1291,7 +1318,11 @@ class LinkService : VpnService() {
         if (transport == Transport.CLASSIC) {
             val classic = ClassicLink(this, main, host, serviceId, progress, ::ready, ::failed)
             link = classic
-            classic.start(if (resumable) classicProvider else null)
+            classic.assist(code, fixed, if (host) null else leScans)
+            classic.setStandby(true)
+            val remembered = rememberedClassic
+            rememberedClassic = null
+            classic.start(if (resumable) classicProvider else null, remembered, retryResume = true)
         } else {
             val coded = CodedLink(this, main, host, serviceId, progress, ::ready, ::failed)
             link = coded
@@ -1383,6 +1414,13 @@ class LinkService : VpnService() {
         if (!host && enhanced) window = acceptedWindow
         if (!host && transport == Transport.CLASSIC) {
             classicProvider = (link as? ClassicLink)?.provider ?: (link as? DirectReceiver)?.provider
+            val peer = classicProvider
+            val key = secret
+            if (fixed && peer != null && key != null) {
+                // Only after proof, sharing window, relay and VPN admission.
+                val memory = ClassicMemory(applicationContext, codes)
+                kotlin.concurrent.thread(name = "WGNI Classic memory") { memory.save(key, peer) }
+            }
         }
         if (!host && directFrom != null && !bluetooth) receiverForeground(false)
         active = true
@@ -1604,6 +1642,7 @@ class LinkService : VpnService() {
         Link.visibilityResult = null
         Link.refreshVisibility = null
         Link.classicVisible = null
+        Link.classicVisibilityEstimated = false
         Link.inspect = null
         logSession = 0
         lastRoute = null
@@ -1618,6 +1657,7 @@ class LinkService : VpnService() {
         tunnel = null
         window = null
         secret = null
+        rememberedClassic = null
         classicProvider = null
         dnsServers = emptyList()
         retries = 0

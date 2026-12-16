@@ -30,8 +30,16 @@ internal object BluetoothProtocol {
         doFinal(data)
     }
 
-    fun serviceId(transport: Transport, code: String, fixed: Boolean): UUID {
-        val bytes = hmac(code.toByteArray(), (domain(transport, fixed) + "service/").toByteArray())
+    fun serviceId(transport: Transport, code: String, fixed: Boolean): UUID =
+        identifier(code, domain(transport, fixed) + "service/")
+
+    // Neither the public forward SDP record nor a BLE advertisement can derive
+    // the reverse listener's UUID. WG03 uses the current standby secret here.
+    fun reverseId(code: String, fixed: Boolean) = identifier(code, domain(Transport.CLASSIC, fixed) + "reverse/")
+    fun beaconId(code: String, fixed: Boolean) = identifier(code, domain(Transport.CLASSIC, fixed) + "beacon/")
+
+    private fun identifier(code: String, label: String): UUID {
+        val bytes = hmac(code.toByteArray(), label.toByteArray())
         // RFC 9562 UUIDv8
         bytes[6] = (bytes[6].toInt() and 0x0f or 0x80).toByte()
         bytes[8] = (bytes[8].toInt() and 0x3f or 0x80).toByte()

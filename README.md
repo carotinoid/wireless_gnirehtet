@@ -2,7 +2,7 @@
 
 Share device A’s LTE or 5G connection with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
-**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Update both devices together to use assisted switching and cancellation. An earlier test APK can show the same version number and still be incompatible with Auto on the new provider. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Update both devices together for assisted switching, cancellation and Classic connections initiated by A. An earlier test APK can show the same version number and still be incompatible with Auto on the new provider. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
 
@@ -64,16 +64,18 @@ Keep the devices nearby. Disconnect from access points and turn off hotspots, Wi
 | Connection method | Setup |
 | --- | --- |
 | Wi-Fi Aware | Keep Wi-Fi on. Grant **Nearby devices** access on Android 13 and later. On Android 11 and 12, grant **Precise location** and turn on Location services. |
-| Bluetooth Classic | When starting on A, allow temporary Bluetooth visibility if prompted. B searches for the service matching the code. If visibility expires while waiting in fixed mode, tap **Make A visible again** on A. |
+| Bluetooth Classic | Allow temporary visibility on A when starting sharing. B searches for the service matching the code. If prompted, B can also allow temporary visibility so A can connect to B. Declining on B still lets B search for A. |
 | Bluetooth LE Long Range | Both devices need LE Coded PHY and extended advertising. A advertises the service for this code. B scans automatically and verifies LE Coded in both directions before opening a channel. |
 
-For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, B needs **Precise location** and Location services. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. A and B can be unpaired. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
+For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, enable Location services and grant **Precise location** on B and on A if you want A to scan for B. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. No manual Bluetooth pairing is required. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
 
-Classic visibility lets other nearby Bluetooth devices see A for up to five minutes. Android controls the duration. A shows visibility separately from the listening socket. Existing connections continue when visibility expires. Long Range requests S=8. Range and throughput depend on the controllers and environment. If setup fails in Auto mode, choose a different available method on B.
+**Classic visibility** lets other nearby devices discover the phone you make visible. WGNI requests up to five minutes and Android controls the duration. A asks when sharing starts. B may ask when you first connect over Classic or choose Classic during a switch. Existing connections continue when visibility expires. If A is hidden, B can still try a known device or let A find it. You can also tap **Make A visible again** on A.
+
+Classic can use ordinary Bluetooth LE advertisements to help the phones find each other. Internet traffic still uses Classic RFCOMM. **Long Range** uses a separate LE Coded connection. B requests S=8 and checks the transmit and receive PHY. Android does not confirm the exact coding scheme or guarantee a distance.
 
 ### Switch while connected
 
-Set A to **Auto · B chooses**. On B, tap **Switch connection method** and choose a supported radio. B can also do this during the 90-second recovery period after a dropped connection. Check that both devices have enabled the chosen radio and granted its permissions. If Classic visibility has expired, use **Make A visible again** on A.
+Set A to **Auto · B chooses**. On B, tap **Switch connection method** and choose a supported radio. B can also do this during the 90-second recovery period after a dropped connection. Check that both devices have enabled the chosen radio and granted its permissions. For Classic, allow visibility on B if you want A to try connecting back. This requires BLE advertising on B and scanning on A. A remains the internet provider whichever phone opens the connection.
 
 A keeps lower-power listeners on unused methods. When the link stalls or B asks to switch, A increases standby activity. B authenticates directly on the selected method, even if the old link no longer delivers messages. While the switch is pending, B uses the existing connection and other available methods to help locate A. These short searches require permission and radio support on both devices. Only the selected method can take over internet traffic.
 
@@ -95,6 +97,8 @@ B keeps the VPN, DNS settings and sharing deadline. During discovery the current
 4. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout.
 
 To revoke a shared code, tap **Stop allowing → Change** on A and save a new code. Update only trusted receivers. **Delete** clears the code for the selected role on the current device.
+
+After a successful fixed-code Classic connection, B saves A’s last verified Bluetooth address and the time in encrypted storage excluded from backups. For seven days, B can use this hint to try a direct connection before searching. Each connection still requires authentication. Changing or deleting B’s fixed code clears the hint. One-time connections keep device information only for the session.
 
 ### Sharing timer
 
@@ -140,13 +144,13 @@ If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least
 
 ## Connection log
 
-Tap **Log** on either device to open **Connection log**. Diagnostics, history and text exports identify the connection method. Earlier 0.5.0 entries appear as Wi-Fi Aware. Bluetooth diagnostics show the setup stage and channel. For Classic, check the number of device sightings, service queries, missed or late replies and the visibility status on A. A switch also records the selected method, assisting radios and any user cancellation. On B, an active Long Range session shows the bidirectional PHY check made at connection time.
+Tap **Log** on either device to open **Connection log**. Diagnostics, history and text exports identify the connection method. Earlier 0.5.0 entries appear as Wi-Fi Aware. For Classic, compare A’s visibility and listening socket with B’s Android search events, candidates, service queries and connection attempts. Both devices can also report BLE assistance and the direction of a reverse connection. A switch records the selected method, assisting radios and any user cancellation. On B, an active Long Range session shows the bidirectional PHY check made at connection time.
 
 - **History** lists the latest events first. Tap an event to see its details. After a disconnect, compare the first warning or failure before the retries on **both devices**. Match the local times and device roles. Session numbers are local to each device.
 - **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s mobile data and relay, then B’s DNS and VPN counters.
 - **Check internet** is optional while connected. Confirm each test to send one HTTPS request to Google’s `connectivitycheck.gstatic.com` through A’s mobile network or B’s WGNI VPN. Google sees the public IP address and mobile data charges may apply. If only this site fails, try another HTTPS page.
 
-Each device keeps its last 100 events in private app storage. Diagnostic snapshots can include transfer totals, error codes and screen and power states. WGNI excludes pairing codes, PINs, IP addresses, domain names, packet contents and exception messages. **Export** saves a plain text copy to a location you choose in Android. Review the file before sharing. **Clear** deletes this device’s history after confirmation. Sharing continues and exported files remain.
+Each device keeps its last 100 events in private app storage. Diagnostic snapshots can include transfer totals, error codes and screen and power states. Logs and exports omit pairing codes, PINs, Bluetooth and IP addresses, domain names, packet contents and exception messages. **Export** saves a plain text copy to a location you choose in Android. Review the file before sharing. **Clear** deletes this device’s history after confirmation. Sharing continues and exported files and the separate fixed-code address hint remain.
 
 ## Troubleshooting
 
@@ -156,6 +160,7 @@ Open **Log → History** on **both devices** before retrying. Keep the pairing c
 | --- | --- |
 | `DISCOVERY_SEND`, `DISCOVERY_REPLY` | Discovery messages failed or a reply timed out. Check that A is still waiting for B and move the devices closer. |
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
+| Classic · 0 candidates, 0 SDP queries | Check for a direct or reverse connection first. If neither occurred, compare Android search requests, start and finish events, raw device reports and LE-only results. Follow the [two-phone checklist](docs/aware-test.md#10-test-classic-discovery-and-switching). |
 | `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. After a failed LE scan, wait 30 seconds before retrying. |
 | `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same code and code type. Check that A is sharing. |
 | `BT_ADVERTISE`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. |

@@ -2,24 +2,19 @@ package io.github.gys0821.wgni
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
-import android.bluetooth.BluetoothClass.Device.Major
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.Build
+import android.content.pm.PackageManager
 import android.os.Handler
-import android.os.ParcelUuid
 import android.os.SystemClock
 import java.io.Closeable
 import java.util.UUID
 
-// Classic inquiry finds devices, not services. Resolve the code-specific SDP
-// record before opening RFCOMM. Neither a name nor a bond proves identity.
-// Android's unbonded socket is used only through BluetoothProtocol in Transfer.
+// A always owns the relay, B always owns the VPN. Either can be the RFCOMM
+// client. Only Transfer authenticates the code and admits a sharing window.
+// All state transitions, including cancellation, run on the main handler.
 @SuppressLint("MissingPermission")
 internal class ClassicLink(
     private val context: Context,
@@ -27,266 +22,277 @@ internal class ClassicLink(
     private val host: Boolean,
     private val service: UUID,
     private val progress: () -> Unit,
-    ready: (BluetoothSocket) -> Unit,
+    private val ready: (BluetoothSocket) -> Unit,
     private val fail: (Fault, Exception?) -> Unit
 ) : Closeable {
-    private companion object {
-        const val MAX_NEARBY = 32
-        const val MAX_PENDING = 4
-        const val SPACING_MS = 1_500L
-        const val SDP_TIMEOUT_MS = 7_000L
-    }
-
-    private data class Candidate(val device: BluetoothDevice, val hint: Boolean, val phone: Boolean, val rssi: Short)
-    private val priority = compareBy<Candidate>({ it.hint }, { it.phone }, { it.rssi })
     private val adapter = requireNotNull(context.getSystemService(BluetoothManager::class.java)?.adapter)
-    private val connector = BluetoothConnector(main, { socket ->
-        if (host) progress()
-        ready(socket)
-    }, fail)
-    private val target = ParcelUuid(service)
-    private val nearby = linkedMapOf<BluetoothDevice, Candidate>()
-    private val pending = mutableMapOf<BluetoothDevice, Runnable>()
-    private val expired = mutableSetOf<BluetoothDevice>()
-    private var nextQueryAt = 0L
-    private var matched: BluetoothDevice? = null
-    // Set only on B for a WG03 attempt. Android may return the primary
-    // service's UUID from an earlier SDP record during listener rotation.
-    var previousService: UUID? = null
-    private var previous: BluetoothDevice? = null
-    val usedPrevious: Boolean get() = matched != null && counters.reused
-    private var counters = ClassicStats()
-    val stats: ClassicStats get() = counters
-    private var registered = false
-    private var scanning = false
-    private var ownInquiry = false
+    private var started = false
     private var closed = false
+    private var fast = false
+    private var helper: ClassicBeacon? = null
+    private var reverseId: UUID? = null
+    private var scans: ScanWindow? = null
+    private var inquiry: ClassicInquiry? = null
+    private var saved = ClassicStats()
+    private var signals = ClassicStats(host = host)
+    private var outgoing: BluetoothConnector? = null
+    private var reverseListener: BluetoothConnector? = null
+    private var firstFailure: BluetoothDevice? = null
+    private var knownOnly = false
+    private var firstWindow = true
+    private var reverseWindow = false
+    private var nextReverse = 0L
+    private val connector = BluetoothConnector(main, { complete(it, false) }, ::failed)
+
+    var previousService: UUID? = null
+    val usedPrevious get() = previousService != null && stats.reused && !signals.remembered
     var provider: BluetoothDevice? = null
         private set
+    val stats: ClassicStats get() = (inquiry?.stats ?: saved).copy(
+        host = host, listening = signals.listening, reverseScans = signals.reverseScans,
+        reverseReady = signals.reverseReady, reverse = signals.reverse, dials = signals.dials,
+        bleScanning = signals.bleScanning, bleAdvertising = signals.bleAdvertising,
+        bleFound = signals.bleFound, bleFailed = signals.bleFailed, remembered = signals.remembered
+    )
 
-    fun start(resume: BluetoothDevice?) {
-        if (closed || registered || provider != null) return
+    fun assist(code: String, fixed: Boolean, budget: ScanWindow? = null) {
+        if (started || closed || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return
+        scans = budget
+        reverseId = BluetoothProtocol.reverseId(code, fixed)
+        helper = ClassicBeacon(context, main, host, BluetoothProtocol.beaconId(code, fixed),
+            ::beaconFound, ::beaconStatus)
+    }
+
+    fun setStandby(value: Boolean) {
+        fast = value
+        if (started && signals.listening) helper?.setFast(value)
+    }
+
+    fun start(resume: BluetoothDevice?, remembered: BluetoothDevice? = null, retryResume: Boolean = false) {
+        if (started || closed) return
+        started = true
         when {
-            host -> connector.listen({ adapter.listenUsingInsecureRfcommWithServiceRecord("WGNI", service) })
-            // A may no longer be discoverable. This still repeats SDP lookup,
-            // both code proofs and the receiver's pinned sharing-window check.
+            host -> connector.listenClassic({
+                adapter.listenUsingInsecureRfcommWithServiceRecord("WGNI", service)
+            }) {
+                signals = signals.copy(listening = true)
+                helper?.setFast(fast)
+                helper?.start()
+            }
             resume != null -> {
-                counters = counters.copy(reused = true)
-                connect(resume)
+                // LinkService gives a known WG03 peer its own short attempt.
+                knownOnly = !retryResume
+                saved = saved.copy(reused = true)
+                dial(resume)
             }
-            else -> {
-                val filter = IntentFilter().apply {
-                    addAction(BluetoothDevice.ACTION_FOUND)
-                    addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
-                    addAction(BluetoothDevice.ACTION_UUID)
+            remembered != null && !runCatching { adapter.isDiscovering }.getOrDefault(true) -> {
+                signals = signals.copy(remembered = true)
+                dial(remembered)
+            }
+            else -> startReceiver()
+        }
+    }
+
+    private fun startReceiver() {
+        val now = SystemClock.elapsedRealtime()
+        if (!signals.bleScanning) helper?.start(scan = (scans?.delay(now, helper = true) ?: 0L) == 0L)
+        search()
+        // Allow the forward inquiry to finish first. No prompt is launched
+        // from this service, including when running on a standby path.
+        if (!closed && helper != null) main.postDelayed(offerReverse, FORWARD_MS)
+    }
+
+    private fun beaconStatus(event: String) {
+        if (closed) return
+        when (event) {
+            "scanning" -> {
+                signals = signals.copy(bleScanning = true)
+                scans?.started(SystemClock.elapsedRealtime())
+            }
+            "advertising" -> {
+                signals = signals.copy(bleAdvertising = true)
+                if (!host && reverseListener != null && outgoing == null) {
+                    // Do not simultaneously dial each other. B keeps just
+                    // the reverse socket open while A searches for it.
+                    stopSearch()
+                    reverseWindow = true
+                    main.postDelayed(endReverse, REVERSE_MS)
                 }
-                // The Bluetooth system process has its own UID. Only accept
-                // SDP results for a device found and queried by this attempt.
-                if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-                else context.registerReceiver(receiver, filter)
-                registered = true
-                scan.run()
+            }
+            "advertiseFailed", "scanFailed" -> {
+                signals = signals.copy(bleFailed = true)
+                if (!host && event == "advertiseFailed") stopReverseListener()
             }
         }
     }
 
-    private fun guarded(action: () -> Unit) {
-        if (closed || !registered) return
-        try {
-            action()
-        } catch (e: SecurityException) {
-            fail(Fault.BT_PERMISSION, e)
-        } catch (e: RuntimeException) {
-            fail(Fault.BT_SCAN, e)
-        }
-    }
-
-    // Let Android finish its inquiry before starting SDP. Some stacks queue
-    // service queries behind discovery. Bound both waits if broadcasts are lost.
-    private val scan = Runnable {
-        guarded {
-            scanning = true
-            ownInquiry = !adapter.isDiscovering
-            if (ownInquiry && !adapter.startDiscovery()) {
-                ownInquiry = false
-                scanning = false
-                fail(Fault.BT_SCAN, null)
-            } else main.postDelayed(inquiryTimeout, 16_000)
-        }
-    }
-
-    private val inquiryTimeout = Runnable {
-        guarded {
-            if (scanning) {
-                if (ownInquiry) adapter.cancelDiscovery()
-                finishScan()
-            }
-        }
-    }
-
-    private fun finishScan() {
-        main.removeCallbacks(inquiryTimeout)
-        scanning = false
-        ownInquiry = false
-        scheduleQuery()
-    }
-
-    // Android can queue requests internally. Space them even when the previous
-    // call failed immediately, but do not let one silent device block the rest.
-    private val probe = Runnable { guarded(::queryNext) }
-
-    private fun scheduleQuery() {
-        if (nearby.isEmpty()) {
-            if (pending.isEmpty() && previous == null) main.postDelayed(scan, 1_000)
-        } else if (pending.size < MAX_PENDING && !main.hasCallbacks(probe)) {
-            main.postAtTime(probe, maxOf(SystemClock.uptimeMillis(), nextQueryAt))
-        }
-    }
-
-    private fun queryNext() {
-        // cancelDiscovery() is asynchronous, and another app may be scanning.
-        // Leave its inquiry alone. LinkService bounds the overall attempt.
-        if (adapter.isDiscovering) {
-            main.postDelayed(probe, 500)
+    private fun beaconFound(device: BluetoothDevice?) {
+        if (closed) return
+        signals = signals.copy(bleFound = true)
+        if (outgoing != null) return
+        if (host && inquiry == null) {
+            // A remains a forward listener even if the optional scan fails.
+            // No heavy inquiry while idle or on an unrelated advertisement.
+            val now = SystemClock.uptimeMillis()
+            if (!signals.listening || now < nextReverse || reverseId == null) return
+            nextReverse = now + REVERSE_MS
+            signals = signals.copy(reverseScans = signals.reverseScans + 1)
+            main.postDelayed(endReverse, REVERSE_MS)
+            search(device)
             return
         }
-        matched?.let { return connect(it) }
-        val next = nearby.values.maxWithOrNull(priority)?.device ?: return
-        nearby.remove(next)
-        nextQueryAt = SystemClock.uptimeMillis() + SPACING_MS
-        counters = counters.copy(queried = counters.queried + 1)
-        if (next.fetchUuidsWithSdp()) {
-            expired.remove(next)
-            val timeout = Runnable {
-                guarded {
-                    pending.remove(next)
-                    expired.add(next)
-                    counters = counters.copy(timedOut = counters.timedOut + 1)
-                    scheduleQuery()
-                }
-            }
-            pending[next] = timeout
-            main.postDelayed(timeout, SDP_TIMEOUT_MS)
-        } else counters = counters.copy(missed = counters.missed + 1)
-        scheduleQuery()
+        if (device != null) inquiry?.hint(device)
     }
 
-    @Suppress("DEPRECATION")
-    private fun found(device: BluetoothDevice, intent: Intent) {
-        if (device.type == BluetoothDevice.DEVICE_TYPE_LE) return
-        // A cached UUID only changes the order. Always query the SDP record
-        // again: the sharing or standby secret may have changed.
-        val hint = device.uuids?.contains(target) == true
-        val major = intent.getParcelableExtra<android.bluetooth.BluetoothClass>(
-            BluetoothDevice.EXTRA_CLASS)?.majorDeviceClass
-        val phone = major == Major.PHONE || major == Major.COMPUTER
-        if (!hint && !phone && major != null && major != Major.UNCATEGORIZED && major != Major.MISC) return
-        val seen = Candidate(device, hint, phone, intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, Short.MIN_VALUE))
-        val old = nearby[device]
-        if (old != null) {
-            if (priority.compare(seen, old) > 0) nearby[device] = seen
+    private fun discoverable() = runCatching {
+        adapter.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
+    }.getOrDefault(false)
+
+    private val offerReverse: Runnable = Runnable {
+        if (closed || host || reverseListener != null || outgoing != null || !discoverable()) return@Runnable
+        val id = reverseId ?: return@Runnable
+        // Give any in-flight SDP lookups from the first round a short grace.
+        val current = stats
+        if (firstWindow && (current.found > 0 || current.requests == 1 && current.finished == 0)) {
+            firstWindow = false
+            main.postDelayed(offerReverse, 5_000L)
+        } else listenReverse(id)
+    }
+
+    private fun listenReverse(id: UUID) {
+        if (closed || reverseListener != null || outgoing != null) return
+        val listener = BluetoothConnector(main, { complete(it, true) }, { _, _ -> stopReverseListener() })
+        reverseListener = listener
+        listener.listenClassic({ adapter.listenUsingInsecureRfcommWithServiceRecord("WGNI", id) }) {
+            if (!discoverable()) return@listenClassic stopReverseListener()
+            signals = signals.copy(reverseReady = true)
+            helper?.reverseReady()
+        }
+    }
+
+    private fun stopReverseListener() {
+        if (reverseListener == null) return
+        reverseListener?.close()
+        reverseListener = null
+        helper?.stopReverse()
+        if (!closed && provider == null && outgoing == null && (reverseWindow || inquiry == null)) {
+            reverseWindow = false
+            main.removeCallbacks(endReverse)
+            main.removeCallbacks(offerReverse)
+            search()
+            main.postDelayed(offerReverse, FORWARD_MS)
+        }
+    }
+
+    private val endReverse = Runnable {
+        if (host) {
+            stopSearch()
+            cancelDial()
+        } else stopReverseListener()
+    }
+
+    private fun search(hint: BluetoothDevice? = null) {
+        if (closed || inquiry != null || outgoing != null) return
+        val target = if (host) requireNotNull(reverseId) else service
+        val engine = ClassicInquiry(context, main, target, previousService, saved, { device ->
+            stopSearch()
+            dial(device)
+        }, { fault, error ->
+            stopSearch()
+            if (!host && reverseListener == null) {
+                if (fault == Fault.BT_SCAN && helper != null && !signals.bleFailed && discoverable()) {
+                    // A controller may reject inquiry and still allow accept.
+                    listenReverse(requireNotNull(reverseId))
+                } else failed(fault, error)
+            }
+        })
+        inquiry = engine
+        firstFailure?.let(engine::exclude)
+        hint?.let(engine::hint)
+        engine.start()
+    }
+
+    private fun stopSearch() {
+        val engine = inquiry ?: return
+        inquiry = null
+        saved = engine.stats
+        engine.close()
+    }
+
+    private fun dial(device: BluetoothDevice) {
+        if (closed || outgoing != null) return
+        signals = signals.copy(dials = signals.dials + 1)
+        if (!host) {
+            main.removeCallbacks(offerReverse)
+            provider = device
+            stopReverseListener()
+            // A saved address can be stale. Keep other helpers until RFCOMM
+            // really opens, and leave the UI in discovery on a failed hint.
+            if (!tryingMemory) progress()
+        }
+        val id = if (host) requireNotNull(reverseId) else service
+        val client = BluetoothConnector(main, { complete(it, host) }, { fault, error ->
+            dialFailed(device, fault, error)
+        })
+        outgoing = client
+        if (!knownOnly) main.postDelayed(dialTimeout, if (tryingMemory) 8_000 else 12_000)
+        client.connect { device.createInsecureRfcommSocketToServiceRecord(id) }
+    }
+
+    private val tryingMemory get() = signals.remembered && signals.dials == 1
+    private val dialTimeout = Runnable { dialFailed(provider, Fault.BT_CONNECT, null) }
+
+    private fun cancelDial() {
+        main.removeCallbacks(dialTimeout)
+        outgoing?.close()
+        outgoing = null
+    }
+
+    private fun dialFailed(device: BluetoothDevice?, issue: Fault, error: Exception?) {
+        cancelDial()
+        if (host || closed) return
+        provider = null
+        if (knownOnly || issue == Fault.BT_PERMISSION || signals.dials >= 3) return failed(issue, error)
+        // Don't keep redialling a stale hint. A saved address that was
+        // unreachable can still be rediscovered by a fresh Classic inquiry.
+        firstFailure = if (tryingMemory || saved.matched || (saved.reused && signals.dials == 1)) null else device
+        startReceiver()
+    }
+
+    private fun complete(socket: BluetoothSocket, reverse: Boolean) {
+        if (closed) {
+            runCatching { socket.close() }
             return
         }
-        if (nearby.size == MAX_NEARBY) {
-            val weakest = nearby.values.minWithOrNull(priority) ?: return
-            if (priority.compare(seen, weakest) <= 0) return
-            nearby.remove(weakest.device)
-        }
-        nearby[device] = seen
-        counters = counters.copy(found = counters.found + 1)
+        if (!host && reverse) provider = socket.remoteDevice
+        signals = signals.copy(reverse = reverse)
+        // The winning connector has handed off its socket. Closing everything
+        // else also invalidates callbacks posted by a losing connection.
+        close()
+        if (host || reverse || tryingMemory) progress()
+        ready(socket)
     }
 
-    private val fallback = Runnable {
-        guarded {
-            val device = previous ?: return@guarded
-            // This is only a device hint. RFCOMM still resolves the *current*
-            // UUID, and Transfer requires the current secret and window.
-            counters = counters.copy(reused = true)
-            choose(device)
-        }
-    }
-
-    private fun choose(device: BluetoothDevice) {
-        matched = device
-        // A timed-out SDP response can arrive during a repeated inquiry.
-        cancelSearch()
-        queryNext()
-    }
-
-    @Suppress("DEPRECATION")
-    private fun result(device: BluetoothDevice, intent: Intent) {
-        val timeout = pending.remove(device)
-        val late = expired.remove(device)
-        if (timeout == null && !late) return
-        if (timeout != null) main.removeCallbacks(timeout)
-        val services = intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID)
-        if (services?.any { it == target } == true) {
-            counters = counters.copy(matched = true, late = late)
-            choose(device)
-        } else if (!late) {
-            counters = counters.copy(missed = counters.missed + 1)
-            val old = previousService
-            if (previous == null && old != null && services?.any { it == ParcelUuid(old) } == true) {
-                previous = device
-                // Prefer a confirmed current UUID from another outstanding probe.
-                main.postDelayed(fallback, 2_000)
-            }
-            scheduleQuery()
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private val receiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = guarded {
-            if (matched != null) return@guarded
-            when (intent.action) {
-                BluetoothDevice.ACTION_FOUND -> if (scanning) {
-                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                        ?: return@guarded
-                    found(device, intent)
-                }
-                BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> if (scanning) finishScan()
-                BluetoothDevice.ACTION_UUID -> {
-                    val device = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)
-                        ?: return@guarded
-                    result(device, intent)
-                }
-            }
-        }
-    }
-
-    private fun connect(device: BluetoothDevice) {
-        stopDiscovery()
-        provider = device
-        progress()
-        connector.connect { device.createInsecureRfcommSocketToServiceRecord(service) }
-    }
-
-    private fun stopDiscovery() {
-        if (!registered) return
-        registered = false
-        cancelSearch()
-        context.unregisterReceiver(receiver)
-    }
-
-    private fun cancelSearch() {
-        main.removeCallbacks(scan)
-        main.removeCallbacks(inquiryTimeout)
-        main.removeCallbacks(probe)
-        main.removeCallbacks(fallback)
-        pending.values.forEach { main.removeCallbacks(it) }
-        pending.clear()
-        expired.clear()
-        if (ownInquiry) runCatching { adapter.cancelDiscovery() }
-        ownInquiry = false
-        nearby.clear()
-        scanning = false
+    private fun failed(fault: Fault, error: Exception?) {
+        if (closed) return
+        close()
+        fail(fault, error)
     }
 
     override fun close() {
         if (closed) return
         closed = true
-        stopDiscovery()
+        main.removeCallbacks(offerReverse)
+        main.removeCallbacks(endReverse)
+        stopSearch()
+        cancelDial()
+        stopReverseListener()
         connector.close()
+        helper?.close()
+    }
+
+    private companion object {
+        const val FORWARD_MS = 14_000L
+        const val REVERSE_MS = 24_000L
     }
 }

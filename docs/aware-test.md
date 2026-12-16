@@ -1,6 +1,6 @@
 # WGNI Aware 0.5.0 · Device test checklist
 
-**A** shares its mobile connection. **B** receives it. **C** is a third device that only scans for Wi-Fi networks. Run these checks on physical devices with 0.5.0 (version code 11). On the Bluetooth test branch, explicitly select **Wi-Fi Aware** on A and B for these Wi-Fi-only tests. See [receiver selection and switching](bluetooth-test.md) to test Auto. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log.
+**A** shares its mobile connection. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same 0.5.0 build (version code 11). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, start with the [two-phone Classic checks](#10-test-classic-discovery-and-switching) and [receiver selection and switching](bluetooth-test.md).
 
 ## 1. Check the Wi-Fi network list
 
@@ -15,7 +15,7 @@ On A and B, leave Wi-Fi on and turn off mobile hotspots and Wi-Fi Direct. Before
 | Wrong code, failed connection or timeout | | |
 | After stopping and restarting WGNI | | |
 
-**Pass** if no WGNI access point appears at any stage. Wi-Fi Aware discovery frames may still be detectable by other equipment. On devices without Wi-Fi Aware support, verify that WGNI cannot start a connection.
+**Pass** if no WGNI access point appears at any stage. Wi-Fi Aware discovery frames may still be detectable by other equipment. On devices without Wi-Fi Aware support, verify that WGNI cannot start a Wi-Fi Aware connection.
 
 ## 2. Test internet access
 
@@ -129,5 +129,30 @@ Test on Android 11 or 12 and on Android 13 or later if available. Record the scr
 - [ ] While connected, tap **Check internet** in **Diagnostics** and cancel. Verify that no result is recorded. If you agree to contact Google’s test site over mobile data, repeat and tap **Run check** on A and B in turn. Check the network named in each prompt and verify the outcome and duration in **History**. If the site fails, try an unrelated HTTPS page.
 - [ ] Force-stop WGNI during a test session after several events have been saved. Reopen it and check for a missing end record if Android stopped the process without a closing event. The time should reflect detection on reopening. A normal disconnect should leave a closing event instead.
 - [ ] Restart the app and check that history persists. Switch between English, Simplified Chinese and Korean. Verify that the log is readable in each language and the event order stays the same.
-- [ ] After more than 100 events, verify that only the newest 100 remain. Use **Export** to save a plain text file in a local folder. Check both the history and file for the expected readings. Confirm that neither contains pairing codes, PINs, IP addresses, domain names, packet contents or raw exception messages.
+- [ ] After more than 100 events, verify that only the newest 100 remain. Use **Export** to save a plain text file in a local folder. Check both the history and file for the expected readings. Confirm that neither contains pairing codes, PINs, Bluetooth or IP addresses, domain names, packet contents or raw exception messages.
 - [ ] While connected, tap **Clear** on A and cancel. Verify that history remains. Repeat and confirm. Only A’s history should clear. Check that B’s log is unchanged and B can still open a fresh HTTPS page.
+
+## 10. Test Classic discovery and switching
+
+Use two nearby, unpaired phones with the same test APK. Start the regular relay and select **Auto · B chooses** on A. Turn Bluetooth on, close Android’s Bluetooth settings and grant [scanning and advertising permissions](../README.md#connect-the-devices). Disable B’s mobile data and disconnect it from Wi-Fi networks. Leave Wi-Fi on for Wi-Fi Aware. After each run, compare **Log → History** by time on both phones and open a fresh HTTPS page on B.
+
+- [ ] **Forward connection.** Start sharing with a one-time code and allow A’s visibility request. Connect over Classic on B and decline B’s optional visibility prompt. Look for a Classic listener on A, a service query or direct attempt on B and RFCOMM on both phones.
+- [ ] **Reverse connection from a cold start.** Save a fresh fixed code on both phones. Let A’s initial visibility expire while it waits for B. Check that A is still listening. Select Classic on B, tap **Connect** and allow B to be visible. Leave A hidden. Look for the reverse evidence below.
+- [ ] **Switch to Classic.** Use a fresh fixed code for each run so B has no saved address hint. Connect over Wi-Fi Aware or LE Long Range. After A’s visibility expires, choose **Switch connection method → Bluetooth Classic** on B. Allow B’s optional prompt if shown. Verify that the VPN stays open, both phones show Classic and B can load a new page. Repeat from Wi-Fi Aware, this time turning off only B’s Wi-Fi and selecting Classic during the 90-second recovery period.
+- [ ] **Retry with a saved device.** After a successful fixed-code Classic connection, disconnect B and connect again with the same code. Check for a direct attempt before discovery. Change the receiver’s fixed code and update A to match. The next session should have no saved-device attempt for the old code.
+
+To verify a **reverse connection**, check for B’s visible RFCOMM listener and BLE advertisement, then A’s matching BLE detection and reverse search. Look for the selected RFCOMM connection **from A to B**. A matching advertisement alone only shows discovery. If B reached A first, the ordinary connection may have won. Record that outcome separately. If no connection succeeds, check both logs before renewing A’s visibility and retrying.
+
+### Interpreting 0 candidates and 0 SDP queries
+
+Read the Classic search details for the same attempt, including the selected target during a switch. The two zeros count candidates and service queries. They say nothing about the code until the phones reach authentication.
+
+| Evidence | What to check |
+| --- | --- |
+| A listening, a known device dial or a reverse socket | These paths can skip a local search. Check the RFCOMM direction, authentication and the final active method. |
+| Search busy or requests without a start event | Close other Bluetooth searches. Check permissions and Bluetooth on the scanning phone. Android can omit a start event, so also check raw reports. |
+| Start with no results yet | Wait for completion or the attempt deadline. Compare the final snapshot. |
+| Finished with zero device reports | Check the other phone’s actual visibility. An estimate uses the time Android granted. Move closer and retry with visibility renewed. |
+| Device reports but no candidates | Compare LE-only and filtered counts. A BLE detection does not establish that Android can reach the device over Classic. |
+
+If a switch fails while the old link works, verify that B can still use it after the 45-second switch window. During recovery, the remaining 90-second budget can shorten that window. Keep device addresses, codes and PINs out of test notes.

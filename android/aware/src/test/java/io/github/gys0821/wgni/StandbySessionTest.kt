@@ -113,8 +113,14 @@ class StandbySessionTest {
         }
     }
 
-    @Test fun newReceiverLearnsTokenAndPinnedReceiverKeepsOldVpnUntilRelayId() {
-        for (method in methods) {
+    @Test fun newReceiverLearnsTokenAndPinnedReceiverKeepsOldVpnUntilRelayId() =
+        handover(methods, providerDials = false)
+
+    @Test fun reverseClassicUsesPinnedSessionAndKeepsOldVpnUntilRelayId() =
+        handover(setOf(Transport.CLASSIC), providerDials = true)
+
+    private fun handover(transports: Set<Transport>, providerDials: Boolean) {
+        for (method in transports) {
             val tun = TestTun()
             TunnelSession { fault, _ -> events.add(fault.name) }.use { vpn ->
                 val old = vpn.attempt()
@@ -132,9 +138,11 @@ class StandbySessionTest {
                                 a.bridge(server.accept(), server.localPort)
                             } else {
                                 val secret = token.secret(method)
-                                val socket = Socket(local, server.localPort)
-                                b.bluetooth(PeerStream(socket), false, method, secret, true)
-                                a.bluetooth(PeerStream(server.accept()), true, method, secret, true, server.localPort)
+                                val outbound = Socket(local, server.localPort)
+                                val inbound = server.accept()
+                                val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
+                                b.bluetooth(PeerStream(bSocket), false, method, secret, true)
+                                a.bluetooth(PeerStream(aSocket), true, method, secret, true, server.localPort)
                             }
                             server.accept().use { relay ->
                                 relay.soTimeout = 3000
@@ -173,6 +181,34 @@ class StandbySessionTest {
             assertTrue(tun.closed)
             provider.clear()
         }
+    }
+
+    @Test fun reverseClassicWithStaleSessionSecretCannotTakeTheExistingVpn() {
+        val tun = TestTun()
+        val method = Transport.CLASSIC
+        TunnelSession { fault, _ -> events.add(fault.name) }.use { vpn ->
+            vpn.attempt().use { old ->
+                old.attach({ tun }) { _, _ -> events.add("old link") }
+                guest(vpn) { events.add("unexpected handover"); false }.use { b ->
+                    host().use { a ->
+                        server().use { server ->
+                            val outbound = Socket(local, server.localPort)
+                            a.bluetooth(PeerStream(outbound), true, method, StandbySession().secret(method),
+                                true, server.localPort)
+                            b.bluetooth(PeerStream(server.accept()), false, method, token.secret(method), true)
+                            assertEquals("BT_AUTH", provider.poll(3, SECONDS))
+                            assertEquals("BT_AUTH", next())
+                            tun.send(byteArrayOf(1))
+                            assertEquals("old link", next())
+                            assertFalse(tun.closed)
+                            server.soTimeout = 100
+                            assertThrows(java.net.SocketTimeoutException::class.java) { server.accept().close() }
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(tun.closed)
     }
 
     @Test fun cancelledOrDeclinedHandoverCannotClaimTunnelOrSendReady() {

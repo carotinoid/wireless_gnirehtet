@@ -25,6 +25,7 @@ internal class AssistSearch(
     val methods: Set<Transport> get() = pending.keys.toSet()
     private var completedClassic: ClassicStats? = null
     val classicStats: ClassicStats? get() = pending[Transport.CLASSIC]?.classicStats ?: completedClassic
+    var scanBudget: ScanWindow? = null
     var previousService: java.util.UUID? = null
     var knownClassic: BluetoothDevice? = null
         private set
@@ -57,7 +58,10 @@ internal class AssistSearch(
         val classicStats: ClassicStats? get() = radio.classicStats
 
         fun start() {
-            if (method == Transport.CLASSIC) radio.previousService = previousService
+            if (method == Transport.CLASSIC) {
+                radio.previousService = previousService
+                radio.scanBudget = scanBudget
+            }
             main.postDelayed(deadline, 28_000)
             radio.start()
         }

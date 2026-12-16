@@ -35,6 +35,19 @@ internal fun Context.hasTransportPermissions(transport: Transport, host: Boolean
     return transport.permissions(host).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 }
 
+// Request the other direction at explicit setup only. A denial must never
+// remove the original Classic listener on A or the original scanner on B.
+internal fun Context.setupPermissions(method: Transport, host: Boolean): Set<String> {
+    val methods = if (method == Transport.AUTO && host) autoMethods(requireGrants = false) else setOf(method)
+    return buildSet {
+        methods.forEach { addAll(it.permissions(host)) }
+        if (Transport.CLASSIC in methods && packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+            if (Build.VERSION.SDK_INT >= 31) add(if (host) BLUETOOTH_SCAN else BLUETOOTH_ADVERTISE)
+            else if (host && awareLocationEnabled()) add(ACCESS_FINE_LOCATION)
+        }
+    }
+}
+
 // Offer only radios that are usable now. Before prompting, check hardware and
 // settings independently of runtime permissions so one denial cannot block the others.
 internal fun Context.autoMethods(requireGrants: Boolean = true): Set<Transport> =

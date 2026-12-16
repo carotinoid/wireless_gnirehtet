@@ -1,5 +1,6 @@
 package io.github.gys0821.wgni
 
+import android.Manifest.permission.BLUETOOTH_ADVERTISE
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_SCAN
 import android.bluetooth.*
@@ -20,6 +21,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowVpnService
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers.setField
 import org.robolectric.util.ReflectionHelpers.getField
 
 // Exercise B's real selection deadline, RFCOMM socket, WG03 exchange and TUN
@@ -132,6 +135,9 @@ class ClassicQueueTest {
             .putExtra(BluetoothDevice.EXTRA_UUID, arrayOf(serviceId)))
     }
 
+    // The optional beacon starts asynchronously on a separate worker.
+    private fun ClassicStats?.inquiryOnly() = this?.copy(bleScanning = false, bleFailed = false)
+
     private fun finishClassic(expected: ClassicStats) {
         val candidate = move
         await { getField<Transfer?>(candidate, "task") != null }
@@ -143,11 +149,11 @@ class ClassicQueueTest {
         // the discovery result contained only the previous service record.
         assertEquals(uuid, getField<ParcelUuid>(socket, "mUuid"))
         assertEquals(Transport.CODED, Link.transport)
-        assertEquals(expected, Link.inspect?.invoke()?.classic)
+        assertEquals(expected, Link.inspect?.invoke()?.classic.inquiryOnly())
         handshake(socket, Transport.CLASSIC, key)
         assertEquals(device, getField<BluetoothDevice?>(service, "classicProvider"))
         assertEquals(LogEvent.SWITCHED, history.first().event)
-        assertEquals(expected, history.first().snapshot?.classic)
+        assertEquals(expected, history.first().snapshot?.classic.inquiryOnly())
     }
 
     @Test fun fourthDeviceIsQueriedEvenWhenThreeEarlierDevicesNeverReply() {
@@ -159,7 +165,8 @@ class ClassicQueueTest {
         assertEquals(listOf(1, 1, 1), silent.map { shadowOf(it).fetchUuidsWithSdpCount })
         assertEquals(1, shadowOf(device).fetchUuidsWithSdpCount)
         reply()
-        finishClassic(ClassicStats(found = 4, queried = 4, matched = true))
+        finishClassic(ClassicStats(found = 4, queried = 4, matched = true,
+            requests = 1, raw = 4, dials = 1))
     }
 
     @Test fun previousSdpRecordIsOnlyAHintForTheCurrentAuthenticatedService() {
@@ -169,7 +176,8 @@ class ClassicQueueTest {
         reply(previous)
         assertNull(getField<Transfer?>(move, "task"))
         main.idleFor(Duration.ofSeconds(2))
-        finishClassic(ClassicStats(found = 1, queried = 1, missed = 1, reused = true))
+        finishClassic(ClassicStats(found = 1, queried = 1, missed = 1, reused = true,
+            requests = 1, finished = 1, raw = 1, dials = 1))
     }
 
     @Test fun lateCurrentSdpRecordDuringSecondInquiryStillCompletesHandover() {
@@ -178,13 +186,15 @@ class ClassicQueueTest {
         assertTrue(adapter.isDiscovering)
         reply()
         assertFalse(adapter.isDiscovering)
-        finishClassic(ClassicStats(found = 1, queried = 1, timedOut = 1, matched = true, late = true))
+        finishClassic(ClassicStats(found = 1, queried = 1, timedOut = 1, matched = true, late = true,
+            requests = 2, finished = 1, raw = 1, dials = 1))
     }
 
     @Test fun stalledRememberedDeviceFallsBackToInquiryWithinTheSameSelection() {
         inquiry()
         reply()
-        val success = ClassicStats(found = 1, queried = 1, matched = true)
+        val success = ClassicStats(found = 1, queried = 1, matched = true,
+            requests = 1, finished = 1, raw = 1, dials = 1)
         finishClassic(success)
         requireNotNull(Link.switchTransport)(Transport.CODED)
         coded(getField(getField<DirectReceiver>(move, "radio"), "link"), session.secret(Transport.CODED))
@@ -193,7 +203,7 @@ class ClassicQueueTest {
         assertFalse(adapter.isDiscovering)
         val known = move
         await { getField<Transfer?>(known, "task") != null }
-        assertEquals(ClassicStats(reused = true), Link.inspect?.invoke()?.classic)
+        assertEquals(ClassicStats(reused = true, dials = 1), Link.inspect?.invoke()?.classic.inquiryOnly())
         // The remembered socket never completes the mutual proof.
         main.idleFor(Duration.ofSeconds(25))
         assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
@@ -204,5 +214,84 @@ class ClassicQueueTest {
         assertEquals(2, shadowOf(device).fetchUuidsWithSdpCount)
         reply()
         finishClassic(success)
+    }
+
+    private fun reverseOffer(): Pair<BluetoothServerSocket, ClassicBeaconTest.Radio> {
+        shadowOf(app).grantPermissions(BLUETOOTH_ADVERTISE)
+        setField(shadowOf(adapter), "scanMode", BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE)
+        broadcast(Intent(BluetoothAdapter.ACTION_DISCOVERY_STARTED))
+        adapter.cancelDiscovery()
+        broadcast(Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED))
+        val radio = Shadow.extract<ClassicBeaconTest.Radio>(requireNotNull(adapter.bluetoothLeAdvertiser))
+        main.idleFor(Duration.ofSeconds(14))
+        await { radio.starts > 0 }
+        val link = getField<ClassicLink>(getField<DirectReceiver>(move, "radio"), "link")
+        val listener = getField<BluetoothConnector>(link, "reverseListener")
+        val server = synchronized(listener) { getField<BluetoothServerSocket>(listener, "pending") }
+        assertTrue(link.stats.reverseReady)
+        assertEquals(0, link.stats.found)
+        assertEquals(0, link.stats.queried)
+        return server to radio
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class])
+    fun reverseAcceptWithZeroDiscoveriesPreservesVpnAndAuthenticatesBeforeCommit() {
+        val (server, radio) = reverseOffer()
+        radio.callback.onStartSuccess(radio.settings)
+        assertFalse(adapter.isDiscovering)
+        val peer = shadowOf(server).deviceConnected(device)
+        await { getField<Transfer?>(move, "task") != null }
+        assertEquals(Transport.CODED, Link.transport)
+        assertNotNull(Link.cancelSwitch)
+        assertNull(getField<BluetoothDevice?>(service, "classicProvider"))
+        assertEquals(1, radio.stops)
+        handshake(peer, Transport.CLASSIC, key)
+        val stats = requireNotNull(history.first().snapshot?.classic)
+        assertTrue(stats.reverse && stats.bleAdvertising && stats.reverseReady)
+        assertEquals(0,stats.queried)
+        assertEquals(device, getField<BluetoothDevice>(service, "classicProvider"))
+        assertEquals(LogEvent.SWITCHED, history.first().event)
+        assertFalse(LogText(app).export(history).contains(device.address))
+        assertFalse(tun.closed)
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class])
+    fun cancelInReverseWindowClosesListenersAndLateAdvertisementCannotSwitch() {
+        val (_, radio) = reverseOffer()
+        radio.callback.onStartSuccess(radio.settings)
+        requireNotNull(Link.cancelSwitch)()
+        assertEquals(1, radio.stops)
+        radio.callback.onStartSuccess(radio.settings)
+        main.idleFor(Duration.ofSeconds(30))
+        assertFalse(adapter.isDiscovering)
+        assertEquals(Transport.CODED, Link.transport)
+        assertNull(getField<Any?>(service, "receiverMove"))
+        assertFalse(tun.closed)
+        assertTrue(history.any { it.event == LogEvent.SWITCH_CANCELLED && it.snapshot?.classic?.reverseReady == true })
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class])
+    fun reverseWindowExpiresAndForwardSearchResumesWithoutRestartingVpn() {
+        val (_, radio) = reverseOffer()
+        radio.callback.onStartSuccess(radio.settings)
+        main.idleFor(Duration.ofSeconds(24))
+        assertTrue(adapter.isDiscovering)
+        assertEquals(1, radio.stops)
+        assertEquals(Transport.CODED, Link.transport)
+        assertNotNull(Link.cancelSwitch)
+        assertFalse(tun.closed)
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class])
+    fun advertisingUnavailableRetainsForwardSearch() {
+        val (_, radio) = reverseOffer()
+        radio.callback.onStartFailure(2)
+        assertTrue(adapter.isDiscovering)
+        assertTrue(requireNotNull(Link.inspect?.invoke()?.classic).bleFailed)
+        inquiry()
+        reply()
+        await { getField<Transfer?>(move, "task") != null }
+        assertFalse(requireNotNull(Link.inspect?.invoke()?.classic).reverse)
+        assertFalse(tun.closed)
     }
 }

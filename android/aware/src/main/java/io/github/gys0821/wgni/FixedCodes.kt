@@ -38,19 +38,24 @@ internal class FixedCodes(
         check(!hasPin())
     }
 
-    fun save(host: Boolean, input: String) =
-        encrypt(file(host), contextBytes(host), requireNotNull(PairCode.parseFixed(input)))
+    fun save(host: Boolean, input: String) = synchronized(ClassicMemory) {
+        val code = requireNotNull(PairCode.parseFixed(input))
+        if (!host && (!exists(false) || runCatching { read(false) }.getOrNull() != code)) {
+            ClassicMemory.clear(dir)
+        }
+        encrypt(file(host), contextBytes(host), code)
+    }
 
     fun read(host: Boolean) =
         requireNotNull(PairCode.parseFixed(decrypt(file(host), contextBytes(host), 16)))
 
-    private fun encrypt(target: AtomicFile, aad: ByteArray, code: String) {
+    internal fun encrypt(target: AtomicFile, aad: ByteArray, value: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(aad)
         val iv = cipher.iv
         check(iv.size == 12)
-        val encrypted = iv + cipher.doFinal(code.toByteArray())
+        val encrypted = iv + cipher.doFinal(value.toByteArray())
         val stream = target.startWrite()
         try {
             stream.write(encrypted)
@@ -63,7 +68,7 @@ internal class FixedCodes(
         check(target.readFully().contentEquals(encrypted))
     }
 
-    private fun decrypt(target: AtomicFile, aad: ByteArray, size: Int): String {
+    internal fun decrypt(target: AtomicFile, aad: ByteArray, size: Int): String {
         val bytes = target.readFully()
         check(bytes.size == 12 + 16 + size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -73,8 +78,9 @@ internal class FixedCodes(
         return plain.decodeToString()
     }
 
-    fun forget(host: Boolean) {
+    fun forget(host: Boolean) = synchronized(ClassicMemory) {
         file(host).delete()
+        if (!host) ClassicMemory.clear(dir)
         check(!exists(host))
     }
 }

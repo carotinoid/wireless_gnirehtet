@@ -3,6 +3,7 @@ package io.github.gys0821.wgni
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_SCAN
 import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
@@ -20,6 +21,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
+import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -33,6 +36,7 @@ class ClassicLinkTest {
     private val code = PairCode.generate()
     private val service = BluetoothProtocol.serviceId(Transport.CLASSIC, code, false)
     private val failures = mutableListOf<Fault>()
+    private val selections = mutableListOf<BluetoothDevice>()
     private var progress = 0
     private var delivered = 0
     private val link = ClassicLink(app, main, false, service, { progress++ }, {
@@ -61,6 +65,10 @@ class ClassicLinkTest {
         .putExtra(BluetoothDevice.EXTRA_DEVICE, device)
         .putExtra(BluetoothDevice.EXTRA_RSSI, rssi.toShort()))
 
+    private fun inquiry(initial: ClassicStats = ClassicStats(), previous: UUID? = null) =
+        ClassicInquiry(app, main, service, previous, initial, { selections.add(it) },
+            { fault, _ -> failures.add(fault) })
+
     private fun finishInquiry() {
         adapter.cancelDiscovery()
         send(Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED))
@@ -86,7 +94,6 @@ class ClassicLinkTest {
 
     @Test fun onlyFreshMatchingSdpForDiscoveredDeviceOpensUnbondedSocket() {
         shadowOf(other).setUuids(arrayOf(ParcelUuid(service)))
-        shadowOf(adapter).setBondedDevices(setOf(other))
         link.start(null)
         assertTrue(adapter.isDiscovering)
         uuids(provider, service)
@@ -101,12 +108,13 @@ class ClassicLinkTest {
         assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
         loop.idleFor(Duration.ofMillis(1500))
         assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
-        uuids(other, service) // Already answered with an explicit mismatch.
+        uuids(other, UUID.randomUUID()) // A repeated mismatch cannot claim it.
         assertEquals(0, progress)
         uuids(provider, service)
         uuids(provider, service)
         awaitSocket()
-        assertEquals(ClassicStats(found = 2, queried = 2, missed = 1, matched = true), link.stats)
+        assertEquals(ClassicStats(found = 2, queried = 2, missed = 1, matched = true,
+            requests = 1, finished = 1, raw = 3, dials = 1), link.stats)
     }
 
     @Test fun serviceHintThenStrongestSignalTakePriorityButNeverBypassSdp() {
@@ -129,7 +137,8 @@ class ClassicLinkTest {
         assertEquals(0, shadowOf(other).fetchUuidsWithSdpCount)
         uuids(provider, service)
         awaitSocket()
-        assertEquals(ClassicStats(found = 3, queried = 2, missed = 1, matched = true), link.stats)
+        assertEquals(ClassicStats(found = 3, queried = 2, missed = 1, matched = true,
+            requests = 1, finished = 1, raw = 4, dials = 1), link.stats)
     }
 
     @Test fun fourSilentCandidatesDoNotBlockFifthOrCauseAnSdpBurst() {
@@ -152,7 +161,8 @@ class ClassicLinkTest {
         uuids(provider, service)
         awaitSocket()
         loop.idleFor(Duration.ofSeconds(20))
-        assertEquals(ClassicStats(found = 5, queried = 5, timedOut = 1, matched = true), link.stats)
+        assertEquals(ClassicStats(found = 5, queried = 5, timedOut = 1, matched = true,
+            requests = 1, finished = 1, raw = 5, dials = 1), link.stats)
     }
 
     @Test fun negativeDispatchIsNotAnOutstandingRequest() {
@@ -161,9 +171,10 @@ class ClassicLinkTest {
         found(other)
         found(provider)
         finishInquiry()
-        uuids(other, service)
+        uuids(other, UUID.randomUUID())
         assertEquals(0, progress)
-        assertEquals(ClassicStats(found = 2, queried = 1, missed = 1), link.stats)
+        assertEquals(ClassicStats(found = 2, queried = 1, missed = 1,
+            requests = 1, finished = 1, raw = 2), link.stats)
         loop.idleFor(Duration.ofMillis(1500))
         uuids(provider, service)
         awaitSocket()
@@ -184,15 +195,25 @@ class ClassicLinkTest {
         assertTrue(link.stats.matched)
     }
 
-    @Test fun anotherAppsInquiryDelaysSdpAndConnectionWithoutBeingCancelled() {
+    @Test fun anotherAppsInquiryIsFollowedByOurOwnWithoutBeingCancelled() {
         adapter.startDiscovery()
         link.start(null)
-        found(provider)
+        // Android directs ACTION_FOUND only to packages that started discovery.
         loop.idleFor(Duration.ofSeconds(17))
         assertTrue(adapter.isDiscovering)
+        assertEquals(0, link.stats.requests)
+        assertEquals(1, link.stats.busy)
+        finishInquiry()
+        assertTrue(adapter.isDiscovering)
+        assertEquals(1, link.stats.requests)
+        send(Intent(BluetoothAdapter.ACTION_DISCOVERY_STARTED))
+        send(Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)) // stale; still discovering
+        send(Intent(BluetoothDevice.ACTION_FOUND).setPackage(app.packageName)
+            .putExtra(BluetoothDevice.EXTRA_DEVICE, provider))
         assertEquals(0, link.stats.queried)
-        adapter.cancelDiscovery()
-        loop.idleFor(Duration.ofMillis(500))
+        finishInquiry()
+        assertEquals(1, link.stats.started)
+        assertEquals(1, link.stats.finished)
         assertEquals(1, link.stats.queried)
         adapter.startDiscovery()
         uuids(provider, service)
@@ -219,7 +240,8 @@ class ClassicLinkTest {
         loop.idleFor(Duration.ofMillis(1))
         awaitSocket()
         assertTrue(link.usedPrevious)
-        assertEquals(ClassicStats(found = 1, queried = 1, missed = 1, reused = true), link.stats)
+        assertEquals(ClassicStats(found = 1, queried = 1, missed = 1, reused = true,
+            requests = 1, finished = 1, raw = 1, dials = 1), link.stats)
     }
 
     @Test fun currentUuidPreemptsPreviousServiceHintAndCancelsFallback() {
@@ -301,7 +323,226 @@ class ClassicLinkTest {
         link.start(provider)
         awaitSocket()
         assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
-        assertEquals(ClassicStats(reused = true), link.stats)
+        assertEquals(ClassicStats(reused = true, dials = 1), link.stats)
         assertFalse(link.usedPrevious)
+    }
+
+    @Test fun staleOrEmptyAndroidCacheDoesNotConsumeTheRealReply() {
+        for (empty in listOf(true, false)) {
+            selections.clear()
+            inquiry().use { engine ->
+                engine.start()
+                found(provider)
+                finishInquiry()
+                if (empty) send(Intent(BluetoothDevice.ACTION_UUID).putExtra(BluetoothDevice.EXTRA_DEVICE, provider))
+                else uuids(provider, UUID.randomUUID())
+                uuids(provider, UUID.randomUUID())
+                uuids(other, service)
+                loop.idleFor(Duration.ofSeconds(1))
+                assertTrue(adapter.isDiscovering)
+                assertTrue(selections.isEmpty())
+                uuids(provider, service)
+                assertEquals(listOf(provider), selections)
+                assertFalse(adapter.isDiscovering)
+                assertEquals(ClassicStats(found = 1, queried = 1, missed = 1, matched = true, late = true,
+                    requests = 2, finished = 1, raw = 1), engine.stats)
+            }
+        }
+    }
+
+    @Test fun refusedDispatchCanStillReceiveAnExactSystemResultButNeverTriggersBlindFallback() {
+        shadowOf(provider).setFetchUuidsWithSdpResult(false)
+        inquiry().use { engine ->
+            engine.start()
+            found(provider)
+            finishInquiry()
+            loop.idleFor(Duration.ofSeconds(3))
+            assertTrue(selections.isEmpty())
+            uuids(other, service)
+            assertTrue(selections.isEmpty())
+            uuids(provider, service)
+            assertEquals(listOf(provider), selections)
+            assertTrue(engine.stats.late)
+            assertEquals(1, engine.stats.missed)
+            assertEquals(0, engine.stats.timedOut)
+        }
+    }
+
+    @Test fun delayedStartedGrantsAtMostFourExtraSecondsEvenWhenRepeated() {
+        inquiry().use { engine ->
+            engine.start()
+            engine.start()
+            loop.idleFor(Duration.ofSeconds(6))
+            send(Intent(BluetoothAdapter.ACTION_DISCOVERY_STARTED))
+            loop.idleFor(Duration.ofSeconds(9))
+            send(Intent(BluetoothAdapter.ACTION_DISCOVERY_STARTED))
+            loop.idleFor(Duration.ofMillis(4_999))
+            assertTrue(adapter.isDiscovering)
+            loop.idleFor(Duration.ofMillis(1))
+            assertFalse(adapter.isDiscovering)
+            assertEquals(ClassicStats(requests = 1, started = 1), engine.stats)
+        }
+        loop.idleFor(Duration.ofMinutes(1))
+        assertFalse(adapter.isDiscovering)
+    }
+
+    @Test fun onlyBondsWithMatchingServiceHintsAreProbedBeforeInquiry() {
+        shadowOf(adapter).setBondedDevices(setOf(provider, other))
+        shadowOf(provider).setUuids(arrayOf(ParcelUuid(service)))
+        shadowOf(other).setUuids(arrayOf(ParcelUuid(UUID.randomUUID())))
+        inquiry().use { engine ->
+            engine.start()
+            assertFalse(adapter.isDiscovering)
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            assertEquals(0, shadowOf(other).fetchUuidsWithSdpCount)
+            uuids(provider, UUID.randomUUID())
+            loop.idleFor(Duration.ofMillis(1_999))
+            assertTrue(selections.isEmpty())
+            loop.idleFor(Duration.ofMillis(1))
+            assertEquals(listOf(provider), selections)
+            assertEquals(ClassicStats(bonded = 1, found = 1, queried = 1, missed = 1, reused = true),
+                engine.stats)
+        }
+    }
+
+    @Test fun previousBondCacheWithoutFreshConfirmationDoesNotInitiateAConnection() {
+        val old = UUID.randomUUID()
+        shadowOf(adapter).setBondedDevices(setOf(provider))
+        shadowOf(provider).setUuids(arrayOf(ParcelUuid(old)))
+        inquiry(previous = old).use { engine ->
+            engine.start()
+            assertEquals(1, engine.stats.bonded)
+            uuids(provider, UUID.randomUUID())
+            loop.idleFor(Duration.ofSeconds(3))
+            assertTrue(adapter.isDiscovering)
+            assertTrue(selections.isEmpty())
+            assertFalse(engine.stats.reused)
+        }
+    }
+
+    @Test fun preloadedDualHintAvoidsInquiryAndCanUseExactLookupWhenSdpTimesOut() {
+        shadowOf(adapter).setBondedDevices(setOf(provider))
+        shadowOf(provider).setType(BluetoothDevice.DEVICE_TYPE_DUAL)
+        inquiry(initial = ClassicStats(requests = 2, busy = 1)).use { engine ->
+            engine.hint(provider)
+            assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
+            engine.start()
+            engine.hint(provider)
+            assertFalse(adapter.isDiscovering)
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            loop.idleFor(Duration.ofSeconds(9))
+            assertEquals(listOf(provider), selections)
+            assertEquals(ClassicStats(bonded = 1, found = 1, queried = 1, timedOut = 1, reused = true,
+                requests = 2, busy = 1), engine.stats)
+        }
+    }
+
+    @Test fun dualHintInterruptsOwnScanButExcludedOrLeOnlyHintsDoNot() {
+        shadowOf(provider).setType(BluetoothDevice.DEVICE_TYPE_LE)
+        shadowOf(other).setType(BluetoothDevice.DEVICE_TYPE_DUAL)
+        shadowOf(other).setUuids(arrayOf(ParcelUuid(service)))
+        shadowOf(adapter).setBondedDevices(setOf(other))
+        inquiry().use { engine ->
+            engine.exclude(other)
+            engine.start()
+            engine.hint(other)
+            engine.hint(provider)
+            found(other)
+            found(provider)
+            loop.idle()
+            assertTrue(adapter.isDiscovering)
+            shadowOf(provider).setType(BluetoothDevice.DEVICE_TYPE_DUAL)
+            engine.hint(provider)
+            loop.idle()
+            assertFalse(adapter.isDiscovering)
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            assertEquals(0, shadowOf(other).fetchUuidsWithSdpCount)
+            uuids(other, service)
+            assertTrue(selections.isEmpty())
+            uuids(provider, service)
+            assertEquals(listOf(provider), selections)
+            assertEquals(ClassicStats(requests = 1, found = 1, raw = 2, leOnly = 1, filtered = 1,
+                queried = 1, matched = true), engine.stats)
+        }
+    }
+
+    @Test fun initiallyLeOnlyReportNeedsClassicCorroborationBeforeSdp() {
+        shadowOf(provider).setType(BluetoothDevice.DEVICE_TYPE_LE)
+        shadowOf(other).setType(BluetoothDevice.DEVICE_TYPE_LE)
+        inquiry().use { engine ->
+            engine.start()
+            found(other)
+            found(provider)
+            shadowOf(other).setType(BluetoothDevice.DEVICE_TYPE_UNKNOWN)
+            found(other)
+            shadowOf(provider).setType(BluetoothDevice.DEVICE_TYPE_DUAL)
+            finishInquiry()
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            assertEquals(0, shadowOf(other).fetchUuidsWithSdpCount)
+            assertEquals(ClassicStats(requests = 1, finished = 1, found = 1, raw = 3, leOnly = 2,
+                queried = 1, filtered = 1), engine.stats)
+            engine.exclude(provider)
+            uuids(provider, service)
+            loop.idleFor(Duration.ofSeconds(8))
+            assertTrue(selections.isEmpty())
+            assertEquals(0, engine.stats.timedOut)
+        }
+    }
+
+    @Test fun privateLeAddressIsNeverAClassicDestinationEvenWithCachedService() {
+        shadowOf(provider).setType(BluetoothDevice.DEVICE_TYPE_DUAL)
+        ReflectionHelpers.setField(provider, "mAddressType", BluetoothDevice.ADDRESS_TYPE_RANDOM)
+        shadowOf(provider).setUuids(arrayOf(ParcelUuid(service)))
+        shadowOf(adapter).setBondedDevices(setOf(provider))
+        inquiry().use { engine ->
+            engine.hint(provider)
+            engine.start()
+            found(provider)
+            finishInquiry()
+            uuids(provider, service)
+            loop.idleFor(Duration.ofSeconds(3))
+            assertEquals(0, engine.stats.bonded)
+            assertEquals(1, engine.stats.leOnly)
+            assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
+            assertTrue(selections.isEmpty())
+        }
+    }
+
+    @Test @Config(sdk = [30]) fun phoneIsFirstButMisclassifiedClassicPeerCanStillMatchOnAndroid11() {
+        fun report(device: BluetoothDevice, type: Int) {
+            val cod = ReflectionHelpers.callConstructor(BluetoothClass::class.java, from(Int::class.java, type))
+            send(Intent(BluetoothDevice.ACTION_FOUND).putExtra(BluetoothDevice.EXTRA_DEVICE, device)
+                .putExtra(BluetoothDevice.EXTRA_CLASS, cod))
+        }
+        inquiry().use { engine ->
+            engine.start()
+            report(provider, BluetoothClass.Device.Major.PERIPHERAL)
+            report(other, BluetoothClass.Device.Major.PHONE)
+            finishInquiry()
+            assertEquals(1, shadowOf(other).fetchUuidsWithSdpCount)
+            assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
+            loop.idleFor(Duration.ofMillis(1500))
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            uuids(provider, service)
+            assertEquals(listOf(provider), selections)
+        }
+    }
+
+    @Test fun fullQueueKeepsStrongestCandidateAndMalformedReportsAreCounted() {
+        inquiry().use { engine ->
+            engine.start()
+            send(Intent(BluetoothDevice.ACTION_FOUND))
+            repeat(32) { index ->
+                found(adapter.getRemoteDevice("02:00:00:00:01:" + (index + 10).toString()))
+            }
+            found(other, -95)
+            found(provider, -20)
+            finishInquiry()
+            assertEquals(35, engine.stats.raw)
+            assertEquals(3, engine.stats.filtered)
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            uuids(provider, service)
+            assertEquals(listOf(provider), selections)
+        }
     }
 }

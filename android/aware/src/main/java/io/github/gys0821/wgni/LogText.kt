@@ -29,7 +29,17 @@ internal class LogText(private val context: Context) {
         Transport.CODED -> R.string.stage_coded_channel
     }
 
+    private fun visibility(visible: Boolean, stats: ClassicStats?) = when {
+        stats?.estimated == true ->
+            if (visible) R.string.diag_classic_estimated_visible else R.string.diag_classic_estimated_hidden
+        stats?.host == true -> if (visible) R.string.diag_classic_visible else R.string.diag_classic_hidden
+        // Older records did not distinguish a scan mode reading from an estimate.
+        else -> if (visible) R.string.log_classic_visible else R.string.log_classic_hidden
+    }
+
     fun title(entry: ConnectionLog.Entry): String = when (entry.event) {
+        LogEvent.CLASSIC_VISIBLE, LogEvent.CLASSIC_HIDDEN ->
+            text(visibility(entry.event == LogEvent.CLASSIC_VISIBLE, entry.snapshot?.classic))
         LogEvent.SEARCH -> text(if (entry.transport == Transport.AWARE) entry.event.title
             else discovery(entry.transport, entry.host))
         LogEvent.CONNECTING -> text(if (entry.transport == Transport.AWARE) entry.event.title
@@ -154,6 +164,55 @@ internal class LogText(private val context: Context) {
         }
     }.joinToString("\n")
 
+    private fun inquiryHint(c: ClassicStats): Int? = when {
+        c.found != 0 || c.queried != 0 -> null
+        c.raw > 0 && c.raw == c.leOnly -> R.string.hint_classic_le_only
+        c.raw > 0 -> R.string.hint_classic_filtered
+        c.busy > 0 && c.started == 0 -> R.string.hint_classic_busy
+        c.finished > 0 -> R.string.hint_classic_empty
+        c.started > 0 -> R.string.hint_classic_no_results
+        c.requests > 0 -> R.string.hint_classic_no_start
+        else -> null
+    }
+
+    private fun MutableList<String>.addClassic(c: ClassicStats, host: Boolean) {
+        val inquiry = c.requests > 0 || c.started > 0 || c.finished > 0 || c.raw > 0 || c.busy > 0
+        val receiver = !host && !c.host && !c.listening
+        val direct = c.reused || c.remembered || c.reverse || c.dials > 0 || c.bleFound || c.reverseReady
+        if (c.listening) add(text(R.string.diag_classic_listening))
+        if (c.bleAdvertising) add(text(R.string.diag_classic_ble_advertising))
+        if (c.bleScanning) add(text(R.string.diag_classic_ble_scanning))
+        if (c.bleFound) add(text(R.string.diag_classic_ble_found))
+        if (c.bleFailed) add(text(R.string.diag_classic_ble_failed))
+        if (c.reverseReady) add(text(R.string.diag_classic_reverse_ready))
+        if (c.reverseScans > 0) add(text(R.string.diag_classic_reverse_scans, c.reverseScans))
+        if (inquiry) {
+            add(text(R.string.diag_classic_inquiry, c.requests, c.started, c.finished))
+            if (c.busy > 0) add(text(R.string.diag_classic_busy, c.busy))
+            add(text(R.string.diag_classic_raw, c.raw, c.leOnly, c.filtered))
+        }
+        if (inquiry || (receiver && !direct) || c.found > 0 || c.queried > 0) {
+            add(text(R.string.diag_classic_search, c.found, c.queried))
+            if (c.queried > 0 || c.missed > 0 || c.timedOut > 0) {
+                add(text(R.string.diag_classic_results, c.missed, c.timedOut))
+            }
+        }
+        if (c.bonded > 0 || c.dials > 0) add(text(R.string.diag_classic_dials, c.bonded, c.dials))
+        if (c.remembered) add(text(R.string.diag_classic_remembered))
+        if (c.reverse) add(text(R.string.diag_classic_reverse))
+        when {
+            c.late -> add(text(R.string.diag_classic_late))
+            c.matched -> add(text(R.string.diag_classic_matched))
+            c.reused && !c.remembered -> add(text(R.string.diag_classic_reused))
+            receiver && !c.reverse -> {
+                // A saved-device dial can fail and fall back to a real inquiry.
+                val hint = inquiryHint(c)
+                if (hint != null) add(text(hint))
+                else if (!direct) add(text(R.string.diag_classic_unmatched))
+            }
+        }
+    }
+
     fun readings(s: Snapshot, host: Boolean, live: Boolean = false): String = buildList {
         // History and exported details already show the transport in metadata.
         if (live) add(text(s.transport.label))
@@ -174,19 +233,10 @@ internal class LogText(private val context: Context) {
             add(text(R.string.diag_assisting, s.assisting.joinToString(" · ") { text(it.label) }))
         }
         s.classicVisible?.let {
-            add(text(if (it) R.string.log_classic_visible else R.string.log_classic_hidden))
+            add(text(visibility(it, s.classic)))
             if (!it) add(text(R.string.hint_classic_hidden))
         }
-        s.classic?.let {
-            add(text(R.string.diag_classic_search, it.found, it.queried))
-            add(text(R.string.diag_classic_results, it.missed, it.timedOut))
-            add(text(when {
-                it.reused -> R.string.diag_classic_reused
-                it.late -> R.string.diag_classic_late
-                it.matched -> R.string.diag_classic_matched
-                else -> R.string.diag_classic_unmatched
-            }))
-        }
+        s.classic?.let { addClassic(it, host) }
         if (s.transport.isBluetooth && (s.stage == Stage.TRANSFER || s.stage == Stage.ACTIVE)) {
             add(text(R.string.diag_bt_channel, if (s.transport == Transport.CLASSIC) "RFCOMM" else "LE L2CAP CoC"))
             // Only B reads the actual PHY over GATT, before opening the LE channel.

@@ -13,8 +13,9 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"setWifiApEnabled",
         b"WifiP2pManager",
         b"HotspotService;",
-        b"getBondedDevices",
         b"createBond",
+        b"removeBond",
+        b"setPairingConfirmation",
     ):
         if symbol in code:
             sys.exit(f"Unexpected network API in APK · {symbol!r}")
@@ -23,6 +24,12 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"setPskPassphrase",
         b"VpnService",
         b"startDiscovery",
+        # Existing bonds can provide a service UUID hint. WGNI never pairs devices.
+        b"getBondedDevices",
+        b"android.bluetooth.adapter.action.DISCOVERY_STARTED",
+        b"startAdvertising",
+        b"ClassicBeacon;",
+        b"ClassicInquiry;",
         b"fetchUuidsWithSdp",
         b"android.bluetooth.adapter.action.REQUEST_DISCOVERABLE",
         b"listenUsingInsecureRfcommWithServiceRecord",

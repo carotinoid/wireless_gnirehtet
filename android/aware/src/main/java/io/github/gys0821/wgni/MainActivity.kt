@@ -29,11 +29,14 @@ internal object Link {
     var cancelSwitch: (() -> Unit)? = null
     var refreshVisibility: (() -> Unit)? = null
     var classicVisible: Boolean? = null
+    var classicVisibilityEstimated = false
     var visibilityResult: ((Int) -> Unit)? = null
     var renewingVisibility = false
     var message = R.string.idle
         private set
     var provider: Boolean? = null
+        private set
+    var sessionVersion = 0L
         private set
     var code: String? = null
         private set
@@ -83,6 +86,7 @@ internal object Link {
         if (host != true) {
             standbyFast = null
             classicVisible = null
+            classicVisibilityEstimated = false
             visibilityResult = null
             refreshVisibility = null
             renewingVisibility = false
@@ -98,6 +102,7 @@ internal object Link {
             switchTransport = null
         }
         if (host == null || host != provider) {
+            sessionVersion++
             recoveries = 0
             recoveryReason = null
             frequencies = emptyList()
@@ -120,9 +125,12 @@ internal object Link {
 
 class MainActivity : WgniActivity() {
     private companion object {
+        const val START_PERMISSIONS = 1
+        const val VPN_CONSENT = 2
         const val START_VISIBLE = 3
         const val RENEW_VISIBLE = 4
         const val SWITCH_PERMISSIONS = 5
+        const val RECEIVER_VISIBLE = 6
         const val PENDING_CLASSIC = "classic_start"
     }
 
@@ -132,7 +140,41 @@ class MainActivity : WgniActivity() {
         val action: (Transport) -> Unit
     )
 
-    private var pendingSwitch: SwitchRequest? = null
+    // Keep the one-time receiver code and switch callback in memory only,
+    // across rotation but never process death or a different sharing session.
+    private class Prompt(
+        val requestCode: Int, val session: Long, val method: Transport, val host: Boolean,
+        val fixed: Boolean, val secret: String?, val switch: SwitchRequest?
+    )
+
+    private class Pending { var prompt: Prompt? = null }
+    private lateinit var pending: Pending
+    override fun onRetainNonConfigurationInstance(): Any = pending
+
+    private fun expect(requestCode: Int, switch: SwitchRequest? = null) {
+        val secret = if (!host && !fixed && switch == null) PairCode.parse(input.text.toString()) else null
+        pending.prompt = Prompt(requestCode, Link.sessionVersion, transport, host, fixed, secret, switch)
+    }
+
+    private fun consume(requestCode: Int): Prompt? {
+        val prompt = pending.prompt?.takeIf { it.requestCode == requestCode } ?: return null
+        pending.prompt = null
+        if (prompt.session != Link.sessionVersion || prompt.method != transport) return null
+        val request = prompt.switch
+        if (request == null) {
+            if (Link.provider != null || prompt.host != host || prompt.fixed != fixed) return null
+            if (prompt.secret != null && input.text.isEmpty()) input.setText(prompt.secret)
+        } else if (Link.message == R.string.direct_recovery && Link.provider == false) {
+            // A disappearing data path replaces the callback during Android's
+            // prompt. The same receiver session may still select its target.
+            // switchMethod rechecks the current source, offer and permissions.
+            val action = Link.switchTransport ?: return null
+            return Prompt(requestCode, prompt.session, prompt.method, false, prompt.fixed,
+                null, request.copy(action = action))
+        }
+        return prompt
+    }
+
     private var pendingClassic: Bundle? = null
     private val roles by lazy { findViewById<RadioGroup>(R.id.roles) }
     private val host get() = roles.checkedRadioButtonId == R.id.provider
@@ -162,6 +204,7 @@ class MainActivity : WgniActivity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        pending = lastNonConfigurationInstance as? Pending ?: Pending()
         pendingClassic = state?.getBundle(PENDING_CLASSIC)
         ConnectionLog(this).recoverInterrupted()
         showScreen(R.layout.main)
@@ -211,7 +254,7 @@ class MainActivity : WgniActivity() {
             if (Link.provider != null) {
                 // Release TUN immediately even if Android still has this VPN service bound.
                 startService(Intent(this, LinkService::class.java).setAction(LinkService.STOP))
-            } else if (!requestAccess(transport, 1)) begin()
+            } else if (pending.prompt == null && !requestAccess(transport, START_PERMISSIONS)) begin()
         }
     }
 
@@ -219,27 +262,33 @@ class MainActivity : WgniActivity() {
         for (id in buttons) text(id).setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, 0, 0)
     }
 
-    private fun requestAccess(method: Transport, requestCode: Int): Boolean {
-        val required = if (method == Transport.AUTO) {
-            autoMethods(requireGrants = false).flatMap { it.permissions(true) }.distinct()
-        } else method.permissions(host)
-        val missing = required.filterTo(mutableListOf()) { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+    private fun requestAccess(method: Transport, requestCode: Int, switch: SwitchRequest? = null): Boolean {
+        val missing = setupPermissions(method, host).filterTo(mutableListOf()) {
+            checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
+        }
         if (missing.isEmpty()) return false
         if (ACCESS_FINE_LOCATION in missing) missing.add(ACCESS_COARSE_LOCATION)
         if (Build.VERSION.SDK_INT >= 33 && requestCode != SWITCH_PERMISSIONS) missing.add(POST_NOTIFICATIONS)
-        requestPermissions(missing.toTypedArray(), requestCode)
+        expect(requestCode, switch)
+        try {
+            requestPermissions(missing.toTypedArray(), requestCode)
+        } catch (_: RuntimeException) {
+            pending.prompt = null
+            if (hasTransportPermissions(method, host)) return false
+            if (switch == null) rejected(method.permissionError)
+            else Toast.makeText(this, method.permissionError, Toast.LENGTH_LONG).show()
+        }
         return true
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(code, permissions, results)
+        val prompt = consume(code) ?: return
         if (code == SWITCH_PERMISSIONS) {
-            val request = pendingSwitch ?: return
-            pendingSwitch = null
-            switchMethod(request, ask = false)
+            prompt.switch?.let { switchMethod(it, ask = false) }
             return
         }
-        if (code != 1 || Link.provider != null) return
+        if (code != START_PERMISSIONS) return
         if (hasTransportPermissions(transport, host)) begin()
         else rejected(transport.permissionError)
     }
@@ -262,7 +311,8 @@ class MainActivity : WgniActivity() {
             }
             val consent = VpnService.prepare(this)
             if (consent != null) {
-                startActivityForResult(consent, 2)
+                expect(VPN_CONSENT)
+                startActivityForResult(consent, VPN_CONSENT)
                 return
             }
         }
@@ -283,7 +333,12 @@ class MainActivity : WgniActivity() {
             // The original provider session owns the prompt, even across rotation.
             Link.renewingVisibility = false
             Link.visibilityResult?.invoke(result)
-        } else if (code == 2 && Link.provider == null) {
+        } else if (code == RECEIVER_VISIBLE) {
+            val prompt = consume(code) ?: return
+            // Both approval and denial allow B to find A in the usual direction.
+            if (prompt.switch != null) switchMethod(prompt.switch, ask = false, offerVisibility = false)
+            else launch(offerVisibility = false)
+        } else if (code == VPN_CONSENT && consume(code) != null) {
             if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
         }
     }
@@ -338,7 +393,7 @@ class MainActivity : WgniActivity() {
         Link.switchTransport != null && Link.switchOptions.any { it != Transport.AUTO && it != Link.transport }
 
     // An older permission prompt must never move a new receiver session.
-    private fun switchMethod(request: SwitchRequest, ask: Boolean) {
+    private fun switchMethod(request: SwitchRequest, ask: Boolean, offerVisibility: Boolean = true) {
         val (source, target, action) = request
         if (!canSwitch() || Link.switchTransport !== action || source != Link.transport ||
             target !in Link.switchOptions) return
@@ -347,15 +402,14 @@ class MainActivity : WgniActivity() {
             if (target == Transport.AWARE && !awareLocationEnabled()) {
                 return Toast.makeText(this, R.string.permission, Toast.LENGTH_LONG).show()
             }
-            if (ask) {
-                pendingSwitch = request
-                if (requestAccess(target, SWITCH_PERMISSIONS)) return
-                pendingSwitch = null
+            if (ask && requestAccess(target, SWITCH_PERMISSIONS, request)) return
+            if (!hasTransportPermissions(target, false)) {
+                return Toast.makeText(this, target.permissionError, Toast.LENGTH_LONG).show()
             }
-            if (hasTransportPermissions(target, false)) action(target)
-            else Toast.makeText(this, target.permissionError, Toast.LENGTH_LONG).show()
+            if (offerVisibility && target == Transport.CLASSIC && requestReceiverVisibility(request)) return
+            action(target)
         } catch (_: RuntimeException) {
-            pendingSwitch = null
+            pending.prompt = null
             Toast.makeText(this, R.string.switch_failed, Toast.LENGTH_LONG).show()
         }
     }
@@ -367,23 +421,43 @@ class MainActivity : WgniActivity() {
     }
 
     private fun discoverable(): Boolean {
-        // Only B needs to scan. On Android 12+ A may query visibility if it already has that grant.
+        // Android 12+ also requires SCAN to read the local visibility state.
         if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
         return try {
             getSystemService(BluetoothManager::class.java)?.adapter?.scanMode ==
                 BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
-        } catch (_: SecurityException) {
+        } catch (_: RuntimeException) {
+            false
+        }
+    }
+
+    private fun visibilityIntent() = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
+        .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
+
+    private fun requestReceiverVisibility(switch: SwitchRequest? = null): Boolean {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
+            return false
+        }
+        // Being visible does not itself grant permission to send a BLE
+        // advertisement. Request visibility only if a beacon can be sent.
+        if (discoverable() || !packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return false
+        if (runCatching { getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeAdvertiser }
+                .getOrNull() == null) return false
+        expect(RECEIVER_VISIBLE, switch)
+        return try {
+            startActivityForResult(visibilityIntent(), RECEIVER_VISIBLE)
+            true
+        } catch (_: RuntimeException) {
+            pending.prompt = null
             false
         }
     }
 
     private fun requestVisibility(request: Int) {
         try {
-            val intent = Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
-                .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
-            startActivityForResult(intent, request)
+            startActivityForResult(visibilityIntent(), request)
         } catch (e: RuntimeException) {
             val reason = if (e is SecurityException) R.string.bt_permission else R.string.bt_visibility
             if (request == START_VISIBLE) completeVisibility(0, reason)
@@ -394,8 +468,13 @@ class MainActivity : WgniActivity() {
         }
     }
 
-    private fun launch() {
+    private fun launch(offerVisibility: Boolean = true) {
         if (pendingClassic != null) return
+        if (!host && transport == Transport.CLASSIC) {
+            if (!hasTransportPermissions(transport, false)) return rejected(transport.permissionError)
+            transportError(transport, false)?.let { return rejected(it) }
+            if (offerVisibility && requestReceiverVisibility()) return
+        }
         val intent = Intent(this, LinkService::class.java)
             .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
         if (host && fixed && timer.selected && !timer.prepare(intent)) return
@@ -579,12 +658,12 @@ class MainActivity : WgniActivity() {
             visibility = if (renew) View.VISIBLE else View.GONE
             val visible = Link.classicVisible
             setText(when (visible) {
-                true -> R.string.bt_visible
-                false -> R.string.bt_visibility_expired
+                true -> if (Link.classicVisibilityEstimated) R.string.bt_visibility_estimated else R.string.bt_visible
+                false -> if (Link.classicVisibilityEstimated) R.string.bt_visibility_expired else R.string.bt_hidden
                 null -> R.string.bt_visibility_unknown
             })
             setTextColor(getColor(when (visible) {
-                true -> R.color.focus
+                true -> if (Link.classicVisibilityEstimated) R.color.secondary else R.color.focus
                 false -> R.color.status_warn
                 null -> R.color.secondary
             }))

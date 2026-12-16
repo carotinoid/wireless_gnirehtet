@@ -67,6 +67,12 @@ class TransferSessionTest {
 
     @Test fun switchingFromAwareToBluetoothKeepsTheVpnAndWindow() = exchange(true, auto = true)
 
+    @Test fun reverseClassicAuthenticatesAndCarriesUdpAndTcpAcrossReconnect() =
+        exchange(true, Transport.CLASSIC, providerDials = true)
+
+    @Test fun receiverCanSwitchFromAwareToReverseClassicOnTheSameVpn() =
+        exchange(true, auto = true, providerDials = true)
+
     private fun negotiate(host: Transfer, guest: Transfer, target: Transport) {
         assertFalse(host.requestSwitch(target))
         assertFalse(guest.requestSwitch(Transport.CODED))
@@ -97,7 +103,9 @@ class TransferSessionTest {
 
     private val code = "ABCDEFGHJKLMNPQR"
 
-    private fun exchange(enhanced: Boolean, initial: Transport? = null, auto: Boolean = false) {
+    private fun exchange(
+        enhanced: Boolean, initial: Transport? = null, auto: Boolean = false, providerDials: Boolean = false
+    ) {
         val tun = TestTun()
         TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
             session.attempt().use { it.attach({ tun }) { _, _ -> } }
@@ -116,8 +124,10 @@ class TransferSessionTest {
                             } else {
                                 outbound = Socket(local, server.localPort)
                                 inbound = server.accept()
-                                guest.bluetooth(stream(outbound), false, transport, code, true)
-                                host.bluetooth(stream(inbound), true, transport, code, true, server.localPort)
+                                // Reversing the socket must never reverse WGB2 roles or move the relay to B.
+                                val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
+                                guest.bluetooth(stream(bSocket), false, transport, code, true)
+                                host.bluetooth(stream(aSocket), true, transport, code, true, server.localPort)
                             }
                             server.accept().use { relay ->
                                 relay.soTimeout = 3000
@@ -241,12 +251,22 @@ class TransferSessionTest {
     }
 
     @Test fun wrongBluetoothCodeFailsBeforeTheRelayOrVpnOpens() {
+        rejectWrongCode(Transport.CODED, providerDials = false)
+    }
+
+    @Test fun reverseClassicRejectsWrongCodeBeforeTheRelayOrVpnOpens() {
+        rejectWrongCode(Transport.CLASSIC, providerDials = true)
+    }
+
+    private fun rejectWrongCode(method: Transport, providerDials: Boolean) {
         provider(true, methods) { a.add("unexpected admit"); true }.use { host ->
             receiver(true, null).use { guest ->
                 listener().use { server ->
-                    val socket = Socket(local, server.localPort)
-                    guest.bluetooth(stream(socket), false, Transport.CODED, code.reversed(), false)
-                    host.bluetooth(stream(server.accept()), true, Transport.CODED, code, false, server.localPort)
+                    val outbound = Socket(local, server.localPort)
+                    val inbound = server.accept()
+                    val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
+                    guest.bluetooth(stream(bSocket), false, method, code.reversed(), false)
+                    host.bluetooth(stream(aSocket), true, method, code, false, server.localPort)
                     assertEquals("BT_AUTH", a.next())
                     assertEquals("BT_AUTH", b.next())
                     server.soTimeout = 100

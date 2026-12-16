@@ -19,39 +19,50 @@ internal class ClassicVisibility(
     private val changed: (Boolean) -> Unit
 ) : Closeable {
     private var until = 0L
+    private var confirmAt = 0L
     private var closed = false
     private var last: Boolean? = null
     private val check = Runnable { refresh() }
+    var estimated = false
+        private set
 
     fun approval(seconds: Int) {
         if (closed) return
         if (seconds > 0) {
-            until = SystemClock.elapsedRealtime() + seconds.coerceAtMost(300) * 1000L
+            val now = SystemClock.elapsedRealtime()
+            until = now + seconds.coerceAtMost(300) * 1000L
             // Android may report its previous mode for a short time on return.
-            publish(true)
-            schedule()
-        } else refresh()
+            confirmAt = now + 1_000L
+        }
+        refresh()
     }
 
     @SuppressLint("MissingPermission")
     fun refresh() {
         if (closed) return
+        val now = SystemClock.elapsedRealtime()
         val mode = runCatching {
             val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
             when {
-                adapter?.isEnabled != true -> false
+                adapter?.isEnabled != true -> {
+                    confirmAt = 0L
+                    false
+                }
                 Build.VERSION.SDK_INT >= 31 &&
                     context.checkSelfPermission(BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED -> null
                 else -> adapter.scanMode == BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE
             }
         }.getOrNull()
-        if (mode == false) until = 0
-        publish(mode ?: (until > SystemClock.elapsedRealtime()))
+        if (mode == true || now >= confirmAt) confirmAt = 0L
+        val estimate = (mode == null || confirmAt > now) && now < until
+        if (mode == false && !estimate) until = 0L
+        publish(mode == true || estimate, mode == null || estimate)
         schedule()
     }
 
-    private fun publish(visible: Boolean) {
-        if (last == visible) return
+    private fun publish(visible: Boolean, estimate: Boolean) {
+        if (last == visible && estimated == estimate) return
+        estimated = estimate
         last = visible
         changed(visible)
     }
@@ -59,9 +70,14 @@ internal class ClassicVisibility(
     private fun schedule() {
         main.removeCallbacks(check)
         if (closed || last != true) return
-        val remaining = until - SystemClock.elapsedRealtime()
-        // If visibility predates this session, its expiry is unknown.
-        main.postDelayed(check, if (remaining > 0) remaining else 15_000L)
+        val now = SystemClock.elapsedRealtime()
+        // Recheck after approval, then poll for changes if a broadcast is missed.
+        val delay = when {
+            confirmAt > now -> confirmAt - now
+            until > now -> minOf(until - now, 15_000L)
+            else -> 15_000L
+        }
+        main.postDelayed(check, delay)
     }
 
     override fun close() {

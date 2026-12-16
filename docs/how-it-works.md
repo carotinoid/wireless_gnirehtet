@@ -80,18 +80,39 @@ Set A to **Auto · B chooses** on the new build. Manual selection on A continues
 
 Helper attempts time out after 28 seconds or end when the selection ends. If both Bluetooth modes need discovery, the selected mode has a three-second head start. The other Bluetooth search stops when socket setup starts. The app defers optional LE scans to reserve capacity for user selections.
 
-**Standby cost.** Wi-Fi Aware uses solicited publishing. Classic waits for incoming RFCOMM connections without polling. LE Coded requests a 1 s advertising interval during normal operation and 100 ms during fast standby. A retries failed standby listeners after 30 s or 2 s respectively. Android may briefly suspend advertising to change its parameters. A checks the current transfer every five seconds. A blocked write for 5 s, 30 s without a peer response or a sustained one-way data warning on B can raise standby activity. B can send a hint at most once per 15 s during degradation, and immediately when a user chooses a method. Hints hold fast standby for 30 s. Local degradation clears after 20 s of healthy observations. No background speed tests or automatic method selection run.
+**Standby cost.** Wi-Fi Aware uses solicited publishing. Classic keeps its RFCOMM listener open and can advertise and scan over BLE at reduced power. A starts an outgoing Classic search only when it receives a matching reverse advertisement. LE Coded requests a 1 s advertising interval during normal operation and 100 ms during fast standby. A retries failed standby listeners after 30 s or 2 s respectively. Android may briefly suspend advertising to change its parameters. A checks the current transfer every five seconds. A blocked write for 5 s, 30 s without a peer response or a sustained one-way data warning on B can raise standby activity. B can send a hint at most once per 15 s during degradation, and immediately when a user chooses a method. Hints hold fast standby for 30 s. Local degradation clears after 20 s of healthy observations. No background speed tests or automatic method selection run.
 
 **Recovery.** Each device counts up to 90 seconds from local detection of an unexpected disconnection. A keeps the same credentials for available radios, including the previous method. B retries its previous method and can select another. A requested target has up to 45 seconds for discovery and negotiation within the remaining recovery period. If the old link is healthy, failed discovery leaves it in use. A one-time session ends when recovery expires. Fixed mode returns to normal standby and retries. A deliberate stop, VPN revocation or sharing deadline can end the session earlier.
 
 ### Bluetooth setup
 
-Bluetooth replaces steps 1 and 2 above. A and B derive a service UUID from the code, code type and selected method using HMAC-SHA256. The UUID is observable and repeats when the same fixed code is reused. Choose a randomly generated code and share it only with the intended peer.
+Bluetooth replaces steps 1 and 2 above. A and B derive service UUIDs using HMAC-SHA256 over method-specific labels with the shared code or the selected method’s standby credential. The initial UUID is observable and repeats when the same fixed code is reused. Choose a randomly generated code and share it only with the intended peer.
 
-- **Classic** requests temporary discoverability on A and registers the UUID in its RFCOMM service record. B prioritizes current UUID hints, phone or computer class and stronger signals. Once inquiry ends B issues SDP requests at least 1.5 seconds apart, with up to four outstanding. A late UUID match from a device actually queried in this attempt still counts. A previous code-specific service record can identify a candidate during a switch, but RFCOMM must resolve the current UUID and the peer must authenticate with the current secret. A previously authenticated Classic connection or probe lets B dial directly during that session, even after visibility expires. B returns to inquiry if that direct attempt stalls. The device reference lives only in memory and is cleared at session end.
-- **Long Range** uses connectable extended advertising with LE Coded PHY. A advertises the service UUID and the dynamic channel number (PSM). B filters for matching coded advertisements and uses GATT to request S=8 and read the negotiated transmit and receive PHY. Both must report LE Coded. Android does not confirm the exact coding scheme or guarantee a distance. B keeps GATT open to observe PHY changes. An LE L2CAP connection-oriented channel carries the encrypted stream.
+#### Classic discovery
 
-Both methods use Android’s unbonded socket APIs. WGNI supplies authentication and encryption at the application layer. Each peer exchanges a fresh 32-byte nonce and verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. The WGB2 protocol uses HKDF-SHA256 to derive separate AES-256-GCM keys for each direction. An authenticated two-byte length and implicit per-direction sequence number protect each record. A failed proof, invalid record or tag ends the transfer. There is no fallback to the earlier paired protocol.
+At sharing start, A requests up to five minutes of visibility if needed. A registers its service UUID with an RFCOMM listener. Visibility can expire while the listener remains open. A can renew it manually. B may also offer temporary visibility when you connect over Classic or explicitly switch to it. Declining B’s prompt leaves ordinary discovery available. Background retries never open visibility prompts.
+
+1. **B searches for A.** B checks existing Android bonds for matching cached service UUIDs. A bond alone does not qualify a device. B waits for other Bluetooth inquiries to finish before requesting its own. It prioritizes service hints, phone or computer class and signal strength. Devices initially reported as LE-only can become candidates if Android subsequently reports Classic support.
+2. **The searching phone checks services.** Service Discovery Protocol (SDP) requests are spaced at least 1.5 seconds apart, with up to four outstanding. A request times out after seven seconds. A later exact match for a device queried in the current attempt can still count. If SDP returns stale or incomplete data, a cached current service, a corroborated BLE hint or a previous service returned during a switch can justify trying the current RFCOMM UUID. The credential still has to pass authentication.
+3. **A can connect back.** When supported, A advertises a role-specific UUID using ordinary BLE 1M and scans for B’s reverse advertisement. B normally spends about 14 seconds searching first. If B is discoverable and can advertise, it opens a separate reverse RFCOMM listener and announces it over BLE. B pauses its forward search during the reverse window. A can then search for B for up to 24 seconds while keeping its own listener open. A remains the relay provider and B keeps the VPN in either direction. The first successful socket ends competing attempts.
+
+The BLE advertisements carry discovery hints. A scan result alone does not supply a Classic address. WGNI checks Android’s device type and bond information and, on Android 15 or later, the address type. BLE assistance can fail or be unavailable while ordinary Classic discovery still works. The [two-phone checklist](aware-test.md#10-test-classic-discovery-and-switching) covers initial connections, switching and empty search results.
+
+#### Reusing a Classic device
+
+Within a session, a successful Classic connection or authenticated probe lets B try the known peer directly. A failed or stalled direct attempt during a switch can fall back to discovery. A one-time session keeps this reference in memory only.
+
+For a fixed code, B can also save the last verified provider’s Bluetooth address and timestamp after the Classic connection passes authentication, session checks, relay setup and VPN admission. A probe alone cannot create this record. The app uses AES-GCM with an Android Keystore key and binds the record to B’s fixed code. The file is excluded from backups. B discards an expired hint on the next read after seven days. Changing or deleting B’s fixed code clears it. Clearing history leaves this file intact.
+
+When Android is free to connect, B can try the saved address at the start of a Classic connection or switch. The first saved-address attempt gets up to eight seconds to open the socket before falling back to discovery. A saved address cannot bypass authentication or a sharing-window check.
+
+#### Bluetooth LE Long Range
+
+A uses connectable extended advertising with LE Coded PHY and includes the service UUID and dynamic channel number (PSM). B checks the primary and secondary advertising PHY, requests S=8 through GATT and reads the negotiated transmit and receive PHY. Both must report LE Coded before B opens the LE L2CAP connection-oriented channel. B keeps GATT open to observe changes and stops on a reported loss of the coded PHY. Android does not confirm the exact coding scheme or guarantee a distance. Classic’s BLE discovery helper carries no internet traffic and does not require LE Coded.
+
+#### Authentication
+
+Both methods use Android socket APIs that allow unpaired devices. WGNI supplies authentication and encryption at the application layer. Each peer exchanges a fresh 32-byte nonce and verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. The WGB2 protocol uses HKDF-SHA256 to derive separate AES-256-GCM keys for each direction. An authenticated two-byte length and implicit per-direction sequence number protect each record. A failed proof, invalid record or tag ends the transfer. There is no fallback to the earlier paired protocol.
 
 Session IDs, relay IDs, IP packets, heartbeats and stop signals all run inside the encrypted stream. Nearby observers may see device identifiers, the service UUID, lengths and timing. A weak code can be guessed offline. The shared-code protocol has no forward secrecy. Use a new random one-time code when possible.
 
@@ -107,7 +128,7 @@ B reads each octet as decimal, strips leading zeros and saves duplicate addresse
 
 WGNI excludes `0.0.0.0/8`, loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`) and addresses whose first octet is 224 or higher. It also excludes B’s TUN address `10.0.0.2` and `10.0.2.2`, which gnirehtet maps to A’s loopback. Version 0.4.1 also accepts documentation and test address ranges excluded in 0.4.0. Saving an address does not verify server reachability.
 
-Standard DNS queries follow the same path as other IPv4 packets. A’s relay forwards them to the selected server on UDP or TCP port 53. Wi-Fi Aware encrypts the link between A and B. Choosing an address alone does not encrypt DNS traffic beyond A. Android Private DNS and apps using DNS over HTTPS (DoH) may handle queries differently.
+Standard DNS queries follow the same path as other IPv4 packets. A’s relay forwards them to the selected server on UDP or TCP port 53. All three methods encrypt the link between A and B. Choosing an address alone does not encrypt DNS traffic beyond A. Android Private DNS and apps using DNS over HTTPS (DoH) may handle queries differently.
 
 B tracks up to 128 pending IPv4 UDP port 53 queries to its configured servers in memory. It matches replies by server, client port and DNS transaction ID after writing them to TUN. Repeated requests with the same key keep the original deadline. The monitor ignores TCP and encrypted DNS and never collects query names or generates traffic.
 
@@ -119,7 +140,7 @@ The diagram above follows a browser on B making an HTTPS connection over TCP por
 
 1. **B captures packets.** WGNI sets the TUN address to `10.0.0.2/32`, the IPv4 default route to `0.0.0.0/0` and the MTU to 1,500 bytes. Android routes IPv4 packets from apps using the VPN into TUN.
 2. **B sends packets to A.** B writes allowed IPv4 packets back to back on one TCP stream. TCP does not preserve packet boundaries, so A reads the Total Length field of each IPv4 header to separate packets. A checks the packets again before forwarding them to the local relay.
-3. **A contacts the server.** The relay identifies each flow by protocol, source and destination addresses, and both ports. For a new TCP flow it opens a socket from A to the web server. It reuses that socket for subsequent data in the flow. UDP flows use UDP sockets. Wi-Fi Aware encrypts the link between devices. With HTTPS, TLS protects the data all the way from the browser to the web server.
+3. **A contacts the server.** The relay identifies each flow by protocol, source and destination addresses, and both ports. For a new TCP flow it opens a socket from A to the web server. It reuses that socket for subsequent data in the flow. UDP flows use UDP sockets. With HTTPS, TLS protects the data all the way from the browser to the web server.
 4. **B receives the response.** The relay builds IPv4 packets for B’s original flow. A sends them back to B, which writes them to TUN. Android delivers the response to the browser.
 
 **IPv6 and IPv4.** The TCP connection between the devices uses IPv6. The app traffic it carries is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP, and loopback traffic. This is why `ping` is unsuitable as a connectivity test.
@@ -139,7 +160,7 @@ WGNI inserts heartbeat, switch and stop signals only between IPv4 packets on the
 | Action or event | What the app does |
 | --- | --- |
 | On both devices, choose **Fixed code → Set code → Save** | On A, tap **Generate** or enter 16 characters. Save the same code on B. Neither device needs to discover the other yet. |
-| Start the relay and tap **Allow connections** on A | The foreground service responds to Wi-Fi Aware discovery requests and monitors cellular internet. By default, A waits indefinitely. A sharing timer limits the entire session. |
+| Start the relay and tap **Allow connections** on A | The foreground service listens on the offered methods and monitors cellular internet. By default, A waits indefinitely. A sharing timer limits the entire session. |
 | Tap **Connect** on B | B begins discovery. A starts its own setup timer once it selects a peer and requests the data path. |
 | Tap **Disconnect** on B or revoke VPN permission | B cancels retries and closes the VPN. A returns to standby with the same code. Tap **Connect** on B to start a new session. |
 | Move out of range or temporarily lose Wi-Fi Aware after connecting | A returns to standby. B shows **Reconnecting** and tries to resume the same session once the link is available again. |
@@ -147,7 +168,7 @@ WGNI inserts heartbeat, switch and stop signals only between IPv4 packets on the
 | The Termux relay stops on A | For a regular relay, A keeps access enabled while you restart the relay. Losing the `--timer` relay ends sharing even with the countdown off. |
 | Tap **Stop allowing** on A | A stops listening, cancels retries and sends a stop signal to the connected B. B disconnects if it receives the signal. The code stays saved. |
 
-**Setup timeouts.** In fixed mode, B has two minutes for the initial connection. If it receives no reply within five seconds of sending its discovery request, it restarts discovery within the original deadline. A has up to two minutes to complete setup after selecting a peer. The Wi-Fi Aware data path request itself has a 30-second timeout in both modes. The two-minute limit ends once connected.
+**Setup timeouts.** In fixed mode, B has two minutes for the initial connection. On Wi-Fi Aware, if B receives no reply within five seconds of sending its discovery request, it restarts discovery within the original deadline. A has up to two minutes to complete setup after selecting a peer. The Wi-Fi Aware data path request itself has a 30-second timeout in both modes. The two-minute limit ends once connected.
 
 **Automatic recovery.** The 90-second Auto recovery period above applies to both code types. Normal retries beyond that period require a successful fixed code connection. With repeated failures, the delay before each retry increases from 1 to 2, 4, 8, 15 and finally 30 seconds. Each recovery attempt allows up to two additional minutes for discovery and setup. A sleeping device or Android power saving may delay recovery. Restart sharing manually after process termination or a reboot.
 
@@ -180,6 +201,9 @@ Open [Log → History](../README.md#connection-log) and tap a warning, failure o
 | Reading | How to interpret it |
 | --- | --- |
 | Setup stage | Discovery, waiting for a reply, requesting the Wi-Fi Aware path and opening the transfer can fail separately. In fixed mode B records the first missed discovery reply and counts further misses during initial setup. |
+| Classic visibility and listener | A can be listening while hidden. Android’s reported discoverability and an estimate from the approved duration are displayed separately. |
+| Classic search | Compare Android search requests, start and finish events, device reports, LE-only and filtered results with candidate and SDP counts. Zero candidates and zero queries can also occur when dialing a known device or accepting an incoming socket. |
+| Classic direction | BLE discovery, reverse listener readiness, A’s reverse searches, RFCOMM attempts and the selected reverse socket describe different stages. Only the selected socket establishes the direction. |
 | A’s default network | A can pause when Android switches to Wi-Fi or a VPN, loses the default route or stops validating mobile internet. A brief change can appear even if the route recovered before the app had to pause. |
 | Peer response and data ages | Time since the latest incoming frame includes heartbeat activity. Data age uses ordinary packets only. A peer warning can appear after 30 seconds of silence. |
 | Send and receive totals | A send blocked for at least five seconds can trigger a warning. On B, continued sending with no incoming data for about 15 seconds can also trigger a warning. Some apps send one-way traffic by design. |
@@ -190,7 +214,7 @@ Open [Log → History](../README.md#connection-log) and tap a warning, failure o
 
 **Check internet** runs only after confirmation while connected. It sends an HTTPS GET to `https://connectivitycheck.gstatic.com/generate_204` and expects HTTP 204 without following redirects. A uses its validated cellular network. B uses the active VPN only if Android identifies WGNI as its owner. If the intended network cannot be verified, WGNI skips the test. Google sees the public IP address and mobile data charges may apply. The result and elapsed time describe one request to one site. Compare with a fresh HTTPS page if the site is unavailable.
 
-WGNI keeps up to 100 events in private storage and translates them on display. It omits codes, PINs, addresses, DNS names, packet contents and exception messages. If the last saved session has no end event when WGNI restarts, it can flag an unfinished session. The timestamp marks detection, and the reason for the exit remains unknown. **Export** writes plain text through the Android file picker. **Clear** removes the local history while preserving exported copies, saved settings and the running session.
+WGNI keeps up to 100 events in private storage and translates them on display. History and exports omit codes, PINs, Bluetooth and IP addresses, DNS names, packet contents and exception messages. If the last saved session has no end event when WGNI restarts, it can flag an unfinished session. The timestamp marks detection, and the reason for the exit remains unknown. **Export** writes plain text through the Android file picker. **Clear** removes the local history while preserving exported copies, saved settings, the separate [Classic device hint](#reusing-a-classic-device) and the running session.
 
 ## Source
 
@@ -209,7 +233,9 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 | [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | Code generation and service name derivation |
 | [AwareLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | Discovery, rediscovery and encrypted data path |
 | [AutoProvider.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AutoProvider.kt) · [StandbyPolicy.kt](../android/aware/src/main/java/io/github/gys0821/wgni/StandbyPolicy.kt) · [StandbySession.kt](../android/aware/src/main/java/io/github/gys0821/wgni/StandbySession.kt) | Parallel discovery, relay admission and session-bound switching |
-| [ClassicLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicLink.kt) | Bluetooth Classic discovery, SDP filtering and recovery |
+| [ClassicLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicLink.kt) · [ClassicInquiry.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicInquiry.kt) | Classic socket direction, discovery, SDP queries and retry |
+| [ClassicBeacon.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicBeacon.kt) · [ClassicVisibility.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicVisibility.kt) | BLE assistance and visibility status |
+| [ClassicMemory.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicMemory.kt) | Encrypted, expiring address hint on B in fixed mode |
 | [BluetoothConnector.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
 | [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID, mutual authentication and encrypted records |
 | [LinkService.kt](../android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | Standby, retries, VPN setup and cleanup |

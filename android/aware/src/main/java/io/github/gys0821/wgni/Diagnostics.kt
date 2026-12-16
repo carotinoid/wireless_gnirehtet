@@ -86,8 +86,58 @@ internal data class ClassicStats(
     val timedOut: Int = 0,
     val matched: Boolean = false,
     val reused: Boolean = false,
-    val late: Boolean = false
-)
+    val late: Boolean = false,
+    val requests: Int = 0,
+    val started: Int = 0,
+    val finished: Int = 0,
+    val raw: Int = 0,
+    val leOnly: Int = 0,
+    val filtered: Int = 0,
+    val busy: Int = 0,
+    val bonded: Int = 0,
+    val dials: Int = 0,
+    val reverseScans: Int = 0,
+    val listening: Boolean = false,
+    val bleScanning: Boolean = false,
+    val bleAdvertising: Boolean = false,
+    val bleFound: Boolean = false,
+    val bleFailed: Boolean = false,
+    val reverseReady: Boolean = false,
+    val reverse: Boolean = false,
+    val remembered: Boolean = false,
+    val estimated: Boolean = false,
+    val host: Boolean = false
+) {
+    fun json(): JSONObject = JSONObject()
+        .put("found", found).put("queried", queried).put("missed", missed).put("timedOut", timedOut)
+        .put("matched", matched).put("reused", reused).put("late", late)
+        .put("requests", requests).put("started", started).put("finished", finished)
+        .put("raw", raw).put("leOnly", leOnly).put("filtered", filtered).put("busy", busy)
+        .put("bonded", bonded).put("dials", dials).put("reverseScans", reverseScans)
+        .put("listening", listening).put("bleScanning", bleScanning).put("bleAdvertising", bleAdvertising)
+        .put("bleFound", bleFound).put("bleFailed", bleFailed).put("reverseReady", reverseReady)
+        .put("reverse", reverse).put("remembered", remembered).put("estimated", estimated).put("host", host)
+
+    companion object {
+        // Earlier builds only recorded the SDP summary and the three result flags.
+        fun read(data: JSONObject): ClassicStats = with(data) {
+            ClassicStats(
+                found = getInt("found"), queried = getInt("queried"), missed = getInt("missed"),
+                timedOut = getInt("timedOut"), matched = getBoolean("matched"),
+                reused = getBoolean("reused"), late = getBoolean("late"),
+                requests = optInt("requests"), started = optInt("started"), finished = optInt("finished"),
+                raw = optInt("raw"), leOnly = optInt("leOnly"), filtered = optInt("filtered"),
+                busy = optInt("busy"), bonded = optInt("bonded"), dials = optInt("dials"),
+                reverseScans = optInt("reverseScans"), listening = optBoolean("listening"),
+                bleScanning = optBoolean("bleScanning"), bleAdvertising = optBoolean("bleAdvertising"),
+                bleFound = optBoolean("bleFound"), bleFailed = optBoolean("bleFailed"),
+                reverseReady = optBoolean("reverseReady"), reverse = optBoolean("reverse"),
+                remembered = optBoolean("remembered"), estimated = optBoolean("estimated"),
+                host = optBoolean("host")
+            )
+        }
+    }
+}
 
 internal data class Snapshot(
     val stage: Stage = Stage.PREPARE,
@@ -114,12 +164,7 @@ internal data class Snapshot(
     fun json(): JSONObject = JSONObject().apply {
         put("transport", transport.name)
         put("standbyFast", standbyFast)
-        classic?.let {
-            put("classic", JSONObject()
-                .put("found", it.found).put("queried", it.queried)
-                .put("missed", it.missed).put("timedOut", it.timedOut)
-                .put("matched", it.matched).put("reused", it.reused).put("late", it.late))
-        }
+        classic?.let { put("classic", it.json()) }
         put("classicVisible", classicVisible)
         if (assisting.isNotEmpty()) put("assisting", JSONArray(assisting.map { it.name }))
         put("switchTarget", switchTarget?.name)
@@ -183,10 +228,7 @@ internal data class Snapshot(
                 rate = optJSONObject("rate")?.let { TransferRate(it.getLong("sent"), it.getLong("received")) },
                 transport = Transport.valueOf(optString("transport", Transport.AWARE.name)),
                 standbyFast = if (isNull("standbyFast")) null else getBoolean("standbyFast"),
-                classic = optJSONObject("classic")?.let {
-                    ClassicStats(it.getInt("found"), it.getInt("queried"), it.getInt("missed"),
-                        it.getInt("timedOut"), it.getBoolean("matched"), it.getBoolean("reused"), it.getBoolean("late"))
-                },
+                classic = optJSONObject("classic")?.let(ClassicStats::read),
                 classicVisible = if (isNull("classicVisible")) null else getBoolean("classicVisible"),
                 assisting = optJSONArray("assisting")?.let { methods ->
                     (0 until methods.length()).mapNotNull { method(methods.optString(it)) }.toSet()

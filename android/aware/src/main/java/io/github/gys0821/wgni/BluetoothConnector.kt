@@ -19,13 +19,23 @@ internal class BluetoothConnector(
     private var pending: Closeable? = null
     private var closed = false
 
-    fun listen(open: () -> BluetoothServerSocket, listening: ((Int) -> Unit)? = null) {
+    fun listen(open: () -> BluetoothServerSocket, listening: ((Int) -> Unit)? = null) =
+        accept(open) { server ->
+            if (listening != null) {
+                val psm = server.psm
+                deliver { listening(psm) }
+            }
+        }
+
+    // Only LE CoC exposes a PSM. An RFCOMM listener is ready once Android
+    // returns the bound socket and has registered the SDP record.
+    fun listenClassic(open: () -> BluetoothServerSocket, listening: () -> Unit) =
+        accept(open) { deliver(listening) }
+
+    private fun accept(open: () -> BluetoothServerSocket, bound: (BluetoothServerSocket) -> Unit) {
         run(Fault.BT_LISTEN) {
             track(open()).use { server ->
-                if (listening != null) {
-                    val psm = server.psm
-                    deliver { listening(psm) }
-                }
+                bound(server)
                 track(server.accept())
             }
         }
