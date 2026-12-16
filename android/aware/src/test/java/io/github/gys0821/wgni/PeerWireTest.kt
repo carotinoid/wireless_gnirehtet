@@ -54,9 +54,10 @@ class PeerWireTest {
         override fun close() = closed.countDown()
         fun wire(onLate: () -> Unit = {}) =
             PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer, onLate)
-        fun selectable(host: Boolean) =
+        fun selectable(host: Boolean, offers: Set<Transport> = setOf(Transport.CLASSIC, Transport.CODED),
+                       onBoost: (() -> Unit)? = null) =
             PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer,
-                host = host, offers = setOf(Transport.CLASSIC, Transport.CODED),
+                host = host, offers = offers, onBoost = onBoost,
                 onSwitch = { events.add("switch $it") }, onRejected = { events.add("reject $it") })
         fun expect(vararg bytes: Byte) = assertArrayEquals(bytes, sent.poll(3, SECONDS))
     }
@@ -113,6 +114,80 @@ class PeerWireTest {
                 assertThrows(IOException::class.java) { wire.write(invalid, invalid.size) }
             }
             assertTrue(peer.sent.isEmpty())
+        }
+    }
+
+    @Test fun standbyHintRequiresNegotiationAndOnlyTravelsFromBToA() {
+        for (host in listOf(false, true)) {
+            val peer = Peer(byteArrayOf(7) + packet())
+            peer.selectable(host).use { wire ->
+                wire.start()
+                assertFalse(wire.boost())
+                assertThrows(IOException::class.java) { wire.read(ByteArray(40)) }
+                assertTrue(peer.events.isEmpty())
+            }
+            val legacy = Peer(byteArrayOf(7) + packet())
+            legacy.selectable(host, emptySet()) { fail("Legacy standby hint") }.use { wire ->
+                wire.start()
+                assertFalse(wire.boost())
+                assertThrows(IOException::class.java) { wire.read(ByteArray(40)) }
+            }
+        }
+        val receiver = Peer(byteArrayOf(7) + packet())
+        receiver.selectable(false) { fail("B cannot receive standby hints") }.use { wire ->
+            wire.start()
+            assertThrows(IOException::class.java) { wire.read(ByteArray(40)) }
+        }
+    }
+
+    @Test fun standbyHintRefreshesPeerAgeWithoutAnEchoOrTargetByte() {
+        val peer = Peer(ByteArray(1000) { 7 })
+        peer.selectable(true) { peer.events.add("boost") }.use { wire ->
+            wire.start()
+            assertFalse(wire.boost())
+            peer.timer.advance(19_000)
+            // Reading continues after the one-byte hint, up to the test stream's EOF.
+            assertThrows(EOFException::class.java) { wire.read(ByteArray(40)) }
+            assertEquals("boost", peer.events.poll())
+            assertEquals(0L, wire.lastResponseMs())
+            assertEquals(0, wire.pongs)
+            peer.timer.advance(20_000)
+            peer.expect(1)
+            assertTrue(peer.events.isEmpty())
+        }
+    }
+
+    @Test fun backpressuredStandbyHintsCoalesceWithoutDisturbingASwitch() {
+        val data = packet(40).apply { this[28] = 7 }
+        val peer = Peer(byteArrayOf(5, 4) + data + byteArrayOf(3))
+        val blocked = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val output = peer.output
+        peer.output = object : OutputStream() {
+            override fun write(b: Int) = output.write(b)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                blocked.countDown()
+                release.await(3, SECONDS)
+                output.write(b, off, len)
+            }
+        }
+        peer.selectable(false) { fail("Unexpected echo") }.use { wire ->
+            assertFalse(wire.boost())
+            wire.start()
+            assertTrue(wire.requestSwitch(Transport.CODED))
+            assertTrue(blocked.await(3, SECONDS))
+            repeat(1_000) { assertTrue(wire.boost()) }
+            peer.timer.advance(20_000)
+            release.countDown()
+            peer.expect(4, 4)
+            peer.expect(7)
+            peer.expect(1)
+            val buf = ByteArray(40)
+            assertEquals(data.size, wire.read(buf))
+            assertArrayEquals(data, buf)
+            assertEquals("switch CODED", peer.events.poll())
+            assertEquals(-1, wire.read(buf))
+            assertFalse(wire.boost())
         }
     }
 

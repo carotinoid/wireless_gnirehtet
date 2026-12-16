@@ -182,6 +182,53 @@ class TransportUiTest {
         choices.clickOnItem(1)
     }
 
+    @Test fun standbyIntensityIsSeparateFromTheActiveMethodAndClassicCanBeRenewedDuringRecovery() {
+        val methods = activity.findViewById<TextView>(R.id.auto_methods)
+        val header = activity.findViewById<TextView>(R.id.transport)
+        val renew = activity.findViewById<Button>(R.id.bt_renew)
+        Link.transport = Transport.CODED
+        Link.offered = setOf(Transport.CLASSIC)
+        Link.standbyFast = false
+        Link.show(R.string.active, true)
+        assertTrue(methods.text.contains(app.getString(R.string.log_standby_low)))
+        Link.standbyFast = true
+        Link.listener?.invoke()
+        assertTrue(methods.text.contains(app.getString(R.string.log_standby_fast)))
+        assertFalse(methods.text.contains(app.getString(R.string.log_standby_low)))
+        assertTrue(header.text.contains(app.getString(Transport.CODED.label)))
+        Link.show(R.string.direct_recovery, true)
+        assertTrue(renew.isShown)
+        assertEquals(app.getString(R.string.direct_recovery_classic_help),
+            activity.findViewById<TextView>(R.id.help).text)
+        Link.show(R.string.idle)
+        assertNull(Link.standbyFast)
+        assertFalse(methods.isShown)
+        assertFalse(renew.isShown)
+    }
+
+    @Test fun receiverCanChooseAnAlternateDuringRecoveryWithoutSavingAnUnconfirmedMethod() {
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
+        val prefs = app.getSharedPreferences("choices", 0)
+        val changes = mutableListOf<Transport>()
+        Link.transport = Transport.AWARE
+        Link.switchOptions = setOf(Transport.CLASSIC)
+        Link.switchTransport = { changes.add(it) }
+        Link.show(R.string.active, false)
+        Link.show(R.string.direct_recovery, false)
+        assertEquals(app.getString(R.string.direct_recovery), state)
+        assertTrue(activity.findViewById<TextView>(R.id.help).isShown)
+        selectSwitch()
+        assertEquals(listOf(Transport.CLASSIC), changes)
+        Link.show(R.string.direct_switching, false)
+        assertEquals(app.getString(R.string.direct_switching), state)
+        assertFalse(activity.findViewById<Button>(R.id.switch_transport).isShown)
+        Link.transport = Transport.CLASSIC
+        Link.listener?.invoke()
+        assertEquals("AWARE", prefs.getString("transport", null))
+        Link.show(R.string.active, false)
+        assertEquals("CLASSIC", prefs.getString("transport", null))
+    }
+
     @Test fun liveSwitchRequiresGrantAndNeverReplacesTheRunningService() {
         val changes = mutableListOf<Transport>()
         Link.transport = Transport.AWARE

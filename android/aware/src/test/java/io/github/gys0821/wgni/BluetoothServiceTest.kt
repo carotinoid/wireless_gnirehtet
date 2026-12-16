@@ -489,7 +489,14 @@ class BluetoothServiceTest {
     }
 
     @Test @Config(shadows = [AwareTest.Messages::class])
-    fun automaticProviderMovesFromClassicToAwareOnlyOnReceiversConfirmedRequest() {
+    fun automaticProviderMovesFromClassicToAwareOnlyOnReceiversConfirmedRequest() =
+        automaticProviderMove(dropClassic = false)
+
+    @Test @Config(shadows = [AwareTest.Messages::class])
+    fun automaticProviderAcceptsAwareAfterLosingClassicWithoutAControlMessage() =
+        automaticProviderMove(dropClassic = true)
+
+    private fun automaticProviderMove(dropClassic: Boolean) {
         val service = controller.get()
         val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
         val caps = ShadowNetworkCapabilities.newInstance()
@@ -509,8 +516,8 @@ class BluetoothServiceTest {
             wifi.setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, Binder(), 1))
             wifi.setDiscoverySessionToPublish(ShadowWifiAwareManager.newPublishDiscoverySession(manager, 1, 2))
         }
-        fun <T> candidate(method: Transport): T {
-            val auto = getField<AutoProvider>(service, "link")
+        fun <T> candidate(field: String, method: Transport): T {
+            val auto = getField<AutoProvider>(service, field)
             return getField(getField<Map<Transport, Any>>(auto, "candidates").getValue(method), "link")
         }
         prepareAware()
@@ -523,7 +530,7 @@ class BluetoothServiceTest {
             assertEquals(Transport.AUTO, Link.transport)
             assertEquals(setOf(Transport.CLASSIC, Transport.AWARE), Link.offered)
             assertEquals(code, Link.code)
-            val classic = candidate<ClassicLink>(Transport.CLASSIC)
+            val classic = candidate<ClassicLink>("link", Transport.CLASSIC)
             val connector = getField<BluetoothConnector>(classic, "connector")
             fun server() = synchronized(connector) { getField<BluetoothServerSocket?>(connector, "pending") }
             await { server() != null }
@@ -532,67 +539,87 @@ class BluetoothServiceTest {
             await { raw.outputStreamSink.available() > 0 }
             val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
                 false, Transport.CLASSIC, code, false)
-            assertEquals(0x57473032, peer.input.readInt())
+            assertEquals(0x57473033, peer.input.readInt())
             val window = peer.input.readLong()
             assertEquals(3, peer.input.readUnsignedByte())
+            val token = ByteArray(StandbySession.SIZE).also(peer.input::readFully)
             peer.output.writeByte(1)
-            relay.accept().use { client ->
-                DataOutputStream(client.getOutputStream()).writeInt(12)
+            relay.accept().use { oldRelay ->
+                DataOutputStream(oldRelay.getOutputStream()).writeInt(12)
+                assertEquals(12, peer.input.readInt())
+                peer.output.writeByte(2)
                 await { Link.message == R.string.active }
                 assertEquals(Transport.CLASSIC, Link.transport)
-                assertEquals(12, peer.input.readInt())
-                // An unused radio can disappear without ending Classic.
+                assertEquals(false, Link.standbyFast)
+                if (!dropClassic) {
+                    peer.output.writeByte(7)
+                    await { Link.standbyFast == true }
+                    main.idleFor(Duration.ofSeconds(35))
+                    assertEquals(false, Link.standbyFast)
+                }
+                // From here B sends nothing over Classic, not even a warm-up hint.
+                // The unused radio can disappear and return without ending Classic.
                 wifi.setAvailable(false)
                 app.sendBroadcast(Intent(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED))
                 main.idle()
                 assertEquals(R.string.active, Link.message)
-                peer.output.write(byteArrayOf(4, 1))
-                await { raw.outputStreamSink.available() > 0 }
-                assertEquals(6, peer.input.readUnsignedByte())
-                assertEquals(1, peer.input.readUnsignedByte())
                 assertEquals(Transport.CLASSIC, Link.transport)
+                assertFalse(Transport.AWARE in Link.offered)
                 prepareAware()
-                peer.output.write(byteArrayOf(4, 1))
-                await { raw.outputStreamSink.available() > 0 }
-                assertEquals(5, peer.input.readUnsignedByte())
-                assertEquals(1, peer.input.readUnsignedByte())
-                main.idleFor(Duration.ofMillis(300))
-                await { Link.message == R.string.switching }
-            }
-            val next = candidate<AwareLink>(Transport.AWARE)
-            val key = TransportSwitch(Transport.CLASSIC, Transport.AWARE, code, window).secret
-            assertEquals(key, getField<String>(next, "code"))
-            assertNull(Link.code)
-            val address = InetAddress.getByName("::1") as Inet6Address
-            ReflectionHelpers.setField(next, "enhanced", true)
-            getField<() -> Unit>(next, "progress")()
-            getField<(Network, Inet6Address, Inet6Address) -> Unit>(next, "ready")(
-                requireNotNull(cm.activeNetwork), address, address)
-            var opened: Socket? = null
-            await {
-                opened = runCatching { Socket(address, DATA_PORT) }.getOrNull()
-                opened != null
-            }
-            requireNotNull(opened).use { tcp ->
-                tcp.soTimeout = 3000
-                val aware = PeerStream(tcp)
-                assertEquals(0x57473032, aware.input.readInt())
-                assertEquals(window, aware.input.readLong())
-                assertEquals(3, aware.input.readUnsignedByte())
-                aware.output.writeByte(1)
-                relay.accept().use { client ->
-                    DataOutputStream(client.getOutputStream()).writeInt(13)
-                    await { Link.message == R.string.active }
-                    assertEquals(13, aware.input.readInt())
-                    assertEquals(Transport.AWARE, Link.transport)
-                    assertEquals(LogEvent.SWITCHED, history.last().event)
-                    assertTrue(history.all { it.session == history.first().session && it.host })
-                    assertFalse(LogText(app).export(history).contains(key))
-                    controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
+                app.sendBroadcast(Intent(WifiAwareManager.ACTION_WIFI_AWARE_STATE_CHANGED))
+                main.idle()
+                val next = candidate<AwareLink>("standbyProvider", Transport.AWARE)
+                if (dropClassic) {
+                    raw.inputStreamFeeder.close()
+                    await { Link.message == R.string.direct_recovery }
+                    assertEquals(true, Link.standbyFast)
+                    assertSame(next, candidate<AwareLink>("standbyProvider", Transport.AWARE))
+                    assertNotNull(candidate<ClassicLink>("standbyProvider", Transport.CLASSIC))
+                }
+                val key = StandbySession(token).secret(Transport.AWARE)
+                assertEquals(key, getField<String>(next, "code"))
+                assertNull(Link.code)
+                val address = InetAddress.getByName("::1") as Inet6Address
+                ReflectionHelpers.setField(next, "enhanced", true)
+                getField<() -> Unit>(next, "progress")()
+                getField<(Network, Inet6Address, Inet6Address) -> Unit>(next, "ready")(
+                    requireNotNull(cm.activeNetwork), address, address)
+                var opened: Socket? = null
+                await {
+                    opened = runCatching { Socket(address, DATA_PORT) }.getOrNull()
+                    opened != null
+                }
+                requireNotNull(opened).use { tcp ->
+                    tcp.soTimeout = 3000
+                    val aware = PeerStream(tcp)
+                    assertEquals(0x57473033, aware.input.readInt())
+                    assertEquals(window, aware.input.readLong())
                     assertEquals(3, aware.input.readUnsignedByte())
-                    main.idleFor(Duration.ofMillis(301))
-                    assertNull(Link.provider)
-                    assertTrue(Link.offered.isEmpty())
+                    assertArrayEquals(token, ByteArray(StandbySession.SIZE).also(aware.input::readFully))
+                    aware.output.writeByte(1)
+                    relay.accept().use { client ->
+                        DataOutputStream(client.getOutputStream()).writeInt(13)
+                        assertEquals(13, aware.input.readInt())
+                        main.idle()
+                        // Admission and the new relay ID do not prove B has attached its VPN.
+                        assertEquals(Transport.CLASSIC, Link.transport)
+                        if (!dropClassic) {
+                            oldRelay.soTimeout = 150
+                            assertThrows(java.net.SocketTimeoutException::class.java) { oldRelay.getInputStream().read() }
+                        }
+                        aware.output.writeByte(2)
+                        await { Link.message == R.string.active && Link.transport == Transport.AWARE }
+                        oldRelay.soTimeout = 3000
+                        assertEquals(-1, oldRelay.getInputStream().read())
+                        assertEquals(LogEvent.SWITCHED, history.last().event)
+                        assertTrue(history.all { it.session == history.first().session && it.host })
+                        assertFalse(LogText(app).export(history).contains(key))
+                        controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
+                        assertEquals(3, aware.input.readUnsignedByte())
+                        main.idleFor(Duration.ofMillis(301))
+                        assertNull(Link.provider)
+                        assertTrue(Link.offered.isEmpty())
+                    }
                 }
             }
         }

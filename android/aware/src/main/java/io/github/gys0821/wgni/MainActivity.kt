@@ -23,6 +23,7 @@ import android.widget.*
 internal object Link {
     var transport = Transport.AWARE
     var offered: Set<Transport> = emptySet()
+    var standbyFast: Boolean? = null
     var switchOptions: Set<Transport> = emptySet()
     var switchTransport: ((Transport) -> Unit)? = null
     var message = R.string.idle
@@ -59,6 +60,11 @@ internal object Link {
         listener?.invoke()
     }
 
+    fun detachPath() {
+        activeSince = null
+        frequencies = emptyList()
+    }
+
     fun updateRecovery(count: Int, reason: String?) {
         if (provider == null || (recoveries == count && recoveryReason == reason)) return
         recoveries = count
@@ -68,6 +74,7 @@ internal object Link {
 
     fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null, fixed: Boolean = false) {
         val active = host != null && (status == R.string.active || status == R.string.dns_delay)
+        if (host != true) standbyFast = null
         if (host != true || !fixed) {
             deadlineMs = null
             changeTimer = null
@@ -86,7 +93,7 @@ internal object Link {
         }
         if (active) {
             if (activeSince == null) activeSince = SystemClock.elapsedRealtime()
-        } else {
+        } else if (status != R.string.direct_switching) {
             activeSince = null
             if (status != R.string.connecting) frequencies = emptyList()
         }
@@ -156,7 +163,7 @@ class MainActivity : WgniActivity() {
         timer = TimerControls(this, { codes }, ::render)
         picker.setOnClickListener { if (Link.provider == null) chooseTransport() }
         text(R.id.switch_transport).setOnClickListener {
-            if (Link.provider == false) Link.switchTransport?.let { chooseTransport(it) }
+            if (canSwitch()) Link.switchTransport?.let { chooseTransport(it) }
         }
         val config = resources.configuration
         if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
@@ -303,10 +310,13 @@ class MainActivity : WgniActivity() {
             .setNegativeButton(android.R.string.cancel, null).create())
     }
 
+    private fun canSwitch() = Link.provider == false && Link.message != R.string.direct_switching &&
+        Link.switchTransport != null && Link.switchOptions.any { it != Transport.AUTO && it != Link.transport }
+
     // An older permission prompt must never move a new receiver session.
     private fun switchMethod(request: SwitchRequest, ask: Boolean) {
         val (source, target, action) = request
-        if (Link.provider != false || Link.switchTransport !== action || source != Link.transport ||
+        if (!canSwitch() || Link.switchTransport !== action || source != Link.transport ||
             target !in Link.switchOptions) return
         try {
             transportError(target, false)?.let { return Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
@@ -330,7 +340,7 @@ class MainActivity : WgniActivity() {
         ((Link.transport == Transport.CLASSIC && Link.fixed && Link.message == R.string.fixed_waiting) ||
             (Transport.CLASSIC in Link.offered && (Link.message == R.string.waiting ||
                 Link.message == R.string.fixed_waiting || Link.message == R.string.active ||
-                Link.message == R.string.switching)))
+                Link.message == R.string.switching || Link.message == R.string.direct_recovery)))
 
     private fun discoverable(): Boolean {
         // Only B needs to scan. On Android 12+ A may query visibility if it already has that grant.
@@ -481,7 +491,7 @@ class MainActivity : WgniActivity() {
             roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
             modes.check(if (Link.fixed) R.id.fixed else R.id.once)
             // Persist the receiver's working radio, never an unconfirmed switch target.
-            if (!host && Link.activeSince != null && transport != Transport.AUTO &&
+            if (!host && Link.activeSince != null && Link.message != R.string.direct_switching && transport != Transport.AUTO &&
                 options.getString(preferenceKey, null) != transport.name) {
                 options.edit().putString(preferenceKey, transport.name).apply()
             }
@@ -501,7 +511,8 @@ class MainActivity : WgniActivity() {
         val ready = status == R.string.idle || status == R.string.active
         val accent = when {
             ready -> R.color.focus
-            !running || hasDiagnostic || status == R.string.dns_delay -> R.color.status_warn
+            !running || hasDiagnostic || status == R.string.dns_delay || status == R.string.direct_recovery ->
+                R.color.status_warn
             else -> R.color.secondary
         }
         text(R.id.transport).apply {
@@ -521,22 +532,28 @@ class MainActivity : WgniActivity() {
         }
         renderTiming()
         text(R.id.auto_methods).apply {
-            val offered = Link.offered
-            visibility = if (running && host && offered.isNotEmpty()) View.VISIBLE else View.GONE
-            text = getString(R.string.auto_methods, offered.joinToString(" · ") { getString(it.label) })
+            val methods = Link.offered.takeIf { it.isNotEmpty() }?.let { offered ->
+                getString(R.string.auto_methods, offered.joinToString(" · ") { getString(it.label) })
+            }
+            val standby = Link.standbyFast?.let {
+                getString(if (it) R.string.log_standby_fast else R.string.log_standby_low)
+            }
+            text = listOfNotNull(methods, standby).joinToString("\n")
+            visibility = if (running && host && text.isNotEmpty()) View.VISIBLE else View.GONE
         }
-        val change = !host && running && Link.switchTransport != null &&
-            Link.switchOptions.any { it != Transport.AUTO && it != Link.transport }
+        val change = canSwitch()
         text(R.id.switch_transport).visibility = if (change) View.VISIBLE else View.GONE
         val renew = canRenew()
         text(R.id.bt_renew).visibility = if (renew) View.VISIBLE else View.GONE
         text(R.id.help).apply {
             visibility = when {
-                renew || change || status == R.string.active -> View.VISIBLE
+                renew || change || status == R.string.active || status == R.string.direct_recovery -> View.VISIBLE
                 running || status == unavailable -> View.GONE
                 else -> View.VISIBLE
             }
             setText(when {
+                status == R.string.direct_recovery -> if (renew || (change && Transport.CLASSIC in Link.switchOptions))
+                    R.string.direct_recovery_classic_help else R.string.direct_recovery_help
                 status == R.string.active && Link.diagnostic == getString(R.string.switch_failed) -> R.string.switch_failed
                 change -> R.string.switch_hint
                 renew -> R.string.bt_renew_help

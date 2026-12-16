@@ -9,6 +9,7 @@ import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
 // The upstream protocol starts with a 4-byte relay ID, then bare IPv4 packets.
@@ -44,10 +45,12 @@ internal object Frames {
             !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
 }
 
-// Enhanced links use WG01 unless the provider offers transport switching.
+// WG01 offers a window, WG02 adds method selection, WG03 adds a standby token.
 private const val WINDOW_HELLO = 0x57473031
 private const val WINDOW_OFFERS = 0x57473032
+private const val WINDOW_STANDBY = 0x57473033
 private const val WINDOW_ACK = 1
+private const val WINDOW_READY = 2
 private const val RELAY_PORT = 31416
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
@@ -80,13 +83,17 @@ internal class Transfer(
     offers: Set<Transport> = emptySet(),
     private val onOffers: (Set<Transport>) -> Unit = {},
     private val onSwitch: (Transport) -> Unit = {},
-    private val onRejected: (Transport) -> Unit = {}
+    private val onRejected: (Transport) -> Unit = {},
+    private val standby: StandbySession? = null,
+    private val onStandby: (StandbySession) -> Unit = {},
+    private val beforeAttach: (() -> Boolean)? = null,
+    private val onBoost: () -> Unit = {}
 ) : Closeable {
     private val offers = offers.toSet()
     private val workers = Executors.newFixedThreadPool(2)
     private val resources = mutableListOf<Closeable>()
     private val vpn = tunnel ?: TunnelSession(::fail)
-    private val attempt = vpn.attempt()
+    private var attempt = if (beforeAttach == null) vpn.attempt() else null
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
 
@@ -114,6 +121,8 @@ internal class Transfer(
 
     fun lastResponseMs(): Long? = wire?.lastResponseMs()
 
+    fun boost(): Boolean = !ended && wire?.boost() == true
+
     fun requestSwitch(target: Transport) = !ended && wire?.requestSwitch(target) == true
 
     fun cancelSwitch(target: Transport) = !ended && wire?.cancelSwitch(target) == true
@@ -137,8 +146,9 @@ internal class Transfer(
         failure(fault, error)
     }
 
-    @Synchronized private fun activate(id: Long? = null) {
+    @Synchronized private fun activate(id: Long? = null, session: StandbySession? = null) {
         if (ended) return
+        session?.let(onStandby)
         id?.let(accepted)
         active()
     }
@@ -156,7 +166,7 @@ internal class Transfer(
         if (workers.isShutdown) return
         ended = true
         dnsMonitor?.close()
-        attempt.close()
+        attempt?.close()
         wire?.close()
         resources.forEach { runCatching { it.close() } }
         workers.shutdownNow()
@@ -165,12 +175,13 @@ internal class Transfer(
 
     // The relay ID and window handshake are unbuffered. Only after both are
     // complete may heartbeat/control bytes appear between whole IPv4 packets.
-    @Synchronized private fun startWire(stream: PeerStream, host: Boolean, methods: Set<Transport>) {
+    @Synchronized private fun startWire(stream: PeerStream, host: Boolean, methods: Set<Transport>, wg03: Boolean) {
         if (ended) throw IOException("Closed")
         if (!enhanced) return
         val peer = PeerWire(stream, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) },
             onLate = checkQuality, host = host, offers = methods,
-            onSwitch = { if (!ended) onSwitch(it) }, onRejected = { if (!ended) onRejected(it) })
+            onSwitch = { if (!ended) onSwitch(it) }, onRejected = { if (!ended) onRejected(it) },
+            onBoost = if (wg03) onBoost else null)
         wire = peer
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
@@ -288,12 +299,19 @@ internal class Transfer(
     }
 
     private fun Io.serve(peer: PeerStream, relayPort: Int) {
+        if (!enhanced && standby != null) throw IOException("Standby requires an enhanced link")
         if (enhanced) {
             step = Fault.SEND_ID
             val mask = WireMethods.mask(offers)
-            peer.output.writeInt(if (mask == 0) WINDOW_HELLO else WINDOW_OFFERS)
+            if (standby != null && mask == 0) throw IOException("Missing standby methods")
+            peer.output.writeInt(when {
+                standby != null -> WINDOW_STANDBY
+                mask != 0 -> WINDOW_OFFERS
+                else -> WINDOW_HELLO
+            })
             peer.output.writeLong(requireNotNull(window))
             if (mask != 0) peer.output.writeByte(mask)
+            standby?.let { peer.output.write(it.bytes()) }
             step = Fault.PEER_READ
             peer.readTimeout(8000)
             if (peer.input.readUnsignedByte() != WINDOW_ACK) throw IOException("Window not accepted")
@@ -318,7 +336,14 @@ internal class Transfer(
         relay.soTimeout = 0
         step = Fault.SEND_ID
         peer.output.writeInt(id)
-        startWire(peer, true, offers)
+        if (standby != null) {
+            // Keep the old transfer alive until B has actually attached its VPN.
+            step = Fault.PEER_READ
+            peer.readTimeout(8000)
+            if (peer.input.readUnsignedByte() != WINDOW_READY) throw IOException("Receiver not ready")
+            peer.readTimeout(0)
+        }
+        startWire(peer, true, offers, standby != null)
         activate()
         runIo(Fault.RELAY_READ) {
             val buf = ByteArray(65535)
@@ -343,42 +368,80 @@ internal class Transfer(
         }
     }
 
+    // The service may need its main thread to release the old attempt. Never
+    // call it under a lock. Publish the new handle atomically with respect to close().
+    private fun claimTunnel(): TunnelSession.Attempt? {
+        if (ended) return null
+        if (beforeAttach?.invoke() == false) {
+            close()
+            return null
+        }
+        return synchronized(this) {
+            if (ended) null else attempt ?: vpn.attempt().also { attempt = it }
+        }
+    }
+
+    private fun rejectWindow(peer: PeerStream) {
+        // Withhold ACK so the provider cannot open its relay for this attempt.
+        runCatching { peer.socket.close() }
+        fail(Fault.WINDOW_CHANGED)
+    }
+
     private fun Io.receive(peer: PeerStream) {
         step = Fault.RECEIVE_ID
+        if (!enhanced && standby != null) return rejectWindow(peer)
         peer.readTimeout(8000)
         var methods = emptySet<Transport>()
+        var session: StandbySession? = null
         val id = if (enhanced) {
             val header = peer.input.readInt()
-            if (header != WINDOW_HELLO && header != WINDOW_OFFERS) throw IOException("Invalid window header")
+            if (header !in WINDOW_HELLO..WINDOW_STANDBY) throw IOException("Invalid window header")
             val offered = peer.input.readLong()
-            if (header == WINDOW_OFFERS) methods = WireMethods.decode(peer.input.readUnsignedByte())
-            if (window != null && window != offered) {
-                // No ACK: A cannot start its relay or mark the link active.
-                peer.socket.close()
-                fail(Fault.WINDOW_CHANGED)
-                return
+            if (header != WINDOW_HELLO) methods = WireMethods.decode(peer.input.readUnsignedByte())
+            if (header == WINDOW_STANDBY) {
+                session = StandbySession(ByteArray(StandbySession.SIZE).also(peer.input::readFully))
             }
+            if (window != null && window != offered) return rejectWindow(peer)
+            if (standby != null && (session == null || !standby.matches(session))) return rejectWindow(peer)
             peer.output.writeByte(WINDOW_ACK)
             offered
         } else null
         // Unmodified gnirehtet client ID.
         peer.input.readInt()
         peer.readTimeout(0)
-        startWire(peer, false, methods)
-        if (methods.isNotEmpty() && !ended) onOffers(methods.toSet())
         step = Fault.VPN_START
-        attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
-            if (ended) return@attach
-            if (Frames.allowed(packet, size)) {
-                try {
-                    dnsMonitor?.observe(packet, size, reply = false)
-                    peer.write(packet, size)
-                } catch (e: Exception) {
-                    fail(Fault.PEER_WRITE, e)
+        val attempt = claimTunnel() ?: return
+        if (methods.isNotEmpty() && !ended) onOffers(methods.toSet())
+        val ready = if (session != null) CountDownLatch(1) else null
+        if (ready == null) startWire(peer, false, methods, false)
+        try {
+            attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
+                // The TUN reader can run as soon as attach installs this sender.
+                // READY must precede every packet, heartbeat and control on WG03.
+                if (ready != null && wire == null) {
+                    ready.await()
+                    if (wire == null) return@attach
                 }
-            } else filtered++
+                if (ended) return@attach
+                if (Frames.allowed(packet, size)) {
+                    try {
+                        dnsMonitor?.observe(packet, size, reply = false)
+                        peer.write(packet, size)
+                    } catch (e: Exception) {
+                        fail(Fault.PEER_WRITE, e)
+                    }
+                } else filtered++
+            }
+            if (ready != null) {
+                if (ended) return
+                step = Fault.PEER_WRITE
+                peer.output.writeByte(WINDOW_READY)
+                startWire(peer, false, methods, true)
+            }
+        } finally {
+            ready?.countDown()
         }
-        activate(id)
+        activate(id, session)
         val buf = ByteArray(65535)
         while (!ended) {
             step = Fault.PEER_READ

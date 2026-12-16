@@ -5,7 +5,11 @@
     <string name="auto_methods">Available on A · %1$s</string>
     <string name="auto_unavailable">No sharing method is ready. Check Wi-Fi, Bluetooth and app permissions. On Android 11 and 12, turn on Location for Wi-Fi Aware.</string>
     <string name="switch_transport">Switch connection method</string>
-    <string name="switch_hint">Switching reconnects to A and may briefly interrupt internet access.</string>
+    <string name="switch_hint">Switching may briefly interrupt internet access. For Bluetooth Classic, you may need to make A visible again.</string>
+    <string name="direct_recovery">Connection lost · waiting up to 90 seconds to reconnect</string>
+    <string name="direct_recovery_help">Bring the devices closer together. B can try another available method now.</string>
+    <string name="direct_recovery_classic_help">B can try another method now. For Bluetooth Classic, make A visible again if needed.</string>
+    <string name="direct_switching">Connecting via the selected method…</string>
     <string name="switching">Switching connection method · Reconnecting…</string>
     <string name="switch_failed">Could not switch connection methods. Check both devices.</string>
     <string name="transport_classic">Bluetooth Classic</string>

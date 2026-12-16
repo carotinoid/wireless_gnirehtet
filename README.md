@@ -2,7 +2,7 @@
 
 Share device A’s LTE or 5G connection with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
-**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. For receiver selection and switching, use the build with **Auto · B chooses** on both devices. The earlier Bluetooth previews do not support switching. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Update both devices together for adaptive standby (WG03). An earlier test APK can show the same version number and still be incompatible with Auto on the new provider. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
 
@@ -59,7 +59,7 @@ Keep the devices nearby. Disconnect from access points and turn off hotspots, Wi
 
 1. Select **A · Provider** and keep **Auto · B chooses**. Turn on the radios you want to offer and grant the relevant permissions. A lists the available methods while waiting. Denying temporary Bluetooth visibility excludes Classic for this session if another method is available.
 2. Select **B · Receiver** on B and choose **Wi-Fi Aware**, **Bluetooth Classic** or **Bluetooth LE Long Range**. Wi-Fi Aware is the initial receiver choice. Each role remembers its own selection.
-3. Choose the same code type under **Pairing method** on both devices and follow the [one-time](#one-time-code) or [fixed code](#fixed-code) steps. A accepts one authenticated connection and closes the other listeners. To restrict A to one method, choose it explicitly on both devices.
+3. Choose the same code type under **Pairing method** on both devices and follow the [one-time](#one-time-code) or [fixed code](#fixed-code) steps. A accepts one receiver and keeps the other methods available for that receiver with separate session credentials. To restrict A to one method, choose it explicitly on both devices.
 
 | Connection method | Setup |
 | --- | --- |
@@ -73,9 +73,11 @@ Classic visibility lets other nearby Bluetooth devices see A for up to five minu
 
 ### Switch while connected
 
-With Auto on A and at least two methods offered, tap **Switch connection method** on B. Check that the new radio is enabled on both devices. For Classic, tap **Make A visible again** on A if necessary. A checks the request before either side changes transport. A rejected request leaves the current connection running.
+Set A to **Auto · B chooses**. On B, tap **Switch connection method** and choose a supported radio. B can also do this during the 90-second recovery period after a dropped connection. Check that both devices have enabled the chosen radio and granted its permissions. If Classic visibility has expired, use **Make A visible again** on A.
 
-The switch keeps B’s VPN interface, DNS settings, code and sharing deadline. It opens a new relay connection. Traffic pauses and open web or download sessions may need to reconnect. If the new link has not connected after 45 seconds, B tries the previous method. After 90 seconds total, a one-time session ends or fixed mode returns to its existing recovery policy. See **Log → History** on both devices for the result.
+A keeps lower-power listeners on unused methods. When the link stalls or B asks to switch, A increases standby activity. B authenticates directly on the selected method, even if the old link no longer delivers messages. The app leaves the choice of method to B. Android hardware and radio coexistence limit which methods can run together.
+
+B keeps the VPN, DNS settings and sharing deadline. During discovery the current connection can still carry traffic. A successful handover opens a new relay connection, so open TCP sessions may need to reconnect. If setup fails, after 45 seconds B stays on the working method or resumes recovery on the previous one. After 90 seconds without recovery, a one-time session ends and fixed mode resumes normal retries. Check **Log → History** on both devices.
 
 ### One-time code
 
@@ -131,7 +133,7 @@ If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least
 
 - **End sharing.** In one-time mode, tap **Disconnect**. In fixed mode, tap **Stop allowing** on A. If you started the regular relay without `--timer`, also press **Ctrl+C** in Termux on A to stop the relay.
 - **Pause only B.** In fixed mode, tap **Disconnect** on B. A returns to standby. Tap **Connect** on B when you want to resume.
-- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption in fixed mode, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network. One-time mode requires a new code.
+- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption in fixed mode, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network. One-time mode in Auto can recover for up to 90 seconds with the existing session. Once that session ends, start again with a new code.
 - **Restart the regular relay.** Run `bash "$HOME/wgni-0.5.0/relay.sh"` on A.
 
 ## Connection log

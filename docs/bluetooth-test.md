@@ -4,7 +4,7 @@
 
 ## 준비
 
-1. Android 11 이상인 두 기기에 `test/bluetooth-0.5.0`에서 빌드한 동일한 APK를 설치합니다. 버전은 0.5.0(11)입니다. 두 기기 모두 A 역할에서 **자동 · B가 선택** 항목이 있는 최신 빌드를 사용하세요. 기존 설정과 기록을 유지하려면 이전 설치본과 서명 키가 같아야 합니다.
+1. Android 11 이상인 두 기기에 `test/bluetooth-0.5.0`에서 빌드한 동일한 APK를 설치합니다. 버전은 0.5.0(11)입니다. 두 기기 모두 집중 대기와 절전 대기를 지원하는 동일한 WG03 APK로 업데이트하세요. 이전 테스트 APK도 버전 번호가 같습니다. 기존 설정과 기록을 유지하려면 이전 설치본과 서명 키가 같아야 합니다.
 2. **A · 제공 기기**에서 LTE 또는 5G로 웹 페이지를 열어 보고 Termux에서 `bash "$HOME/wgni-0.5.0/relay.sh"`를 실행합니다. **B · 수신 기기**의 모바일 데이터와 다른 VPN을 끕니다. 세 방식을 모두 시험할 때에는 양쪽 기기에서 Wi-Fi와 블루투스를 켜고 Wi-Fi 공유기 연결은 해제합니다.
 3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 양쪽 코드 종류와 코드는 일치해야 합니다. 앱에서 생성한 임의의 코드를 사용하세요. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
 
@@ -13,8 +13,16 @@
 1. A에서 **자동 · B가 선택**으로 공유를 시작합니다. 블루투스 클래식을 포함하려면 Android의 임시 기기 공개 요청을 허용합니다. **A에서 사용 가능** 목록에 실제 지원하는 방식이 나타나는지 확인합니다.
 2. B에서 **Wi-Fi Aware**를 선택하고 연결합니다. B에서 **통신 방식 전환 → 블루투스 클래식**을 누른 뒤 **장거리 블루투스 LE**, **Wi-Fi Aware** 순으로 바꿔 봅니다. A에서 통신 방식을 직접 바꾸거나 코드를 다시 입력할 필요가 없습니다. 공개 시간이 지난 뒤 클래식으로 처음 전환할 때에는 A에서 **A 다시 공개**를 눌러야 할 수 있습니다.
 3. 각 전환 뒤 두 화면과 **로그 → 진단**의 방식이 일치하는지, B에서 새 HTTPS 페이지가 열리는지 확인합니다. VPN과 DNS 설정은 유지됩니다. 전환 중 인터넷이 잠시 끊기고 기존 TCP 연결은 다시 열어야 할 수 있습니다. 타이머를 사용하면 남은 시간이 초기화되지 않는지도 확인합니다.
-4. 사용하지 않는 통신 기능을 A에서 끄고 B에서 해당 방식으로 변경을 시도합니다. A가 거절하면 기존 연결이 유지되어야 합니다. 전환 승인 후 새 경로 연결에 실패하면 B는 45초 뒤 원래 방식으로 복구를 시도합니다. 총 90초가 지나면 일회용 연결은 종료되고 고정 코드 연결은 기존 재시도 정책을 따릅니다.
-5. **로그 → 기록**에서 전환 요청과 결과를 확인합니다. A가 한 방식만 허용하거나 사용 가능한 방식이 하나뿐이면 B에 전환 버튼이 표시되지 않습니다. 새로 켠 방식을 연결 목록에 추가하려면 A에서 사용 가능 여부를 확인한 뒤 다시 연결하세요.
+4. A에서 사용하지 않는 통신 기능을 끄고 B에서 해당 방식으로 변경해 보세요. 45초 안에 새 경로를 찾지 못해도 기존 경로가 정상이라면 웹 페이지를 열 수 있어야 합니다.
+5. **로그 → 기록**에서 직접 전환 요청, 전환 성공과 실패, 대기 모드 변화를 확인합니다. A가 특정 방식 한 가지만 허용한 경우에는 전환 버튼이 표시되지 않습니다. B가 선택하는 방식은 A에서 허용한 통신 방식이며 실제 연결에는 두 기기에서 해당 무선 기능이 작동해야 합니다.
+
+## 기존 경로가 불안정할 때
+
+1. A에서 **자동 · B가 선택**을 켜고 양쪽에서 Wi-Fi와 블루투스를 허용합니다. Wi-Fi Aware로 연결한 뒤 A에서 **절전 대기 모드**가 표시되는지 확인합니다. 별도의 속도 측정은 하지 않습니다.
+2. 양쪽의 Wi-Fi만 꺼서 기존 연결을 끊습니다. B의 **연결 끊김** 화면에서 90초 안에 **통신 방식 전환**을 눌러 장거리 블루투스 LE를 선택합니다. A가 **집중 대기 모드**로 전환해 새 연결을 수락하는지 확인합니다. A에서 별도로 공유를 다시 시작할 필요가 없습니다.
+3. 같은 시험을 블루투스 클래식에서 Wi-Fi Aware로 진행합니다. B가 새 경로를 찾는 도중에 기존 연결을 끊어도 선택이 유지되는지 확인합니다. 클래식으로 처음 연결할 때는 Android의 기기 공개 시간이 만료되면 **A 다시 공개**가 필요할 수 있습니다.
+4. 기존 경로가 동작할 때는 B가 선택한 방식으로만 전환되는지 확인합니다. 대기 중 LE 광고 간격은 평상시 1초, 집중 대기 시 0.1초를 요청합니다. A에서 대기 경로가 실패하면 30초 또는 2초 후에 재시도합니다. 기기 상태에 따라 실제 시간은 달라질 수 있습니다.
+5. 두 경로 모두 끊어 둔 상태에서 각 기기가 연결 끊김을 감지한 후 최대 90초가 지나면 일회용 연결은 종료되고 고정 코드 연결은 일반 재연결 정책을 따릅니다. 이 과정에서 공유 종료나 타이머 만료 후에 새 연결이 시작되지 않는지 확인합니다.
 
 ## 연결 방식별 확인
 
@@ -42,3 +50,4 @@
 3. Open a new HTTPS page on B. Compare traffic, DNS and peer activity. Optionally approve [Check internet](../README.md#connection-log) on each device. Verify that a mismatched code prevents access.
 4. In fixed mode, toggle Bluetooth on B and check reconnection to the same session. Test a deliberate stop and timer expiry separately. Compare **Log → History** on both devices and verify that the exported text includes the method and omits secrets and device addresses.
 5. Repeat the [Wi-Fi Aware tests](aware-test.md) with Wi-Fi enabled. Record device models, Android versions, method, distance and any error codes for each run.
+6. With Auto on A, disable only the active radio. During the 90-second recovery period, use B to select a working alternate. Repeat while disabling the original path during discovery. Check the standby state, new traffic and unchanged VPN on B. A failed 45-second search should leave a healthy primary link available.

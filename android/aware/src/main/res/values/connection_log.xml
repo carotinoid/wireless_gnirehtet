@@ -10,6 +10,9 @@
     <string name="log_clear_hint">This deletes all events on this device. Your connection and timer will keep running.</string>
     <string name="log_start">Starting a session</string>
     <string name="log_standby">Waiting for a receiver</string>
+    <string name="log_standby_fast">Intensive standby</string>
+    <string name="log_standby_low">Power-saving standby</string>
+    <string name="log_direct_request">Switch requested via %1$s</string>
     <string name="log_search">Searching for a peer</string>
     <string name="log_connecting">Establishing a secure link</string>
     <string name="log_switching">Switching to %1$s</string>

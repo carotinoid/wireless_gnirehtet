@@ -22,20 +22,38 @@ internal class AutoProvider(
     private val connected: () -> Unit,
     private val checkQuality: () -> Unit,
     private val requestSwitch: (Transport) -> Unit,
-    private val failed: (Transport, Int, Fault?, Exception?) -> Unit
+    private val failed: (Transport, Int, Fault?, Exception?) -> Unit,
+    private val standby: StandbySession? = null,
+    private val direct: Boolean = false,
+    private val issueSession: Boolean = false,
+    private val boost: () -> Unit = {}
 ) : Closeable {
+    init {
+        require(direct == (standby != null) && !(direct && issueSession))
+    }
+
     private val offers = offers - Transport.AUTO
     private val candidates = linkedMapOf<Transport, Candidate>()
     private val gate = Any()
     @Volatile private var winner: Candidate? = null
     private var closed = false
+    private var fastStandby = false
     private var reported: Set<Transport>? = null
+    val listeningMethods: Set<Transport> get() = reported.orEmpty()
+    var acceptedSession: StandbySession? = null
+        private set
     var chosen: Transport? = null
         private set
     var offered: Set<Transport> = emptySet()
         private set
 
     fun start(methods: Set<Transport>) = refresh(methods)
+
+    fun setStandby(fast: Boolean) {
+        if (!direct || closed) return
+        fastStandby = fast
+        candidates[Transport.CODED]?.setStandby(fast)
+    }
 
     fun refresh(methods: Set<Transport>) {
         val removed: List<Candidate>
@@ -62,9 +80,13 @@ internal class AutoProvider(
     }
 
     private inner class Candidate(val method: Transport) : Closeable {
+        // Direct listeners belong to the authenticated session. Never let a
+        // second device with only the original sharing code claim a handover.
+        private val credential = if (direct) requireNotNull(standby).secret(method) else code
         private var link: Closeable? = null
         private var transfer: Transfer? = null
         private var enhanced = false
+        private var issued: StandbySession? = null
         private var channels = emptyList<Int>()
         private var methods = emptySet<Transport>()
         private val timeout = Runnable { stop(if (fixed) R.string.fixed_timeout else R.string.timeout) }
@@ -72,11 +94,15 @@ internal class AutoProvider(
         // Identity, not just method, distinguishes callbacks from a prior retry.
         private fun current() = candidates[method] === this && (winner == null || winner === this)
 
+        fun setStandby(fast: Boolean) {
+            (link as? CodedLink)?.setStandby(fast)
+        }
+
         fun start() {
             if (!current()) return
             try {
                 if (method == Transport.AWARE) {
-                    val aware = AwareLink(context, main, true, code, fixed,
+                    val aware = AwareLink(context, main, true, credential, fixed,
                         frequencies = {
                             channels = it
                             if (current() && chosen == method) frequencies(it)
@@ -84,14 +110,16 @@ internal class AutoProvider(
                         progress = ::negotiating, waitingReply = {}, rediscover = { fault(it) },
                         ready = { network, local, peer ->
                             if (current() && transfer == null) {
-                                newTransfer((link as AwareLink).enhanced).start(true, network, local, peer)
+                                val upgraded = (link as AwareLink).enhanced
+                                if (direct && !upgraded) fault(Fault.WINDOW_CHANGED)
+                                else newTransfer(upgraded).start(true, network, local, peer)
                             }
                         },
                         fail = { stop(it) }, disconnected = { fault(it) })
                     link = aware
                     aware.start()
                 } else {
-                    val id = BluetoothProtocol.serviceId(method, code, fixed)
+                    val id = BluetoothProtocol.serviceId(method, credential, fixed)
                     if (method == Transport.CLASSIC) {
                         val classic = ClassicLink(context, main, true, id, ::negotiating, ::ready, ::fault)
                         link = classic
@@ -99,6 +127,7 @@ internal class AutoProvider(
                     } else {
                         val coded = CodedLink(context, main, true, id, ::negotiating, ::ready, ::fault)
                         link = coded
+                        if (direct) coded.setStandby(fastStandby)
                         coded.start()
                     }
                 }
@@ -124,7 +153,7 @@ internal class AutoProvider(
                 // Bluetooth has no socket read timeout during the mutual proof.
                 main.postDelayed(timeout, 20_000L)
                 val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
-                newTransfer(true).bluetooth(peer, true, method, code, fixed)
+                newTransfer(true).bluetooth(peer, true, method, credential, fixed)
             } catch (e: Exception) {
                 runCatching { socket.close() }
                 fault(if (e is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, e)
@@ -133,15 +162,23 @@ internal class AutoProvider(
 
         private fun newTransfer(enhanced: Boolean): Transfer {
             this.enhanced = enhanced
+            // Several peers may know a fixed code. A losing candidate must
+            // never receive the token of the peer that wins admission.
+            issued = when {
+                !enhanced -> null
+                issueSession -> StandbySession()
+                else -> standby
+            }
             methods = offers + candidates.keys
             return Transfer(
                 protect = { false }, establish = { null }, enhanced = enhanced, window = window,
-                offers = methods, admit = ::admit,
+                offers = methods, admit = ::admit, standby = issued,
                 active = { onWinner {
                     main.removeCallbacks(timeout)
                     connected()
                 } },
                 checkQuality = { onWinner(checkQuality) },
+                onBoost = { onWinner(boost) },
                 onSwitch = { target -> onWinner { requestSwitch(target) } },
                 failure = { issue, error -> main.post { fault(issue, error) } }
             ).also { transfer = it }
@@ -163,6 +200,7 @@ internal class AutoProvider(
                 }
             }
             others.forEach { it.close() }
+            acceptedSession = issued
             chosen = method
             offered = methods
             selected(method, checkNotNull(transfer), enhanced)

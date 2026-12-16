@@ -271,6 +271,37 @@ class ConnectionLogTest {
         assertEquals(Transport.CODED, end.transport)
     }
 
+    @Test fun standbyAndDirectRequestsRemainDistinctFromAnActiveMethodChange() {
+        val active = Snapshot(stage = Stage.ACTIVE, transport = Transport.CODED)
+        history.record(true, false, LogEvent.CONNECTED, snapshot = active)
+        history.record(true, false, LogEvent.STANDBY_LOW, snapshot = active.copy(standbyFast = false))
+        history.record(true, false, LogEvent.STANDBY_FAST, R.string.direct_recovery, snapshot = active.copy(standbyFast = true))
+        history.record(false, false, LogEvent.DIRECT_REQUEST, R.string.direct_switching, transport = Transport.CLASSIC)
+        val entries = ConnectionLog(app).entries().reversed()
+        val (connected, low, fast, request) = entries
+        assertNull(connected.snapshot?.standbyFast)
+        assertEquals(false, low.snapshot?.standbyFast)
+        assertEquals(true, fast.snapshot?.standbyFast)
+        assertEquals(Transport.CODED, fast.transport)
+        assertEquals(R.string.direct_recovery, fast.reason)
+        assertEquals(R.string.direct_switching, request.reason)
+        assertTrue(entries.none { it.event.issue || it.event.terminal })
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            val output = format.export(entries)
+            assertEquals(locale.getString(R.string.log_direct_request, locale.getString(Transport.CLASSIC.label)),
+                format.title(request))
+            assertTrue(output.contains(format.title(request)))
+            for (entry in listOf(low, fast)) {
+                val label = format.title(entry)
+                assertTrue(output.contains(label))
+                assertTrue(format.readings(requireNotNull(entry.snapshot), true, live = true).contains(label))
+                assertFalse(format.readings(active, true, live = true).contains(label))
+            }
+        }
+    }
+
     @Test fun switchTimeoutAndRollbackDoNotMislabelTheRequestedMethod() {
         history.record(true, false, LogEvent.SWITCH_FAILED, R.string.switch_failed,
             snapshot = Snapshot(stage = Stage.DISCOVERY, transport = Transport.AUTO))

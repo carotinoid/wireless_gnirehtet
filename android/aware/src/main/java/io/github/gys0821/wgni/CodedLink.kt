@@ -14,11 +14,11 @@ import java.util.concurrent.Executors
 // The service UUID lets Android filter scans in hardware. The service data
 // contains only the dynamic LE PSM. Discovery never authenticates the peer.
 internal object CodedDiscovery {
-    fun parameters() = AdvertisingSetParameters.Builder()
+    fun parameters(interval: Int = AdvertisingSetParameters.INTERVAL_MEDIUM) = AdvertisingSetParameters.Builder()
         .setLegacyMode(false).setConnectable(true).setScannable(false)
         .setPrimaryPhy(PHY_LE_CODED).setSecondaryPhy(PHY_LE_CODED)
         .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
-        .setInterval(AdvertisingSetParameters.INTERVAL_MEDIUM).build()
+        .setInterval(interval).build()
 
     fun data(service: ParcelUuid, psm: Int): AdvertiseData {
         require(psm in 0x80..0xff)
@@ -39,6 +39,106 @@ internal object CodedDiscovery {
     }
 }
 
+// Android requires advertising to be disabled before a parameter change.
+// Reuse the set, its service data and the listening socket throughout.
+@SuppressLint("MissingPermission")
+internal class CodedAdvertiser(
+    private val main: Handler,
+    private val fail: (Fault, Exception?) -> Unit
+) : AdvertisingSetCallback(), Closeable {
+    private enum class State { IDLE, STARTING, ACTIVE, DISABLING, UPDATING, ENABLING, CLOSED }
+    private var state = State.IDLE
+    private var radio: BluetoothLeAdvertiser? = null
+    private var current: AdvertisingSet? = null
+    private var desired = AdvertisingSetParameters.INTERVAL_MEDIUM
+    private var submitted = desired
+    private val timeout = Runnable { failed() }
+
+    fun start(advertiser: BluetoothLeAdvertiser, data: AdvertiseData) {
+        if (state != State.IDLE) return
+        radio = advertiser
+        submitted = desired
+        request(State.STARTING) {
+            advertiser.startAdvertisingSet(CodedDiscovery.parameters(submitted), data,
+                null, null, null, this, main)
+        }
+    }
+
+    fun setStandby(fast: Boolean) {
+        if (state == State.CLOSED) return
+        desired = if (fast) AdvertisingSetParameters.INTERVAL_LOW else AdvertisingSetParameters.INTERVAL_HIGH
+        if (state == State.ACTIVE) active()
+    }
+
+    private fun request(next: State, action: () -> Unit) {
+        state = next
+        main.removeCallbacks(timeout)
+        main.postDelayed(timeout, 10_000)
+        try {
+            action()
+        } catch (e: Exception) {
+            failed(e)
+        }
+    }
+
+    private fun active() {
+        main.removeCallbacks(timeout)
+        state = State.ACTIVE
+        if (desired != submitted) request(State.DISABLING) {
+            checkNotNull(current).enableAdvertising(false, 0, 0)
+        }
+    }
+
+    // Coalesce changes received while a command was in flight. A controller
+    // can also disable the set on an LE connection before B opens our CoC.
+    private fun disabled(set: AdvertisingSet) {
+        if (desired != submitted) {
+            submitted = desired
+            request(State.UPDATING) { set.setAdvertisingParameters(CodedDiscovery.parameters(submitted)) }
+        } else request(State.ENABLING) { set.enableAdvertising(true, 0, 0) }
+    }
+
+    override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
+        if (state != State.STARTING) return
+        if (status != ADVERTISE_SUCCESS || set == null) return failed()
+        current = set
+        active()
+    }
+
+    override fun onAdvertisingEnabled(set: AdvertisingSet?, enable: Boolean, status: Int) {
+        if (set == null || set !== current) return
+        if (enable && state != State.ENABLING) return
+        if (!enable && state != State.DISABLING && state != State.ACTIVE) return
+        if (status != ADVERTISE_SUCCESS) return failed()
+        if (enable) active() else disabled(set)
+    }
+
+    override fun onAdvertisingParametersUpdated(set: AdvertisingSet?, txPower: Int, status: Int) {
+        if (set == null || set !== current || state != State.UPDATING) return
+        if (status != ADVERTISE_SUCCESS) return failed()
+        disabled(set)
+    }
+
+    override fun onAdvertisingSetStopped(set: AdvertisingSet?) {
+        if (state == State.STARTING || (set != null && set === current)) failed()
+    }
+
+    private fun failed(error: Exception? = null) {
+        if (state == State.CLOSED) return
+        close()
+        fail(if (error is SecurityException) Fault.BT_PERMISSION else Fault.BT_ADVERTISE, error)
+    }
+
+    override fun close() {
+        state = State.CLOSED
+        main.removeCallbacks(timeout)
+        current = null
+        val advertiser = radio ?: return
+        radio = null
+        runCatching { advertiser.stopAdvertisingSet(this) }
+    }
+}
+
 // B keeps GATT open to control and observe the PHY of the same LE connection
 // used by the L2CAP channel. No user traffic is sent via GATT. Both endpoints
 // use unbonded sockets. BluetoothProtocol authenticates and encrypts the stream.
@@ -55,7 +155,7 @@ internal class CodedLink(
     private val adapter = requireNotNull(context.getSystemService(BluetoothManager::class.java)?.adapter)
     private val service = ParcelUuid(serviceId)
     private var closed = false
-    private var advertiser: BluetoothLeAdvertiser? = null
+    private val advertising = CodedAdvertiser(main, fail)
     private var scanner: BluetoothLeScanner? = null
     private val scans = Executors.newSingleThreadExecutor()
     private var gatt: BluetoothGatt? = null
@@ -63,7 +163,7 @@ internal class CodedLink(
     private var confirmed = false
     private val connector = BluetoothConnector(main, { socket ->
         if (host) {
-            stopAdvertising()
+            advertising.close()
             progress()
         }
         ready(socket)
@@ -81,16 +181,17 @@ internal class CodedLink(
         }
     }
 
+    fun setStandby(fast: Boolean) {
+        if (host && !closed) advertising.setStandby(fast)
+    }
+
     fun start() {
         if (closed) return
         if (host) {
             connector.listen(adapter::listenUsingInsecureL2capChannel) { channel ->
                 guarded(Fault.BT_ADVERTISE) {
                     val radio = checkNotNull(adapter.bluetoothLeAdvertiser)
-                    advertiser = radio
-                    main.postDelayed(advertisingTimeout, 10_000)
-                    radio.startAdvertisingSet(CodedDiscovery.parameters(), CodedDiscovery.data(service, channel),
-                        null, null, null, advertising, main)
+                    advertising.start(radio, CodedDiscovery.data(service, channel))
                 }
             }
         } else guarded(Fault.BT_SCAN) {
@@ -107,37 +208,6 @@ internal class CodedLink(
                 }
             }
         }
-    }
-
-    private val advertisingTimeout = Runnable { fail(Fault.BT_ADVERTISE, null) }
-    private val advertising = object : AdvertisingSetCallback() {
-        override fun onAdvertisingSetStarted(set: AdvertisingSet?, txPower: Int, status: Int) {
-            main.removeCallbacks(advertisingTimeout)
-            if (advertiser == null) return
-            if (status != ADVERTISE_SUCCESS || set == null) fail(Fault.BT_ADVERTISE, null)
-        }
-
-        override fun onAdvertisingEnabled(set: AdvertisingSet?, enable: Boolean, status: Int) {
-            if (advertiser == null) return
-            main.removeCallbacks(advertisingTimeout)
-            if (status != ADVERTISE_SUCCESS || set == null) fail(Fault.BT_ADVERTISE, null)
-            else if (!enable) guarded(Fault.BT_ADVERTISE) {
-                // An LE connection alone does not mean B opened our channel.
-                main.postDelayed(advertisingTimeout, 10_000)
-                set.enableAdvertising(true, 0, 0)
-            }
-        }
-
-        override fun onAdvertisingSetStopped(set: AdvertisingSet?) {
-            if (advertiser != null) fail(Fault.BT_ADVERTISE, null)
-        }
-    }
-
-    private fun stopAdvertising() {
-        main.removeCallbacks(advertisingTimeout)
-        val radio = advertiser ?: return
-        advertiser = null
-        runCatching { radio.stopAdvertisingSet(advertising) }
     }
 
     private val discovery = object : ScanCallback() {
@@ -207,7 +277,7 @@ internal class CodedLink(
         if (closed) return
         closed = true
         connector.close()
-        stopAdvertising()
+        advertising.close()
         stopScan()
         scans.shutdown()
         main.removeCallbacks(readPhy)

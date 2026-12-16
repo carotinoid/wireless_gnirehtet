@@ -34,7 +34,7 @@ internal class LogText(private val context: Context) {
             else discovery(entry.transport, entry.host))
         LogEvent.CONNECTING -> text(if (entry.transport == Transport.AWARE) entry.event.title
             else path(entry.transport, entry.host))
-        LogEvent.SWITCHING, LogEvent.SWITCHED, LogEvent.METHOD_FAILED ->
+        LogEvent.DIRECT_REQUEST, LogEvent.SWITCHING, LogEvent.SWITCHED, LogEvent.METHOD_FAILED ->
             text(entry.event.title, text(entry.transport.label))
         LogEvent.SWITCH_FAILED -> when {
             entry.transport == Transport.AUTO -> text(R.string.log_switch_timeout)
@@ -153,6 +153,7 @@ internal class LogText(private val context: Context) {
     fun readings(s: Snapshot, host: Boolean, live: Boolean = false): String = buildList {
         // History and exported details already show the transport in metadata.
         if (live) add(text(s.transport.label))
+        if (host) s.standbyFast?.let { add(text(if (it) R.string.log_standby_fast else R.string.log_standby_low)) }
         val aware = s.transport == Transport.AWARE
         val stage = when (s.stage) {
             Stage.PREPARE -> R.string.stage_prepare

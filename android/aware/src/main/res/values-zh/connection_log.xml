@@ -10,6 +10,9 @@
     <string name="log_clear_hint">将删除本机上的所有记录。当前连接和计时器将继续运行。</string>
     <string name="log_start">正在准备连接</string>
     <string name="log_standby">等待接收端连接</string>
+    <string name="log_standby_fast">高频待机</string>
+    <string name="log_standby_low">节能待机</string>
+    <string name="log_direct_request">通过%1$s请求切换</string>
     <string name="log_search">正在查找对端设备</string>
     <string name="log_connecting">正在建立安全连接</string>
     <string name="log_switching">正在切换到%1$s</string>

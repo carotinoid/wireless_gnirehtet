@@ -53,7 +53,8 @@ internal class PeerWire(
     private val host: Boolean = false,
     private val offers: Set<Transport> = emptySet(),
     private val onSwitch: (Transport) -> Unit = {},
-    private val onRejected: (Transport) -> Unit = {}
+    private val onRejected: (Transport) -> Unit = {},
+    private val onBoost: (() -> Unit)? = null
 ) : Closeable {
     private companion object {
         const val PING = 1
@@ -62,6 +63,7 @@ internal class PeerWire(
         const val SWITCH = 4
         const val SWITCH_ACK = 5
         const val SWITCH_REJECT = 6
+        const val BOOST = 7
         const val IDLE_MS = 20_000L
         const val RESPONSE_MS = 10_000L
         const val MAX_MISSES = 3
@@ -82,6 +84,7 @@ internal class PeerWire(
     private var switching: Switch? = null
     private val expired = mutableSetOf<Transport>()
     private var lastReceived = clock()
+    private var nextBoost = lastReceived
     private var deadline = lastReceived + IDLE_MS
     @Volatile private var probes = 0
     @Volatile var pings = 0
@@ -105,6 +108,14 @@ internal class PeerWire(
             when (val first = input.readUnsignedByte()) {
                 PING, PONG -> received(first)
                 SWITCH, SWITCH_ACK, SWITCH_REJECT -> readSwitch(first)
+                BOOST -> {
+                    if (!host || offers.isEmpty() || onBoost == null) throw IOException("Unexpected standby boost")
+                    // One reader. Bound main-thread work even if a peer repeats a hint.
+                    if (received(first) && clock() >= nextBoost) {
+                        nextBoost = clock() + 1_000L
+                        onBoost()
+                    }
+                }
                 STOP -> {
                     synchronized(this) { if (state == State.OPEN) state = State.REMOTE_STOP }
                     return -1
@@ -148,6 +159,14 @@ internal class PeerWire(
             }
         }
         if (signal == SWITCH_REJECT) onRejected(target) else onSwitch(target)
+    }
+
+    // WG03 only. B can prompt A to resume faster discovery without a reply
+    // or a change to any pending switch. Coalesce hints behind a busy writer.
+    @Synchronized fun boost(): Boolean {
+        if (!started || state != State.OPEN || host || offers.isEmpty() || onBoost == null) return false
+        enqueue(BOOST)
+        return true
     }
 
     @Synchronized fun requestSwitch(target: Transport): Boolean {
@@ -226,13 +245,14 @@ internal class PeerWire(
         }
     }
 
-    @Synchronized private fun received(first: Int) {
-        if (state != State.OPEN) return
+    @Synchronized private fun received(first: Int): Boolean {
+        if (state != State.OPEN) return false
         lastReceived = clock()
         deadline = lastReceived + IDLE_MS
         probes = 0
         if (first == PING) enqueue(PONG)
         if (first == PONG) pongs++
+        return true
     }
 
     // Keep just one timer, even under sustained traffic. Every probe gets a
