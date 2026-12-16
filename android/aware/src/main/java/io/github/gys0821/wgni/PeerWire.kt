@@ -10,6 +10,8 @@ import java.net.Socket
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 // RFCOMM and LE CoC provide streams but no IP socket or Android Network.
 // The service bounds Bluetooth setup by closing the socket on timeout.
@@ -79,7 +81,9 @@ internal class PeerWire(
     private class Switch(val target: Transport, var phase: Phase)
     private val input = DataInputStream(peer.input.buffered())
     private val output = peer.output
-    private val writeLock = Any()
+    // Give queued controls a turn between packets even when the relay
+    // continually has data. The timer and socket close never need this lock.
+    private val writeLock = ReentrantLock(true)
     private val switchWrite = Any()
     private val writer = Executors.newSingleThreadExecutor()
     private val pending = mutableSetOf<Int>()
@@ -241,7 +245,7 @@ internal class PeerWire(
     private fun sendSwitch(request: Switch, signal: Int, bit: Int, done: (() -> Unit)? = null) {
         writer.execute {
             try {
-                synchronized(writeLock) {
+                writeLock.withLock {
                     synchronized(switchWrite) {
                         if (!advance(request, Phase.WRITING)) return@execute
                         output.write(byteArrayOf(signal.toByte(), bit.toByte()))
@@ -269,12 +273,16 @@ internal class PeerWire(
         }
     }
 
-    fun write(buf: ByteArray, n: Int): Boolean {
+    // The caller always supplies one whole IP packet. Only the single-reader
+    // relay cache can extend it with individually checked, complete ACKs.
+    // Return the IP bytes sent, or zero if the connection is closing.
+    fun write(buf: ByteArray, n: Int, relay: BluetoothRelay? = null): Int {
         validate(buf, n)
-        synchronized(writeLock) {
-            if (state != State.OPEN) return false
-            output.write(buf, 0, n)
-            return true
+        val total = if (host && relay != null) relay.appendAcks(buf, n) else n
+        writeLock.withLock {
+            if (state != State.OPEN) return 0
+            output.write(buf, 0, total)
+            return total
         }
     }
 
@@ -325,7 +333,7 @@ internal class PeerWire(
         if (!pending.add(signal)) return
         writer.execute {
             try {
-                synchronized(writeLock) {
+                writeLock.withLock {
                     // Sample the latest hint only once we can write a complete
                     // frame. An update during the write queues a new task.
                     val coding = synchronized(this) {
@@ -354,7 +362,7 @@ internal class PeerWire(
         timer.schedule(Runnable(::finishStop), STOP_MS, MILLISECONDS)
         writer.execute {
             try {
-                synchronized(writeLock) { if (state == State.STOPPING) output.write(STOP) }
+                writeLock.withLock { if (state == State.STOPPING) output.write(STOP) }
             } catch (_: IOException) {
                 // The peer may already have left.
                 finishStop()

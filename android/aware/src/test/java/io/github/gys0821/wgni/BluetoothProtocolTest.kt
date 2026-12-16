@@ -5,9 +5,14 @@ import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.ByteBuffer
 import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.concurrent.thread
 import org.junit.Assert.*
 import org.junit.Test
@@ -24,13 +29,23 @@ class BluetoothProtocolTest {
         assertNotEquals(id, BluetoothProtocol.serviceId(Transport.CLASSIC, code.reversed(), false))
     }
 
-    // A controllable byte stream. Fragment every read, even the proof and tag.
+    // By default fragment every read, even the proof and tag.
     // Tests can substitute, reorder, concatenate and truncate records in flight.
     private class Channel(val tamper: Boolean = false) : OutputStream() {
         val sent = ByteArrayOutputStream()
         val pending = LinkedBlockingQueue<ByteArray>()
+        var writeBuffer: ByteArray? = null
+        var readBuffer: ByteArray? = null
+        var reads = 0
+        var maxRead = 3
+        var interruptWrite = false
         override fun write(b: Int) = write(byteArrayOf(b.toByte()))
         override fun write(bytes: ByteArray, offset: Int, size: Int) {
+            writeBuffer = bytes
+            if (interruptWrite) {
+                sent.write(bytes, offset, 1)
+                throw IOException("Partial write")
+            }
             val chunk = bytes.copyOfRange(offset, offset + size)
             if (tamper && sent.size() == 37) chunk[0] = chunk[0].inc()
             sent.write(chunk)
@@ -46,8 +61,15 @@ class BluetoothProtocolTest {
                 }
                 return part
             }
-            override fun read() = current().read()
-            override fun read(b: ByteArray, off: Int, len: Int) = current().read(b, off, minOf(3, len))
+            override fun read(): Int {
+                reads++
+                return current().read()
+            }
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                reads++
+                readBuffer = b
+                return current().read(b, off, minOf(maxRead, len))
+            }
         }
     }
 
@@ -124,6 +146,136 @@ class BluetoothProtocolTest {
         s.b.input.readFully(actual, 1, 65535)
         assertArrayEquals(bytes, actual)
         assertEquals(3, s.b.input.readUnsignedByte())
+    }
+
+    @Test fun bulkReadsRetainCompleteRecordsAndCompactPartialHeadersOrBodies() {
+        for (split in listOf(1, 11)) {
+            val s = Session()
+            val channel = s.toB.apply { maxRead = Int.MAX_VALUE; reads = 0 }
+            fun frame(bytes: ByteArray): ByteArray {
+                s.a.output.write(bytes)
+                return channel.pending.remove()
+            }
+            fun expect(bytes: ByteArray, reads: Int) {
+                assertArrayEquals(bytes, ByteArray(bytes.size).also(s.b.input::readFully))
+                assertEquals(reads, channel.reads)
+                assertEquals(0, s.b.input.available())
+            }
+            val full = ByteArray(16384) { it.toByte() }
+            val control = byteArrayOf(2)
+            val single = frame(full)
+            val burst = frame(message) + frame(control)
+            val tail = frame(full)
+            val last = frame(control)
+            val invalid = frame(message).apply { this[lastIndex]++ }
+            channel.pending.add(single)
+            channel.pending.add(burst + tail.copyOf(split))
+            channel.pending.add(tail.copyOfRange(split, tail.size))
+            // Send the valid frame first, followed by a bad tag in the same read.
+            channel.pending.add(last + invalid)
+            expect(full, 1)
+            expect(message, 2)
+            expect(control, 2)
+            expect(full, 3)
+            expect(control, 4)
+            assertThrows(IOException::class.java) { s.b.input.read() }
+            assertTrue(s.closedB)
+            assertEquals(4, channel.reads)
+        }
+    }
+
+    // Independently reproduce the original WGB2 bytes, including its two
+    // updateAAD calls. A round trip alone would miss matching format changes.
+    private fun originalKey(s: Session, transport: Transport, direction: String): SecretKeySpec {
+        fun hmac(key: ByteArray, data: ByteArray) = Mac.getInstance("HmacSHA256").run {
+            init(SecretKeySpec(key, algorithm))
+            doFinal(data)
+        }
+        val salt = s.toB.sent.toByteArray().copyOf(37) + s.toA.sent.toByteArray().copyOf(37)
+        val info = "WGB2/${transport.name}/once/AES-256-GCM/$direction".toByteArray()
+        return SecretKeySpec(hmac(hmac(salt, code.toByteArray()), info + 1.toByte()), "AES")
+    }
+
+    private fun originalRecord(key: SecretKeySpec, sequence: Long, data: ByteArray): ByteArray {
+        val nonce = ByteBuffer.allocate(12).putInt(0).putLong(sequence).array()
+        val header = ByteBuffer.allocate(2).putShort(data.size.toShort()).array()
+        return Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+            updateAAD(nonce)
+            updateAAD(header)
+            header + doFinal(data)
+        }
+    }
+
+    @Test fun alternatingRecordSizesReuseBoundedBuffersAndMatchOriginalWireBytes() {
+        for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
+            val s = Session(transport)
+            val forward = originalKey(s, transport, "A-to-B")
+            val reverse = originalKey(s, transport, "B-to-A")
+            var previousWrite: ByteArray? = null
+            var previousRead: ByteArray? = null
+            val lengths = listOf(16384, 1, 257, 2, 1500, 255, 256, 16383, 1, 16384)
+            for ((index, size) in lengths.withIndex()) {
+                val data = ByteArray(size) { (it + index).toByte() }
+                s.a.output.write(byteArrayOf())
+                if (size == 1) s.a.output.writeByte(data[0].toInt())
+                else s.a.output.write(byteArrayOf(42) + data, 1, size)
+                assertArrayEquals(originalRecord(forward, index.toLong(), data), s.toB.pending.single())
+                val actual = ByteArray(size + 2) { 42 }
+                actual[1] = s.b.input.readByte()
+                assertEquals(size - 1, s.b.input.available())
+
+                // Leave plaintext pending on B while using the opposite direction.
+                s.b.output.writeByte(index)
+                assertArrayEquals(originalRecord(reverse, index.toLong(), byteArrayOf(index.toByte())), s.toA.pending.single())
+                assertEquals(index, s.a.input.readUnsignedByte())
+                if (size > 1) assertEquals(size - 1, s.b.input.read(actual, 2, size))
+                assertArrayEquals(byteArrayOf(42) + data + byteArrayOf(42), actual)
+                assertEquals(0, s.b.input.available())
+
+                val write = requireNotNull(s.toB.writeBuffer)
+                val read = requireNotNull(s.toB.readBuffer)
+                assertTrue(write.size <= 16384 + 18 && read.size <= 16384 + 18)
+                assertNotSame(write, s.toA.readBuffer)
+                assertNotSame(read, s.toA.writeBuffer)
+                if (index > 0) {
+                    assertSame(previousWrite, write)
+                    assertSame(previousRead, read)
+                }
+                previousWrite = write
+                previousRead = read
+            }
+        }
+    }
+
+    @Test fun tagFailureAfterBufferReuseCannotExposeOldOrUnauthenticatedPlaintext() {
+        val s = Session(Transport.CODED)
+        val full = ByteArray(16384) { it.toByte() }
+        s.a.output.write(full)
+        assertArrayEquals(full, ByteArray(full.size).also(s.b.input::readFully))
+        s.a.output.writeByte(3)
+        s.toB.pending.single().apply { this[lastIndex]++ }
+        s.a.output.write(message)
+        val target = ByteArray(full.size) { 42 }
+        assertThrows(IOException::class.java) { s.b.input.read(target) }
+        assertTrue(target.all { it == 42.toByte() })
+        assertEquals(0, s.b.input.available())
+        assertTrue(s.closedB)
+        assertThrows(IOException::class.java) { s.b.input.read() }
+        assertThrows(IOException::class.java) { s.b.output.writeByte(1) }
+        assertEquals(1, s.toB.pending.size)
+    }
+
+    @Test fun interruptedWriteNeverRetriesOrResumesAnotherRecord() {
+        val s = Session()
+        val before = s.toA.sent.size()
+        s.toA.interruptWrite = true
+        assertThrows(IOException::class.java) { s.b.output.write(ByteArray(32768)) }
+        s.toA.interruptWrite = false
+        assertTrue(s.closedB)
+        assertThrows(IOException::class.java) { s.b.output.write(message) }
+        assertThrows(IOException::class.java) { s.b.input.read() }
+        assertEquals(before + 1, s.toA.sent.size())
     }
 
     @Test fun badLengthCiphertextTagAndTruncationFailClosedBeforeExposingBytes() {

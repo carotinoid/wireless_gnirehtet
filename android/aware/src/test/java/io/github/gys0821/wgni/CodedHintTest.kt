@@ -62,10 +62,10 @@ class CodedHintTest {
                     assertTrue(guest.requestCoding(coding))
                     assertEquals(coding, hints.poll(3, SECONDS))
                 }
-                assertTrue(guest.write(packet, packet.size))
+                assertEquals(packet.size, guest.write(packet, packet.size))
                 assertEquals(packet.size, read.get(3, SECONDS))
                 assertArrayEquals(packet, buf)
-                assertTrue(host.write(packet, packet.size))
+                assertEquals(packet.size, host.write(packet, packet.size))
                 buf.fill(0)
                 assertEquals(packet.size, guest.read(buf))
                 assertArrayEquals(packet, buf)
@@ -174,7 +174,7 @@ class CodedHintTest {
                 assertTrue(wire.requestCoding(8))
             }
             release.countDown()
-            assertTrue(write.get(3, SECONDS))
+            assertEquals(packet.size, write.get(3, SECONDS))
             assertTrue(sending.await(3, SECONDS))
             repeat(20) { assertTrue(wire.requestCoding(2)) }
             assertTrue(wire.requestSwitch(Transport.CLASSIC))

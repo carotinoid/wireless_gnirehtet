@@ -32,6 +32,7 @@ class CodedProviderPhyTest {
         val callbacks = mutableListOf<BluetoothGattServerCallback>()
         var pause: CountDownLatch? = null
         var server: BluetoothGattServer? = null
+        var replay: BluetoothDevice? = null
         var registrationThread: Thread? = null
 
         @Implementation fun openGattServer(context: Context, callback: BluetoothGattServerCallback): BluetoothGattServer? {
@@ -39,6 +40,9 @@ class CodedProviderPhyTest {
             callbacks.add(callback)
             started.countDown()
             pause?.await(3, TimeUnit.SECONDS)
+            if (server != null) replay?.let {
+                callback.onConnectionStateChange(it, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+            }
             return server
         }
     }
@@ -78,6 +82,7 @@ class CodedProviderPhyTest {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT)
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
         shadowOf(adapter).setIsLeCodedPhySupported(true)
+        radio.replay = device
     }
 
     @After fun cleanup() {
@@ -100,13 +105,28 @@ class CodedProviderPhyTest {
         fail("No PHY transition. Reports $reports")
     }
 
+    private fun openBeforePeer(): BluetoothGattServerCallback {
+        radio.replay = null
+        control.request(2)
+        assertTrue(radio.started.await(3, TimeUnit.SECONDS))
+        val worker = requireNotNull(radio.registrationThread)
+        worker.join(3000)
+        assertFalse(worker.isAlive)
+        loop.idle()
+        return radio.callbacks.single()
+    }
+
     @Test fun latestRequestWinsDuringRegistrationAndRateLimit() {
         val server = server()
+        radio.replay = null
         val release = CountDownLatch(1)
         radio.pause = release
         control.request(2)
         assertTrue(radio.started.await(3, TimeUnit.SECONDS))
         assertNotSame(Thread.currentThread(), radio.registrationThread)
+        radio.callbacks.single().onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED)
+        loop.idle()
+        assertTrue(server.requests.isEmpty())
         control.request(8)
         release.countDown()
         await { reports.isNotEmpty() }
@@ -123,6 +143,87 @@ class CodedProviderPhyTest {
         assertEquals(1, radio.callbacks.size)
         assertEquals(device to listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S2), server.requests.last())
         assertEquals(listOf(8 to true, 2 to true), reports)
+    }
+
+    @Test fun openedServerWaitsForMatchingPeerAndUsesLatestHintOnlyOnce() {
+        val server = server()
+        val callback = openBeforePeer()
+        val other = adapter.getRemoteDevice("02:00:00:00:00:02")
+        callback.onConnectionStateChange(other, 0, BluetoothProfile.STATE_CONNECTED)
+        callback.onConnectionStateChange(other, 0, BluetoothProfile.STATE_DISCONNECTED)
+        control.request(8)
+        loop.idleFor(Duration.ofSeconds(4))
+        assertTrue(reports.isEmpty())
+        assertTrue(server.requests.isEmpty())
+        repeat(2) { callback.onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED) }
+        loop.idleFor(Duration.ofSeconds(15))
+        assertEquals(8 to true, reports.single())
+        assertEquals(PHY_OPTION_S8, server.requests.single().second.last())
+        assertEquals(1, radio.callbacks.size)
+    }
+
+    @Test fun missingPeerReplayKeepsBestEffortWithoutAssumingSuccessOrReopening() {
+        val server = server()
+        val callback = openBeforePeer()
+        loop.idleFor(Duration.ofMillis(4_999))
+        assertTrue(server.requests.isEmpty())
+        loop.idleFor(Duration.ofMillis(1))
+        assertEquals(PHY_OPTION_S2, server.requests.single().second.last())
+        assertTrue(reports.isEmpty())
+        loop.idleFor(Duration.ofSeconds(4))
+        assertEquals(2 to false, reports.single())
+        control.request(8)
+        loop.idleFor(Duration.ofMillis(999))
+        assertEquals(1, server.requests.size)
+        loop.idleFor(Duration.ofMillis(1))
+        assertEquals(PHY_OPTION_S8, server.requests.last().second.last())
+        callback.onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED)
+        loop.idleFor(Duration.ofMillis(4_999))
+        assertEquals(2, server.requests.size)
+        loop.idleFor(Duration.ofMillis(1))
+        assertEquals(3, server.requests.size)
+        assertEquals(PHY_OPTION_S8, server.requests.last().second.last())
+        assertEquals(listOf(2 to false, 8 to true), reports)
+        assertEquals(1, radio.callbacks.size)
+    }
+
+    @Test fun matchingPhyEventDuringFallbackDoesNotRepeatTheRequest() {
+        val server = server()
+        val callback = openBeforePeer()
+        loop.idleFor(Duration.ofSeconds(5))
+        callback.onPhyUpdate(device, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_SUCCESS)
+        loop.idleFor(Duration.ofSeconds(10))
+        assertEquals(2 to true, reports.single())
+        assertEquals(1, server.requests.size)
+        control.request(8)
+        assertEquals(2, server.requests.size)
+        assertEquals(1, radio.callbacks.size)
+    }
+
+    @Test fun noRegistrationHandleCannotLaunchOverlappingWorkers() {
+        val server = server()
+        val release = CountDownLatch(1)
+        radio.pause = release
+        control.request(2)
+        assertTrue(radio.started.await(3, TimeUnit.SECONDS))
+        loop.idleFor(Duration.ofSeconds(12))
+        control.request(8)
+        release.countDown()
+        await { server.closes == 1 }
+        assertEquals(1, radio.callbacks.size)
+        assertTrue(server.requests.isEmpty())
+        assertEquals(2 to false, reports.single())
+    }
+
+    @Test fun closedServerIgnoresLatePeerAndTimeoutAfterOpen() {
+        val server = server()
+        val callback = openBeforePeer()
+        control.close()
+        callback.onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED)
+        loop.idleFor(Duration.ofSeconds(20))
+        assertTrue(reports.isEmpty())
+        assertTrue(server.requests.isEmpty())
+        assertEquals(1, server.closes)
     }
 
     @Test fun closeDuringRegistrationReleasesTheLateHandleWithoutIssuingARequest() {

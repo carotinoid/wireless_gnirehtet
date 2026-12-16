@@ -13,6 +13,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -258,6 +260,32 @@ class PeerWireTest {
             }
             assertTrue(peer.closed.await(3, SECONDS))
             assertFalse(finished.await(50, TimeUnit.MILLISECONDS))
+        }
+    }
+
+    @Test fun queuedSwitchGetsTheNextTurnDuringASustainedTransfer() {
+        val peer = Peer()
+        val first = packet()
+        val next = packet(40)
+        peer.selectable(false).use { wire ->
+            wire.start()
+            val lock = PeerWire::class.java.getDeclaredField("writeLock").run {
+                isAccessible = true
+                get(wire) as ReentrantLock
+            }
+            // Hold the writer across the first packet until the control
+            // task has definitely joined its queue.
+            lock.withLock {
+                assertEquals(first.size, wire.write(first, first.size))
+                assertTrue(wire.requestSwitch(Transport.CODED))
+                val deadline = System.nanoTime() + SECONDS.toNanos(3)
+                while (!lock.hasQueuedThreads() && System.nanoTime() < deadline) Thread.sleep(1)
+                assertTrue(lock.hasQueuedThreads())
+            }
+            assertEquals(next.size, wire.write(next, next.size))
+            peer.expect(*first)
+            peer.expect(4, 4)
+            peer.expect(*next)
         }
     }
 

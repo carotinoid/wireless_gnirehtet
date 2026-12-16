@@ -37,6 +37,23 @@ class CodedDiagnosticsTest {
         assertFalse(safe.json().toString().contains("private name"))
     }
 
+    @Test fun ackSavingsAreOptionalAndShownOnlyForBluetoothProviders() {
+        val text = LogText(app)
+        val legacy = active.copy(traffic = TrafficSample())
+        assertFalse(legacy.json().getJSONObject("traffic").has("ackSavedBytes"))
+        assertNull(Snapshot.read(legacy.json()).traffic?.ackSavedBytes)
+        for (method in listOf(Transport.CLASSIC, Transport.CODED, Transport.AWARE)) {
+            for (saved in listOf(0L, 5_000_000_004L)) {
+                val row = legacy.copy(transport = method, traffic = TrafficSample(ackSavedBytes = saved))
+                val label = app.getString(R.string.diag_ack_savings, saved)
+                assertEquals(row, Snapshot.read(JSONObject(row.json().toString())))
+                assertEquals(method.isBluetooth, text.readings(row, host = true, live = true).contains(label))
+                assertEquals(method.isBluetooth, text.readings(row, host = true).contains(label))
+                assertFalse(text.readings(row, host = false).contains(label))
+            }
+        }
+    }
+
     @Test fun tuningAndFallbackAreAdvisoryAndExportInTheSelectedLanguage() {
         val log = ConnectionLog(app)
         log.record(false, false, LogEvent.CODED_TUNING, snapshot = active)

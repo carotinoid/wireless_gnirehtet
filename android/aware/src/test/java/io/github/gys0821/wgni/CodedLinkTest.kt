@@ -37,9 +37,14 @@ class CodedLinkTest {
         var reads = 0
         var mtu = 0
         var rssiReads = 0
+        var skipRssi = false
+        var unsupported = false
+        val options = mutableListOf<Int>()
         var reject = false
         val priorities = mutableListOf<Int>()
         @Implementation fun setPreferredPhy(tx: Int, rx: Int, option: Int) {
+            options.add(option)
+            if (unsupported) throw UnsupportedOperationException()
             if (reject) throw SecurityException()
             requested = listOf(tx, rx, option)
         }
@@ -51,7 +56,7 @@ class CodedLinkTest {
             priorities.add(connectionPriority)
             return !reject
         }
-        @Implementation fun readRemoteRssi(): Boolean { rssiReads++; return true }
+        @Implementation fun readRemoteRssi(): Boolean { rssiReads++; return !skipRssi }
         @Implementation fun readPhy() { reads++ }
     }
 
@@ -103,7 +108,7 @@ class CodedLinkTest {
         assertThrows(IllegalArgumentException::class.java) { CodedDiscovery.data(service, 0x100) }
     }
 
-    private fun withGatt(rssi: Int = -70, block: (BluetoothGatt, Radio) -> Unit) {
+    private fun withGatt(rssi: Int = -70, unsupported: Boolean = false, block: (BluetoothGatt, Radio) -> Unit) {
         shadowOf(app).grantPermissions(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
         val scanner = shadowOf(requireNotNull(adapter.bluetoothLeScanner))
@@ -128,10 +133,11 @@ class CodedLinkTest {
             assertEquals(1, progress)
             val gatt = shadowOf(device).bluetoothGatts.last()
             val radio = shadowOf(gatt) as Radio
+            radio.unsupported = unsupported
             val callback = radio.gattCallback
             callback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
             val option = if (rssi in -75..-1) PHY_OPTION_S2 else PHY_OPTION_S8
-            assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, option), radio.requested)
+            if (!unsupported) assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, option), radio.requested)
             assertEquals(0, radio.mtu)
             block(gatt, radio)
             link.close()
@@ -229,6 +235,68 @@ class CodedLinkTest {
             assertEquals(2, radio.rssiReads)
             assertTrue(current.stats.failed)
             assertTrue(channels.single().isConnected)
+            channels.single().close()
+        }
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun unsupportedPreferenceStillRequiresCodedReadbackAndCanAdviseTheProvider() {
+        withGatt(unsupported = true) { gatt, radio ->
+            assertEquals(listOf(PHY_OPTION_S2, PHY_OPTION_S8), radio.options)
+            assertTrue(failures.isEmpty())
+            assertTrue(channels.isEmpty())
+            loop.idleFor(Duration.ofSeconds(2))
+            assertEquals(1, radio.reads)
+            radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+            waitForChannel()
+            val events = mutableListOf<LogEvent>()
+            val hints = mutableListOf<Int>()
+            current.activate(true, { hints.add(it) }, { events.add(it) })
+            assertEquals(listOf(8), hints)
+            assertEquals(listOf(LogEvent.CODED_FALLBACK), events)
+            assertNull(current.stats.coding)
+            assertTrue(channels.single().isConnected)
+            channels.single().close()
+        }
+        channels.clear()
+        withGatt(-95, unsupported = true) { gatt, radio ->
+            assertEquals(listOf(PHY_OPTION_S8), radio.options)
+            assertTrue(failures.isEmpty())
+            radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_1M, 0)
+            assertEquals(listOf(Fault.BT_PHY), failures)
+            assertTrue(channels.isEmpty())
+        }
+    }
+
+    @Test fun repeatedRssiFailuresBackOffButTrafficPriorityStillResponds() {
+        withGatt { gatt, radio ->
+            val cb = radio.gattCallback
+            cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+            waitForChannel()
+            cb.onMtuChanged(gatt, 247, 0)
+            current.activate(false, { false }, {})
+            fun tick(seconds: Long, bytes: Long) {
+                loop.idleFor(Duration.ofSeconds(seconds))
+                current.tune(android.os.SystemClock.elapsedRealtime(), TrafficSample(received = bytes))
+            }
+            radio.skipRssi = true
+            tick(0, 0)
+            tick(5, 0)
+            radio.skipRssi = false
+            tick(5, 5000)
+            assertEquals(2, radio.rssiReads)
+            assertEquals(true, current.stats.high)
+            tick(5, 5000)
+            assertEquals(3, radio.rssiReads)
+            cb.onReadRemoteRssi(gatt, 127, BluetoothGatt.GATT_FAILURE)
+            repeat(3) { tick(5, 5000) }
+            assertEquals(3, radio.rssiReads)
+            assertEquals(false, current.stats.high)
+            tick(5, 5000)
+            cb.onReadRemoteRssi(gatt, -68, 0)
+            tick(5, 5000)
+            assertEquals(5, radio.rssiReads)
+            assertEquals(-68, current.stats.rssi)
             channels.single().close()
         }
         assertTrue(failures.isEmpty())

@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CodedPolicyTest {
+    @Test fun onlyTwoRecentWeakReadingsCanBridgeAMissingSample() {
+        fun result(vararg samples: Int?): Int {
+            val policy = CodedPolicy(-60)
+            samples.forEachIndexed { i, rssi -> policy.update(i * 5_000L, rssi, TrafficSample()) }
+            return policy.coding
+        }
+        assertEquals(2, result(-90, null))
+        assertEquals(2, result(-90, null, null, -90))
+        assertEquals(2, result(-90, -84, -90))
+        assertEquals(8, result(-90, null, -90))
+        assertEquals(8, result(-90, 127, -88))
+    }
+
     @Test fun discoveryFavorsRangeUnlessSignalIsStrong() {
         for (rssi in listOf(null, 127, 0, -128, -76, -84, -85, -110)) {
             val policy = CodedPolicy(rssi)

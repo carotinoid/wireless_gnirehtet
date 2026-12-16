@@ -31,7 +31,6 @@ internal class ClassicLink(
     private var fast = false
     private var helper: ClassicBeacon? = null
     private var reverseId: UUID? = null
-    private var scans: ScanWindow? = null
     private var inquiry: ClassicInquiry? = null
     private var saved = ClassicStats()
     private var signals = ClassicStats(host = host)
@@ -57,10 +56,9 @@ internal class ClassicLink(
 
     fun assist(code: String, fixed: Boolean, budget: ScanWindow? = null) {
         if (started || closed || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return
-        scans = budget
         reverseId = BluetoothProtocol.reverseId(code, fixed)
         helper = ClassicBeacon(context, main, host, BluetoothProtocol.beaconId(code, fixed),
-            ::beaconFound, ::beaconStatus)
+            ::beaconFound, ::beaconStatus, if (host) null else budget)
     }
 
     fun setStandby(value: Boolean) {
@@ -94,8 +92,7 @@ internal class ClassicLink(
     }
 
     private fun startReceiver() {
-        val now = SystemClock.elapsedRealtime()
-        if (!signals.bleScanning) helper?.start(scan = (scans?.delay(now, helper = true) ?: 0L) == 0L)
+        helper?.start()
         search()
         // Allow the forward inquiry to finish first. No prompt is launched
         // from this service, including when running on a standby path.
@@ -105,10 +102,7 @@ internal class ClassicLink(
     private fun beaconStatus(event: String) {
         if (closed) return
         when (event) {
-            "scanning" -> {
-                signals = signals.copy(bleScanning = true)
-                scans?.started(SystemClock.elapsedRealtime())
-            }
+            "scanning" -> signals = signals.copy(bleScanning = true)
             "advertising" -> {
                 signals = signals.copy(bleAdvertising = true)
                 if (!host && reverseListener != null && outgoing == null) {

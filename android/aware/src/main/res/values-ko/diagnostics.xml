@@ -48,6 +48,7 @@
     <string name="diag_on">켜짐</string>
     <string name="diag_off">꺼짐</string>
     <string name="diag_traffic">상대 기기로 송신 %1$s  ·  수신 %2$s</string>
+    <string name="diag_ack_savings">TCP ACK 묶음 전송으로 %1$d바이트 절약</string>
     <string name="diag_drops">VPN 폐기 %1$d건  ·  필터링 %2$d건</string>
     <string name="diag_filtered">필터링된 패킷 · %1$d건</string>
     <string name="diag_heartbeat">PING 전송 %1$d회  ·  PONG 수신 %2$d회</string>

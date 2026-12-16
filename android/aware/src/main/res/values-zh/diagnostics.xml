@@ -48,6 +48,7 @@
     <string name="diag_on">开启</string>
     <string name="diag_off">关闭</string>
     <string name="diag_traffic">发往对端 %1$s  ·  收到 %2$s</string>
+    <string name="diag_ack_savings">批量发送 TCP ACK 节省了 %1$d 字节</string>
     <string name="diag_drops">VPN 丢包 %1$d  ·  已过滤 %2$d</string>
     <string name="diag_filtered">已过滤的数据包 · %1$d</string>
     <string name="diag_heartbeat">已发 PING %1$d  ·  收到 PONG %2$d</string>

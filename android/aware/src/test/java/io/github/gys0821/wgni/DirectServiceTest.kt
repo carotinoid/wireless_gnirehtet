@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.ParcelUuid
 import java.io.Closeable
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import javax.crypto.KeyGenerator
 import org.junit.After
 import org.junit.Assert.*
@@ -80,9 +81,11 @@ class DirectServiceTest {
     }
 
     private fun PeerStream.control(): Int {
-        val raw = shadowOf(socket as BluetoothSocket)
-        await { raw.outputStreamSink.available() > 0 }
-        return input.readUnsignedByte()
+        // READY and the first coding hint may arrive in a single socket
+        // read. Wait for the decrypted byte while pumping Android callbacks.
+        val next = CompletableFuture.supplyAsync { input.readUnsignedByte() }
+        await { next.isDone }
+        return next.get()
     }
 
     private fun handshake(socket: BluetoothSocket, method: Transport, key: String, fixed: Boolean): PeerStream {

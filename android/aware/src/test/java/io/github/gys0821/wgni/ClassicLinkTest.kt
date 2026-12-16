@@ -7,9 +7,11 @@ import android.bluetooth.BluetoothClass
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import java.time.Duration
 import java.util.UUID
 import org.junit.After
@@ -317,6 +319,23 @@ class ClassicLinkTest {
         }
         assertTrue(adapter.isDiscovering)
         adapter.cancelDiscovery()
+    }
+
+    @Test fun forwardSuccessDuringCooldownCancelsTheDeferredHintScan() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true)
+        val budget = ScanWindow()
+        budget.started(SystemClock.elapsedRealtime())
+        link.assist(code, false, budget)
+        link.start(null)
+        assertTrue(adapter.isDiscovering)
+        found(provider)
+        finishInquiry()
+        uuids(provider, service)
+        awaitSocket()
+        loop.idleFor(Duration.ofSeconds(7))
+        assertFalse(link.stats.bleScanning)
+        assertTrue(shadowOf(requireNotNull(adapter.bluetoothLeScanner)).activeScans.isEmpty())
+        assertEquals(0L, budget.delay(SystemClock.elapsedRealtime(), helper = true))
     }
 
     @Test fun knownProviderInSameSessionDoesNotNeedToBecomeDiscoverableAgain() {

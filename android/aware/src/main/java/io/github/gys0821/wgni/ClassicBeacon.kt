@@ -26,7 +26,8 @@ internal class ClassicBeacon(
     private val host: Boolean,
     service: UUID,
     private val found: (BluetoothDevice?) -> Unit,
-    private val status: (String) -> Unit
+    private val status: (String) -> Unit,
+    private val budget: ScanWindow? = null
 ) : Closeable {
     private fun id(service: UUID, provider: Boolean) = ParcelUuid(BluetoothProtocol.serviceId(
         Transport.CLASSIC, "WGNI/beacon/${if (provider) "provider" else "reverse"}/$service", false))
@@ -138,7 +139,16 @@ internal class ClassicBeacon(
         }
     }
 
+    private val retryScan = Runnable { if (!closed) startScan() }
+
     private fun startScan() {
+        // Another LE search may use a slot during the wait. Only defer the
+        // hint scan, so B can still advertise a reverse listener immediately.
+        val wait = budget?.delay(SystemClock.elapsedRealtime(), helper = true) ?: 0L
+        if (wait > 0) {
+            main.postDelayed(retryScan, wait)
+            return
+        }
         val radio = runCatching {
             val allowed = if (Build.VERSION.SDK_INT >= 31) allowed(BLUETOOTH_SCAN) else
                 allowed(ACCESS_FINE_LOCATION) && context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
@@ -149,6 +159,8 @@ internal class ClassicBeacon(
             .setScanMode(if (applied) ScanSettings.SCAN_MODE_LOW_LATENCY else ScanSettings.SCAN_MODE_LOW_POWER).build()
         val callback = Search(radio)
         scan = callback
+        // Reserve on the main thread before another helper can start.
+        budget?.started(SystemClock.elapsedRealtime())
         // Registration can block. Stop on the same executor even on cancellation.
         scans.execute {
             try {
@@ -207,6 +219,7 @@ internal class ClassicBeacon(
         if (closed) return
         closed = true
         main.removeCallbacks(change)
+        main.removeCallbacks(retryScan)
         ad?.stop()
         scan?.stop()
         scans.shutdown()

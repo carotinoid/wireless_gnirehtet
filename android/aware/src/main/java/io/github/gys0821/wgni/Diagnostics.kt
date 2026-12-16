@@ -219,7 +219,8 @@ internal data class Snapshot(
                 .put("filtered", it.filtered).put("dropped", it.dropped)
                 .put("peerAgeMs", it.peerAgeMs).put("dataAgeMs", it.dataAgeMs)
                 .put("pings", it.pings).put("pongs", it.pongs)
-                .put("tcpAttempts", it.tcpAttempts).put("writeMs", it.writeMs))
+                .put("tcpAttempts", it.tcpAttempts).put("writeMs", it.writeMs)
+                .put("ackSavedBytes", it.ackSavedBytes))
         }
         dns?.let {
             put("dns", JSONObject().put("pending", it.pending).put("slow", it.slow)
@@ -252,7 +253,8 @@ internal data class Snapshot(
                         filtered = it.getLong("filtered"), dropped = it.getLong("dropped"),
                         peerAgeMs = it.millis("peerAgeMs"), dataAgeMs = it.millis("dataAgeMs"),
                         pings = it.getInt("pings"), pongs = it.getInt("pongs"),
-                        tcpAttempts = it.getInt("tcpAttempts"), writeMs = it.getLong("writeMs")
+                        tcpAttempts = it.getInt("tcpAttempts"), writeMs = it.getLong("writeMs"),
+                        ackSavedBytes = it.optLong("ackSavedBytes", -1L).takeIf { bytes -> bytes >= 0 }
                     )
                 },
                 dns = optJSONObject("dns")?.let {

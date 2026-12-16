@@ -48,6 +48,7 @@
     <string name="diag_on">on</string>
     <string name="diag_off">off</string>
     <string name="diag_traffic">To peer %1$s  ·  From peer %2$s</string>
+    <string name="diag_ack_savings">Bytes saved by TCP ACK batching · %1$d</string>
     <string name="diag_drops">VPN drops %1$d  ·  Filtered %2$d</string>
     <string name="diag_filtered">Filtered packets · %1$d</string>
     <string name="diag_heartbeat">PING sent %1$d  ·  PONG received %2$d</string>

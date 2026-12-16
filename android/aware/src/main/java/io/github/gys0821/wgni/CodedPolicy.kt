@@ -76,16 +76,19 @@ internal class CodedPolicy(initialRssi: Int?) {
         blockedSince = if (blocked) blockedSince ?: now else null
         val stalled = silent || blockedSince?.let { now - it >= POLL_MS } == true
 
-        weakSince = if (weak(rssi)) weakSince ?: now else null
+        // One missed read between two fresh weak samples should not hide a
+        // decline. A missing sample alone never counts as evidence of loss.
+        val missing = rssi == null || rssi !in -127..-1
+        if (weakSince?.let { now - it > 2 * POLL_MS } == true) weakSince = null
+        if (!missing) weakSince = if (weak(rssi)) weakSince ?: now else null
         val healthy = !blocked && !silent && age < 30_000
         strongSince = if (strong(rssi) && healthy) strongSince ?: now else null
         // Missing or intermittent RSSI can still allow an S2 trial after
         // sustained progress. A fresh reading below the strong threshold vetoes it.
-        val missing = rssi == null || rssi !in -127..-1
         progressSince = if (busy && healthy && (missing || strong(rssi))) progressSince ?: (now - interval) else null
 
         if (coding == 2) {
-            if (stalled || weakSince?.let { now - it >= POLL_MS } == true) {
+            if (stalled || (weak(rssi) && weakSince?.let { now - it >= POLL_MS } == true)) {
                 coding = 8
                 reason = if (stalled) CodingReason.STALL else CodingReason.WEAK
             }

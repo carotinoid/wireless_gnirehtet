@@ -9,6 +9,7 @@ import android.bluetooth.le.*
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
@@ -71,8 +72,8 @@ class ClassicBeaconTest {
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
     }
 
-    private fun beacon(host: Boolean, id: UUID = service) =
-        ClassicBeacon(app, main, host, id, { found.add(it) }, { events.add(it) }).also { beacons.add(it) }
+    private fun beacon(host: Boolean, id: UUID = service, budget: ScanWindow? = null) =
+        ClassicBeacon(app, main, host, id, { found.add(it) }, { events.add(it) }, budget).also { beacons.add(it) }
 
     private fun executor(beacon: ClassicBeacon) = getField<ExecutorService>(beacon, "scans")
 
@@ -172,6 +173,30 @@ class ClassicBeaconTest {
         loop.idleFor(Duration.ofSeconds(5))
         receiver.onScanResult(1, seen(device, id))
         assertEquals(4, found.size)
+    }
+
+    @Test fun receiverRechecksScanBudgetWithoutDelayingOrRestartingReverseAdvertising() {
+        val budget = ScanWindow()
+        budget.started(SystemClock.elapsedRealtime())
+        val b = beacon(false, budget = budget)
+        b.start()
+        b.reverseReady()
+        radio.callback.onStartSuccess(radio.settings)
+        loop.idleFor(Duration.ofSeconds(4))
+        budget.started(SystemClock.elapsedRealtime()) // Coded search during the initial cooldown
+        b.start()
+        loop.idleFor(Duration.ofMillis(6_499))
+        executor(b).submit {}.get(3, SECONDS)
+        assertTrue(scanner.activeScans.isEmpty())
+        assertEquals(listOf("advertising"), events)
+        loop.idleFor(Duration.ofMillis(1))
+        val callback = scan(b)
+        assertTrue(budget.delay(SystemClock.elapsedRealtime(), helper = true) > 0)
+        loop.idleFor(Duration.ofSeconds(31))
+        assertSame(callback, scan(b))
+        assertEquals(listOf("advertising", "scanning"), events)
+        assertEquals(1, radio.starts)
+        assertEquals(0, radio.stops)
     }
 
     @Test fun reverseWorksWithoutScanAndReportsOneFailurePerUnavailableWindow() {

@@ -51,6 +51,15 @@
 
 블루투스 두 방식 모두 사전 페어링 없이 시험할 수 있습니다. Android에서 공개를 허용한 기기는 최대 5분간 주변 기기에 표시됩니다. 공개 시간이 끝나도 기존 연결은 유지됩니다. 공유를 시작할 때 A에서 공개를 거절하면 자동 모드는 클래식을 제외하고 대기합니다. 클래식 단독 모드는 공유를 시작하지 않습니다. B에서 공개를 거절하면 정방향 탐색을 계속합니다.
 
+## 블루투스 두 방식의 전송 효율과 응답성 비교
+
+1. 같은 위치에서 같은 서버와 파일을 사용해 클래식과 장거리 LE를 각각 시험합니다. 이전 빌드(`2bf4fce`)와 비교할 때는 양쪽 APK를 함께 바꾸고, 방식마다 다운로드와 업로드를 각각 3회 이상 측정합니다. 전송 시간의 중앙값, 파일 해시, 연결이 끊긴 횟수를 기록합니다.
+2. B에서 TCP로 파일을 올리는 동안 A의 **로그 → 진단**에서 **TCP ACK 묶음 전송**으로 절약한 바이트 수를 확인합니다. 연결이 끝나면 **로그 → 기록**의 해당 연결 상세 정보에서도 확인할 수 있습니다. A가 이미 받은 확인 패킷 여러 개를 묶었을 때만 값이 증가합니다. 장거리 LE에서는 새로 읽은 데이터의 첫 패킷이 ACK인 경우 이를 먼저 따로 보냅니다. 0바이트도 정상이며 이전 빌드의 기록에는 이 항목이 없습니다.
+3. 큰 파일을 전송하면서 B에서 작은 HTTPS 페이지를 열어 첫 응답 시간과 DNS 지연을 비교합니다. 이어서 **통신 방식 전환**을 누르고 변경이 끝나기 전에 취소해 기존 연결을 확인합니다. 다시 전환한 뒤에도 VPN과 타이머가 유지되고 새 요청이 성공하는지 봅니다.
+4. 클래식과 장거리 LE 사이의 전환을 짧은 간격으로 반복합니다. Android의 스캔 제한이 걸리면 B는 제한이 풀릴 때 BLE 보조 검색을 다시 시도합니다. 대기 중 연결이나 취소가 완료되면 예약된 검색이 시작되지 않아야 합니다.
+
+절약량은 블루투스 암호화에 쓰는 길이 정보와 인증 태그의 감소분입니다. 모든 TCP 확인 패킷은 순서대로 전달됩니다. 앱의 송수신량은 기존과 같이 IP 패킷 전체를 집계합니다.
+
 ## 장거리 LE 다운로드와 업로드 비교
 
 장거리 모드에서 B는 처음 감지한 신호가 강하면 속도에 유리한 S=2를, 약하거나 강도를 알 수 없으면 거리에 유리한 S=8을 요청합니다. 연결 후에는 약 5초마다 최근 신호 세기(RSSI), 송수신량과 전송 지연을 살펴 요청을 조절합니다. 양쪽 앱이 지원하면 B가 암호화된 연결로 A에도 같은 코딩을 요청합니다. **Android에서 확인할 수 있는 값은 양방향 LE Coded PHY입니다.** 표시된 S=2와 S=8은 요청값이며 실제 적용 여부는 확인할 수 없습니다. 코딩을 조절해도 통신 방식은 장거리 LE로 유지됩니다.
@@ -81,3 +90,4 @@
 6. With Auto on A, disable only the active radio. During the 90-second recovery period, use B to select a working alternate. Repeat while disabling the original path during discovery. Check the standby state, new traffic and unchanged VPN on B. A failed 45-second search should leave a healthy primary link available.
 7. Cancel a switch during discovery and authentication. Verify that the original VPN, DNS and timer survive. Repeat after losing the original link and check that recovery resumes on the original method. Review Classic visibility, SDP counts and helper outcomes on both devices.
 8. [Compare Long Range downloads and uploads](aware-test.md#11-compare-le-long-range-downloads-and-uploads) with A offering only Long Range and again with Auto. Change the distance and compare signal strength, traffic and S=2 or S=8 requests. Android cannot report the actual coding scheme.
+9. During a TCP upload, check the ACK savings on A. A value of zero is normal when ACKs arrive individually. Open a small HTTPS page during a large transfer, cancel a method change and then complete a second change. Compare first-response times and verify file contents in separate uninterrupted runs.

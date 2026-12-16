@@ -156,6 +156,8 @@ class TransferSessionTest {
                                 }
                                 assertEquals(if (transport == null) 1 else 0, guest.sample().tcpAttempts)
                                 assertEquals(0, host.sample().tcpAttempts)
+                                assertEquals(if (transport == null) null else 0L, host.sample().ackSavedBytes)
+                                assertNull(guest.sample().ackSavedBytes)
                                 tun.send(udp.copyOf().apply { this[16] = 127 })
                                 tun.send(udp)
                                 tun.send(tcp)
@@ -207,7 +209,10 @@ class TransferSessionTest {
         // Run a full gnirehtet-sized packet through both real Transfer
         // instances. The following UDP packet must retain its boundary.
         val large = relayTcpPacket(16_384)
-        relay.getOutputStream().write(large + udp)
+        val ack = relayTcpPacket(40, flags = 0x10)
+        val burst = List(9) { ack }.reduce(ByteArray::plus)
+        relay.getOutputStream().write(burst + large + udp)
+        repeat(9) { assertArrayEquals(ack, tun.incoming.next()) }
         if (method == Transport.CODED) {
             var offset = 40
             repeat(12) {

@@ -98,6 +98,8 @@ At sharing start, A requests up to five minutes of visibility if needed. A regis
 2. **The searching phone checks services.** Service Discovery Protocol (SDP) requests are spaced at least 1.5 seconds apart, with up to four outstanding. A request times out after seven seconds. A later exact match for a device queried in the current attempt can still count. If SDP returns stale or incomplete data, a cached current service, a corroborated BLE hint or a previous service returned during a switch can justify trying the current RFCOMM UUID. The credential still has to pass authentication.
 3. **A can connect back.** When supported, A advertises a role-specific UUID using ordinary BLE 1M and scans for B’s reverse advertisement. B normally spends about 14 seconds searching first. If B is discoverable and can advertise, it opens a separate reverse RFCOMM listener and announces it over BLE. B pauses its forward search during the reverse window. A can then search for B for up to 24 seconds while keeping its own listener open. A remains the relay provider and B keeps the VPN in either direction. The first successful socket ends competing attempts.
 
+If another Bluetooth search has recently used a scan slot, B defers the optional BLE scan. It rechecks the shared scan budget when the wait ends. Classic inquiry and reverse advertising can proceed during the wait. Connecting or cancelling removes the pending scan.
+
 The BLE advertisements carry discovery hints. A scan result alone does not supply a Classic address. WGNI checks Android’s device type and bond information and, on Android 15 or later, the address type. BLE assistance can fail or be unavailable while ordinary Classic discovery still works. The [two-phone checklist](aware-test.md#10-test-classic-discovery-and-switching) covers initial connections, switching and empty search results.
 
 #### Reusing a Classic device
@@ -123,6 +125,10 @@ A advertises its service UUID and dynamic channel number (PSM) using connectable
 
 Each controller chooses the coding for its own transmitter. B requests its local setting and can send A the same preference over the encrypted connection. A tries to apply it to the connected peer through `BluetoothGattServer.setPreferredPhy()`. Android reports LE Coded for either setting and cannot confirm S=2 or S=8. This works with Long Range selected on both phones and when B selects it through Auto, including a switch from another method. Standby listeners and discovery probes skip periodic tuning. Standby advertising intervals affect discovery only.
 
+B keeps the two-way PHY check mandatory even when Android rejects a coding preference. A waits for its GATT server registration and the matching Android peer notification, which can arrive in either order. If the notification is missing after five seconds, A still tries the preference on the existing link. A late notification can retry the latest request. Tuning never opens a second connection.
+
+B accepts two weak readings five to ten seconds apart even if one intermediate reading is missing. A healthy reading resets this check. After repeated RSSI failures B waits 10, 20 and then 30 seconds before polling again. A valid reading restores the usual cadence. Traffic checks and priority changes continue during these waits.
+
 **Packet sizes.** B requests an ATT MTU of 247 bytes through GATT. Starting with Android 14, the stack requests 517 bytes for the first GATT MTU request on a connection and ignores subsequent requests. The negotiated value can be smaller. The ATT MTU does not directly set the data channel’s CoC MTU or Bluetooth link-layer Data Length Extension (DLE). User traffic runs over CoC.
 
 #### Authentication
@@ -130,6 +136,8 @@ Each controller chooses the coding for its own transmitter. B requests its local
 Both methods use Android socket APIs that allow unpaired devices. WGNI supplies authentication and encryption at the application layer. Each WGB2 greeting carries a 32-byte challenge. Classic uses 32 random bytes. Long Range peers that support coding hints use the six ASCII bytes `WGCOD1` followed by 26 fresh random bytes. Each peer verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. B sends coding hints only if both peers advertised support in the authenticated exchange.
 
 WGB2 uses HKDF-SHA256 to derive separate AES-256-GCM keys for each direction. An authenticated two-byte length and implicit per-direction sequence number protect each record. A failed proof, invalid record or tag ends the transfer. There is no fallback to the earlier paired protocol.
+
+Each direction reuses fixed buffers. One socket read can supply the length and ciphertext for several records. The receiver authenticates each record separately before delivering its contents. A sends the fields of its WG01, WG02 or WG03 greeting together, then waits for B's reply as before.
 
 Session IDs, relay IDs, IP packets, heartbeats and stop signals all run inside the encrypted stream. Nearby observers may see device identifiers, the service UUID, lengths and timing. A weak code can be guessed offline. The shared-code protocol has no forward secrecy. Use a new random one-time code when possible.
 
@@ -160,6 +168,10 @@ The diagram above follows a browser on B making an HTTPS connection over TCP por
 3. **A contacts the server.** The relay identifies each flow by protocol, source and destination addresses, and both ports. For a new TCP flow it opens a socket from A to the web server. It reuses that socket for subsequent data in the flow. UDP flows use UDP sockets. With HTTPS, TLS protects the data all the way from the browser to the web server.
 4. **B receives the response.** The relay builds IPv4 packets for B’s original flow. A sends them back to B, which writes them to TUN. Android delivers the response to the browser.
 
+**Bluetooth uploads and TCP acknowledgements.** When B uploads data, gnirehtet writes it to the destination socket and returns TCP acknowledgements (ACKs) to B. A can pack consecutive 40-byte ACKs already in its loopback read buffer into a single encrypted record. Classic limits a group to eight, Long Range to four. On Long Range, an ACK at the start of a fresh buffer goes first in its own record so B can authenticate it sooner. Both methods send a single ACK immediately if the next one is incomplete. It preserves every byte, including duplicate ACKs and window updates. Packets carrying data, UDP traffic, TCP options, fragments and control flags stay separate.
+
+Each extra ACK in a group saves one two-byte length and one 16-byte authentication tag. Eight ACKs use 338 bytes instead of 464 on the encrypted stream. This saving applies to those ACKs only. The effect on overall speed depends on how often they arrive together and how busy the Bluetooth link is. B still reads packets by IPv4 length and writes each separately to the VPN. This works with earlier WGB2 receivers.
+
 **Long Range downloads.** On A, the app can split oversized TCP data packets from gnirehtet into smaller TCP segments before sending them to B. It checks the headers and checksums first and only splits ordinary ACK or PSH+ACK data without options or fragmentation. Each resulting IPv4 packet fits within 1,500 bytes including headers. B can deliver the first part of a large response to TUN sooner, and peer controls can run between segments. The TCP byte stream stays intact. This step applies only to Long Range downloads over TCP. It requires no Termux changes. [Compare downloads and uploads](aware-test.md#11-compare-le-long-range-downloads-and-uploads) on the same two phones.
 
 **IPv6 and IPv4.** Wi-Fi Aware uses a TCP connection over IPv6 between the devices. Bluetooth uses its own sockets. In both cases the app traffic is IPv4 TCP or UDP. WGNI filters out packets with IPv4 options, fragments, ICMP, and loopback traffic. This is why `ping` is unsuitable as a connectivity test.
@@ -169,6 +181,8 @@ The diagram above follows a browser on B making an HTTPS connection over TCP por
 Since 0.4.2, WGNI enables TCP keepalive (`SO_KEEPALIVE`) on the socket between devices. With 0.4.2 or later on both devices, either side queues a `PING` after **20 seconds without receiving anything**. The peer replies with a `PONG`. Ordinary packets and heartbeat signals from the peer both reset the idle timer. After three consecutive 10-second waits without receiving anything, WGNI reports a `HEARTBEAT` failure. If Android reports a lost data path first, WGNI acts immediately.
 
 The timeout normally occurs about 50 seconds after the last incoming packet. A blocked local write can prevent queued checks from going out. The diagnostics count completed `PING` writes and received `PONG` signals for this connection, so a timeout can occur with fewer than three writes. If power saving delays a check, WGNI counts only one interval. If Android ends only discovery, WGNI keeps using the established data path and socket while they remain healthy.
+
+The data and control writers take turns in queue order. A waiting control can run after the current packet or small ACK group finishes, including during a sustained download. A blocked socket still has to return or close.
 
 WGNI inserts heartbeat, switch, coding and stop signals only between IPv4 packets on the encrypted peer stream between A and B. The receiving app consumes these signals locally. They never reach B’s VPN, the Termux relay, DNS resolvers or internet servers. Legacy sessions without control support skip these signals and B’s automatic recovery.
 
@@ -228,6 +242,7 @@ Open [Log → History](../README.md#connection-log) and tap a warning, failure o
 | A’s default network | A can pause when Android switches to Wi-Fi or a VPN, loses the default route or stops validating mobile internet. A brief change can appear even if the route recovered before the app had to pause. |
 | Peer response and data ages | Time since the latest incoming frame includes heartbeat activity. Data age uses ordinary packets only. A peer warning can appear after 30 seconds of silence. |
 | Send and receive totals | A blocked write can trigger a warning after 10 seconds on LE Coded or five seconds on Wi-Fi Aware and Classic. On B, continued sending with no incoming data for about 15 seconds can also trigger a warning. Some apps send one-way traffic by design. |
+| TCP ACK batching on A | Bytes saved on the encrypted Bluetooth stream during this transfer. The IP totals above still include all ACKs. Zero is normal if they arrive individually. |
 | Filtered packets and VPN drops | Filtering covers packets outside WGNI’s forwarding rules. A VPN queue drop means B could not enqueue a returning packet in TUN. Neither count measures radio packet loss. |
 | DNS | Pending queries, slow queries, resolver errors and the latest matched response time help distinguish a DNS delay from a stalled peer. |
 | Screen, battery saver and device idle | Compare these states across interruptions. A screen-off event alone cannot establish that Android suspended the app. |
@@ -259,6 +274,7 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 | [ClassicMemory.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicMemory.kt) | Encrypted, expiring address hint on B in fixed mode |
 | [BluetoothConnector.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
 | [CodedPolicy.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedPolicy.kt) · [CodedProviderPhy.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedProviderPhy.kt) | B’s adaptive coding and priority requests and A’s transmitter preference |
+| [BluetoothRelay.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothRelay.kt) | Bounded read-ahead and groups of complete TCP acknowledgements on A |
 | [CodedTcp.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedTcp.kt) | TCP segmentation for Long Range downloads |
 | [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID, mutual authentication and encrypted records |
 | [LinkService.kt](../android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | Standby, retries, VPN setup and cleanup |

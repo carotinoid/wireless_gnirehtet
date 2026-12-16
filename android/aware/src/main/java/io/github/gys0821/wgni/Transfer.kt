@@ -9,6 +9,7 @@ import java.net.Inet6Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
@@ -67,7 +68,8 @@ internal data class TrafficSample(
     val pings: Int = 0,
     val pongs: Int = 0,
     val tcpAttempts: Int = 0,
-    val writeMs: Long = 0
+    val writeMs: Long = 0,
+    val ackSavedBytes: Long? = null
 )
 
 internal class Transfer(
@@ -125,6 +127,7 @@ internal class Transfer(
     @Volatile private var tcpAttempts = 0
     @Volatile private var lastData = Long.MIN_VALUE
     @Volatile private var writingSince = Long.MIN_VALUE
+    @Volatile private var ackSavedBytes = -1L
     private var nextDropNotice = Long.MIN_VALUE
     private fun nowMs() = System.nanoTime() / 1_000_000L
 
@@ -134,7 +137,8 @@ internal class Transfer(
         fun age(start: Long) = if (start == Long.MIN_VALUE) null else (now - start).coerceAtLeast(0)
         return TrafficSample(
             sent, received, filtered, dropped, peer?.lastResponseMs(), age(lastData),
-            peer?.pings ?: 0, peer?.pongs ?: 0, tcpAttempts, age(writingSince) ?: 0L
+            peer?.pings ?: 0, peer?.pongs ?: 0, tcpAttempts, age(writingSince) ?: 0L,
+            ackSavedBytes.takeIf { it >= 0 }
         )
     }
 
@@ -227,13 +231,19 @@ internal class Transfer(
         return PeerStream(socket)
     }
 
-    private fun PeerStream.write(packet: ByteArray, size: Int) {
+    private fun PeerStream.write(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
         writingSince = nowMs()
         try {
             val peer = wire
-            if (peer == null) output.write(packet, 0, size)
-            else if (!peer.write(packet, size)) return
-            sent += size
+            if (peer == null) {
+                output.write(packet, 0, size)
+                sent += size
+            } else {
+                val bytes = peer.write(packet, size, relay)
+                // Only a completed batch of equal-sized ACKs can exceed size.
+                if (bytes > size) ackSavedBytes += (bytes / size - 1) * BluetoothProtocol.RECORD_OVERHEAD
+                sent += bytes
+            }
         } finally {
             writingSince = Long.MIN_VALUE
         }
@@ -329,25 +339,29 @@ internal class Transfer(
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
-            if (host) serve(encrypted, relayPort, transport == Transport.CODED) else receive(encrypted)
+            if (host) serve(encrypted, relayPort, transport) else receive(encrypted)
         }
     }
 
-    private fun Io.serve(peer: PeerStream, relayPort: Int, codedDownlink: Boolean = false) {
+    private fun Io.serve(peer: PeerStream, relayPort: Int, bluetooth: Transport? = null) {
         if (probeTarget != null) throw IOException("Receiver probe on provider")
         if (!enhanced && standby != null) throw IOException("Standby requires an enhanced link")
         if (enhanced) {
             step = Fault.SEND_ID
             val mask = WireMethods.mask(offers)
             if (standby != null && mask == 0) throw IOException("Missing standby methods")
-            peer.output.writeInt(when {
+            // One flight, one authenticated record. The peer still consumes
+            // identical WG01/02/03 fields before sending its ACK or probe.
+            val hello = ByteBuffer.allocate(13 + StandbySession.SIZE)
+            hello.putInt(when {
                 standby != null -> WINDOW_STANDBY
                 mask != 0 -> WINDOW_OFFERS
                 else -> WINDOW_HELLO
             })
-            peer.output.writeLong(requireNotNull(window))
-            if (mask != 0) peer.output.writeByte(mask)
-            standby?.let { peer.output.write(it.bytes()) }
+            hello.putLong(requireNotNull(window))
+            if (mask != 0) hello.put(mask.toByte())
+            standby?.let { hello.put(it.bytes()) }
+            peer.output.write(hello.array(), 0, hello.position())
             step = Fault.PEER_READ
             peer.readTimeout(8000)
             when (peer.input.readUnsignedByte()) {
@@ -381,8 +395,8 @@ internal class Transfer(
         relay.tcpNoDelay = true
         step = Fault.RELAY_ID
         relay.soTimeout = 5000
-        val incoming = DataInputStream(relay.getInputStream())
-        val id = incoming.readInt()
+        val source = relay.getInputStream()
+        val id = DataInputStream(source).readInt()
         relay.soTimeout = 0
         step = Fault.SEND_ID
         peer.output.writeInt(id)
@@ -394,8 +408,11 @@ internal class Transfer(
             peer.readTimeout(0)
         }
         startWire(peer, true, offers, standby != null)
+        if (bluetooth != null) ackSavedBytes = 0L
         activate()
         runIo(Fault.RELAY_READ) {
+            val cache = bluetooth?.let { BluetoothRelay(source, it) }
+            val incoming = DataInputStream(cache ?: source)
             val buf = ByteArray(65535)
             while (!ended) {
                 step = Fault.RELAY_READ
@@ -404,12 +421,12 @@ internal class Transfer(
                 // gnirehtet can emit 16 KiB IP frames. On Coded, let B
                 // deliver each smaller TCP segment to TUN as it arrives and
                 // release the shared writer between authenticated frames.
-                if (codedDownlink && n > CodedTcp.MTU) {
+                if (bluetooth == Transport.CODED && n > CodedTcp.MTU) {
                     val count = CodedTcp.forward(buf, n) { segment, size ->
                         if (!ended) peer.write(segment, size)
                     }
                     if (count > 1 && !ended) splitPackets++
-                } else peer.write(buf, n)
+                } else peer.write(buf, n, cache)
             }
         }
         step = Fault.PEER_READ

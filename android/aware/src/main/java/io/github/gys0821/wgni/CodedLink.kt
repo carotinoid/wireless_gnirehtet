@@ -172,6 +172,8 @@ internal class CodedLink(
     private var lastRssiAt = 0L
     private var pendingRssi: Int? = null
     private var readingRssi = false
+    private var nextRssi = 0L
+    private var rssiFailures = 0
     private var waitingMtu = false
     var stats = CodedStats()
         private set
@@ -216,9 +218,10 @@ internal class CodedLink(
         active = true
         event = log
         stats = stats.copy(coordinated = coordinated)
+        if (stats.failed) log(LogEvent.CODED_FALLBACK)
         if (coordinated && !host && confirmed) {
             hint = send
-            stats.coding?.let { if (!send(it)) limited() }
+            policy?.coding?.let { if (!send(it)) limited() }
         }
     }
 
@@ -264,7 +267,18 @@ internal class CodedLink(
         }
     }
 
-    private val rssiTimeout = Runnable { readingRssi = false }
+    // A single missed sample can recover at the next check. Back off repeated
+    // failures without slowing traffic checks or the return to balanced priority.
+    private fun missedRssi() {
+        readingRssi = false
+        rssiFailures = minOf(4, rssiFailures + 1)
+        if (rssiFailures >= 2) {
+            val delay = (rssiFailures - 1) * 10_000L
+            nextRssi = SystemClock.elapsedRealtime() + delay
+        }
+    }
+
+    private val rssiTimeout = Runnable { missedRssi() }
 
     fun tune(now: Long, traffic: TrafficSample) {
         val link = gatt ?: return
@@ -287,7 +301,7 @@ internal class CodedLink(
                 limited()
             }
         }
-        val high = selection.high
+        val high = selection.high && stats.coding == 2
         if ((stats.high ?: false) != high && now >= nextPriority) {
             val priority = if (high) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED
             if (runCatching { link.requestConnectionPriority(priority) }.getOrDefault(false)) {
@@ -297,12 +311,12 @@ internal class CodedLink(
                 nextPriority = now + 30_000
             }
         }
-        if (!waitingMtu && !readingRssi) {
+        if (!waitingMtu && !readingRssi && now >= nextRssi) {
             readingRssi = true
             main.postDelayed(rssiTimeout, 4_000)
             if (!runCatching { link.readRemoteRssi() }.getOrDefault(false)) {
-                readingRssi = false
                 main.removeCallbacks(rssiTimeout)
+                missedRssi()
             }
         }
     }
@@ -372,15 +386,20 @@ internal class CodedLink(
                 // reports an update when already using LE Coded.
                 main.postDelayed(phyTimeout, 10_000)
                 main.postDelayed(readPhy, 2000)
-                val selection = checkNotNull(policy)
-                try {
+                // A stack may support Coded but reject the optional coding
+                // preference. Still require the scheduled two-way PHY read.
+                fun tryPreference(selection: CodedPolicy): Boolean = try {
                     prefer(link, selection)
-                } catch (e: RuntimeException) {
-                    if (selection.coding == 8) throw e
+                    true
+                } catch (e: SecurityException) {
+                    throw e
+                } catch (_: RuntimeException) {
                     limited()
-                    val conservative = CodedPolicy(null)
-                    policy = conservative
-                    prefer(link, conservative)
+                    false
+                }
+                val selection = checkNotNull(policy)
+                if (!tryPreference(selection) && selection.coding == 2) {
+                    policy = CodedPolicy(null).also { tryPreference(it) }
                 }
             }
         }
@@ -398,10 +417,11 @@ internal class CodedLink(
             readingRssi = false
             main.removeCallbacks(rssiTimeout)
             if (status == BluetoothGatt.GATT_SUCCESS && rssi in -127..-1) {
+                rssiFailures = 0
                 pendingRssi = rssi
                 lastRssiAt = SystemClock.elapsedRealtime()
                 stats = stats.copy(rssi = rssi)
-            }
+            } else missedRssi()
         }
 
         override fun onPhyUpdate(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {

@@ -303,6 +303,9 @@ internal class LogText(private val context: Context) {
             add("")
             add(text(R.string.diag_traffic, Formatter.formatShortFileSize(context, it.sent),
                 Formatter.formatShortFileSize(context, it.received)))
+            if (host && s.transport.isBluetooth && it.ackSavedBytes != null) {
+                add(text(R.string.diag_ack_savings, it.ackSavedBytes))
+            }
             if (host) add(text(R.string.diag_filtered, it.filtered))
             else add(text(R.string.diag_drops, it.dropped, it.filtered))
             if (it.peerAgeMs != null) add(text(R.string.diag_heartbeat, it.pings, it.pongs))
