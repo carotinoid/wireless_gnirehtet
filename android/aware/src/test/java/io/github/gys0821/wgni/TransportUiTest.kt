@@ -430,4 +430,88 @@ class TransportUiTest {
             }
         }
     }
+
+    @Test fun fixedCodesEncryptsAndClearsClassicProviderWithReceiverCode() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        val fixedCode = PairCode.generate()
+        codes.save(false, fixedCode)
+        assertFalse(codes.hasClassicProvider())
+        assertNull(codes.readClassicProvider())
+        try {
+            codes.saveClassicProvider("not-a-mac")
+            fail("Expected invalid MAC to be rejected")
+        } catch (_: IllegalArgumentException) {
+            // Expected.
+        }
+        codes.saveClassicProvider("aa:bb:cc:dd:ee:ff")
+        assertTrue(codes.hasClassicProvider())
+        assertEquals("AA:BB:CC:DD:EE:FF", codes.readClassicProvider())
+        // Saving a new receiver fixed code clears the saved Classic provider.
+        codes.save(false, PairCode.generate())
+        assertFalse(codes.hasClassicProvider())
+        assertNull(codes.readClassicProvider())
+        // Forgetting the receiver fixed code also clears the saved Classic provider.
+        codes.saveClassicProvider("12:34:56:78:9A:BC")
+        assertTrue(codes.hasClassicProvider())
+        codes.forget(false)
+        assertFalse(codes.hasClassicProvider())
+    }
+
+    @Test fun classicFixedOptionsControlSavedReconnectAndSkipVisibility() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(true, PairCode.generate())
+        codes.save(false, PairCode.generate())
+        ReflectionHelpers.setField(activity, "codes", codes)
+
+        // Provider (A) + Fixed + Classic: skip-visibility option defaults to unchecked.
+        select(Transport.CLASSIC)
+        activity.findViewById<Button>(R.id.fixed).performClick()
+        val panel = activity.findViewById<android.view.View>(R.id.classic_reconnect_controls)
+        val checkbox = activity.findViewById<android.widget.CheckBox>(R.id.classic_saved)
+        val hint = activity.findViewById<TextView>(R.id.classic_saved_hint)
+        assertEquals(android.view.View.VISIBLE, panel.visibility)
+        assertEquals(app.getString(R.string.bt_skip_visibility), checkbox.text)
+        assertEquals(app.getString(R.string.bt_skip_visibility_hint), hint.text)
+        assertFalse(checkbox.isChecked)
+
+        // Turning skip-visibility ON starts LinkService without ACTION_REQUEST_DISCOVERABLE.
+        checkbox.performClick()
+        assertTrue(checkbox.isChecked)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
+        toggle.performClick()
+        assertNull(shadowOf(activity).nextStartedActivity)
+        val providerIntent = requireNotNull(shadowOf(app).nextStartedService)
+        assertEquals("CLASSIC", providerIntent.getStringExtra("transport"))
+        assertTrue(providerIntent.getBooleanExtra("host", false))
+        assertTrue(providerIntent.getBooleanExtra("fixed", false))
+
+        // Receiver (B) + Fixed + Classic: hidden when no saved Classic provider exists.
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        select(Transport.CLASSIC)
+        assertEquals(android.view.View.GONE, panel.visibility)
+
+        // Once a Classic provider address is saved, option appears checked by default.
+        codes.saveClassicProvider("12:34:56:78:9A:BC")
+        Link.show(R.string.idle)
+        assertEquals(android.view.View.VISIBLE, panel.visibility)
+        assertEquals(app.getString(R.string.bt_saved_connect), checkbox.text)
+        assertEquals(app.getString(R.string.bt_saved_connect_hint), hint.text)
+        assertTrue(checkbox.isChecked)
+
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
+        ShadowVpnService.setPrepareResult(null)
+        toggle.performClick()
+        val savedIntent = requireNotNull(shadowOf(app).nextStartedService)
+        assertEquals("CLASSIC", savedIntent.getStringExtra("transport"))
+        assertTrue(savedIntent.getBooleanExtra("savedClassic", false))
+
+        // Unchecking disables savedClassic extra.
+        checkbox.performClick()
+        assertFalse(checkbox.isChecked)
+        toggle.performClick()
+        val scanIntent = requireNotNull(shadowOf(app).nextStartedService)
+        assertFalse(scanIntent.getBooleanExtra("savedClassic", false))
+    }
 }

@@ -154,4 +154,38 @@ class ClassicLinkTest {
         awaitSocket()
         assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
     }
+
+    @Test fun savedProviderFailureFallsBackToDiscovery() {
+        val unavailable = adapter.getRemoteDevice("AA:BB:CC:DD:EE:FF")
+        val failing = ClassicLink(app, main, false, service, { progress++ }, {
+            delivered++
+            it.close()
+        }, { fault, _ -> failures.add(fault) })
+        try {
+            failing.start(unavailable, fallbackToScan = true)
+            // Force BT_CONNECT failure on the saved device by closing its pending socket before connect completes,
+            // or trigger failure via connector when unavailable fails in real stack.
+            // Here we verify fallbackToScan triggers discovery when the connector reports BT_CONNECT.
+            val connector = org.robolectric.util.ReflectionHelpers.getField<BluetoothConnector>(failing, "connector")
+            val failCb = org.robolectric.util.ReflectionHelpers.getField<(Fault, Exception?) -> Unit>(connector, "fail")
+            connector.close()
+            failCb(Fault.BT_CONNECT, null)
+            assertTrue(adapter.isDiscovering)
+            assertTrue(failures.isEmpty())
+            assertNull(failing.provider)
+            found(provider)
+            finishInquiry()
+            uuids(provider, service)
+            for (attempt in 1..200) {
+                loop.idle()
+                if (delivered > 0 || failures.isNotEmpty()) break
+                Thread.sleep(10)
+            }
+            assertTrue(failures.toString(), failures.isEmpty())
+            assertEquals(1, delivered)
+            assertEquals(provider, failing.provider)
+        } finally {
+            failing.close()
+        }
+    }
 }

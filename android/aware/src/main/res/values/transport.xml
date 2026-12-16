@@ -21,4 +21,8 @@
     <string name="bt_disabled">Turn on Bluetooth on both devices.</string>
     <string name="bt_unsupported">This device does not support Bluetooth Classic.</string>
     <string name="coded_unsupported">Long Range requires Bluetooth LE Coded PHY and extended advertising. Try Bluetooth Classic.</string>
+    <string name="bt_saved_connect">Connect to previous device</string>
+    <string name="bt_saved_connect_hint">Connects without A\'s 5-minute visibility window. Turn off to find a different A.</string>
+    <string name="bt_skip_visibility">Start without visibility (previous B)</string>
+    <string name="bt_skip_visibility_hint">Starts sharing without the 5-minute visibility prompt. Use "Make A visible again" for a new B.</string>
 </resources>

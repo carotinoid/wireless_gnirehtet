@@ -1,5 +1,6 @@
 package io.github.gys0821.wgni
 
+import android.bluetooth.BluetoothAdapter
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -11,8 +12,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-// Separate encrypted credentials for each role and the relay PIN. No secret or discovery hash
-// is stored in preferences, Intent extras, logs or backup-eligible files.
+// Separate encrypted credentials for each role, the relay PIN and the last
+// authenticated Classic provider address. No secret, discovery hash or peer
+// address is stored in preferences, Intent extras, logs or backup-eligible files.
 internal class FixedCodes(
     context: Context,
     private val key: () -> SecretKey = ::deviceKey
@@ -26,6 +28,9 @@ internal class FixedCodes(
     private val pin = AtomicFile(File(dir, "relay.pin"))
     private val pinContext = byteArrayOf(1, 2)
 
+    private val classicProvider = AtomicFile(File(dir, "classic.provider"))
+    private val classicContext = byteArrayOf(1, 3)
+
     fun validPin(input: String) = input.length == 8 && input.all { it in '0'..'9' }
     fun hasPin() = pin.baseFile.isFile
     fun savePin(input: String) {
@@ -38,8 +43,29 @@ internal class FixedCodes(
         check(!hasPin())
     }
 
-    fun save(host: Boolean, input: String) =
+    fun hasClassicProvider() = classicProvider.baseFile.isFile
+    fun saveClassicProvider(address: String) {
+        val normalized = address.uppercase()
+        require(BluetoothAdapter.checkBluetoothAddress(normalized))
+        encrypt(classicProvider, classicContext, normalized)
+    }
+    fun readClassicProvider(): String? {
+        if (!hasClassicProvider()) return null
+        return runCatching {
+            decrypt(classicProvider, classicContext, 17).also {
+                check(BluetoothAdapter.checkBluetoothAddress(it))
+            }
+        }.getOrNull()
+    }
+    fun forgetClassicProvider() {
+        classicProvider.delete()
+        check(!hasClassicProvider())
+    }
+
+    fun save(host: Boolean, input: String) {
         encrypt(file(host), contextBytes(host), requireNotNull(PairCode.parseFixed(input)))
+        if (!host) forgetClassicProvider()
+    }
 
     fun read(host: Boolean) =
         requireNotNull(PairCode.parseFixed(decrypt(file(host), contextBytes(host), 16)))
@@ -76,6 +102,7 @@ internal class FixedCodes(
     fun forget(host: Boolean) {
         file(host).delete()
         check(!exists(host))
+        if (!host) forgetClassicProvider()
     }
 }
 

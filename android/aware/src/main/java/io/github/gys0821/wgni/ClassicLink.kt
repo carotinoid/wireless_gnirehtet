@@ -26,45 +26,64 @@ internal class ClassicLink(
     private val host: Boolean,
     private val service: UUID,
     private val progress: () -> Unit,
-    ready: (BluetoothSocket) -> Unit,
+    private val ready: (BluetoothSocket) -> Unit,
     private val fail: (Fault, Exception?) -> Unit
 ) : Closeable {
     private val adapter = requireNotNull(context.getSystemService(BluetoothManager::class.java)?.adapter)
-    private val connector = BluetoothConnector(main, { socket ->
-        if (host) progress()
-        ready(socket)
-    }, fail)
+    private var connector: BluetoothConnector = newConnector()
     private val target = ParcelUuid(service)
     private val nearby = linkedSetOf<BluetoothDevice>()
     private var registered = false
     private var scanning = false
     private var ownInquiry = false
     private var closed = false
+    private var fallbackScan = false
     private var probing: BluetoothDevice? = null
     var provider: BluetoothDevice? = null
         private set
 
-    fun start(resume: BluetoothDevice?) {
+    private fun onConnectorFailure(fault: Fault, error: Exception?) {
+        if (fallbackScan && fault == Fault.BT_CONNECT && !closed) {
+            fallbackScan = false
+            provider = null
+            connector = newConnector()
+            beginDiscovery()
+        } else fail(fault, error)
+    }
+
+    private fun newConnector(): BluetoothConnector {
+        return BluetoothConnector(main, { socket ->
+            if (host) progress()
+            ready(socket)
+        }, ::onConnectorFailure)
+    }
+
+    fun start(resume: BluetoothDevice?, fallbackToScan: Boolean = false) {
         if (closed) return
         when {
             host -> connector.listen({ adapter.listenUsingInsecureRfcommWithServiceRecord("WGNI", service) })
             // A may no longer be discoverable. This still repeats SDP lookup,
             // both code proofs and the receiver's pinned sharing-window check.
-            resume != null -> connect(resume)
-            else -> {
-                val filter = IntentFilter().apply {
-                    addAction(BluetoothDevice.ACTION_FOUND)
-                    addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
-                    addAction(BluetoothDevice.ACTION_UUID)
-                }
-                // The Bluetooth system process has its own UID. Only accept
-                // SDP results for a device found and queried by this attempt.
-                if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-                else context.registerReceiver(receiver, filter)
-                registered = true
-                scan.run()
+            resume != null -> {
+                fallbackScan = fallbackToScan
+                connect(resume)
             }
+            else -> beginDiscovery()
         }
+    }
+
+    private fun beginDiscovery() {
+        val filter = IntentFilter().apply {
+            addAction(BluetoothDevice.ACTION_FOUND)
+            addAction(BluetoothAdapter.ACTION_DISCOVERY_FINISHED)
+            addAction(BluetoothDevice.ACTION_UUID)
+        }
+        // The Bluetooth system process has its own UID. Only accept
+        // SDP results for a device found and queried by this attempt.
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+        else context.registerReceiver(receiver, filter)
+        registered = true
+        scan.run()
     }
 
     private fun guarded(action: () -> Unit) {

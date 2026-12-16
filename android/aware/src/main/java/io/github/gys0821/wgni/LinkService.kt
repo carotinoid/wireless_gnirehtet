@@ -3,6 +3,7 @@ package io.github.gys0821.wgni
 import android.app.*
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothSocket
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -48,8 +49,9 @@ class LinkService : VpnService() {
     private var pendingSwitch: Transport? = null
     private var switching: TransportSwitch? = null
     private var transport = Transport.AWARE
-    // Only for recovery of an authenticated fixed session. Never persisted.
+    // Only for recovery of an authenticated fixed session.
     private var classicProvider: BluetoothDevice? = null
+    private var useSavedClassic = false
     private val bluetooth get() = transport.isBluetooth
     private val unavailable get() = when {
         transport == Transport.AUTO -> R.string.auto_unavailable
@@ -216,6 +218,8 @@ class LinkService : VpnService() {
             transport = intent?.getStringExtra("transport")?.let(Transport::valueOf) ?: Transport.AWARE
             auto = host && transport == Transport.AUTO
             skipClassic = auto && intent?.getBooleanExtra("skipClassic", false) == true
+            useSavedClassic = !host && fixed && transport == Transport.CLASSIC &&
+                intent?.getBooleanExtra("savedClassic", false) == true
             Link.transport = transport
             // On Android 11 Bluetooth scans count as location access, including
             // when reconnecting after the user has left the activity.
@@ -693,12 +697,20 @@ class LinkService : VpnService() {
         if (transport == Transport.CLASSIC) {
             val classic = ClassicLink(this, main, host, serviceId, progress, ::ready, ::failed)
             link = classic
-            classic.start(if (resumable) classicProvider else null)
+            val savedDevice = if (!host && fixed && useSavedClassic) readSavedClassicDevice() else null
+            val target = if (resumable) classicProvider else savedDevice
+            classic.start(target, fallbackToScan = !resumable && target != null)
         } else {
             val coded = CodedLink(this, main, host, serviceId, progress, ::ready, ::failed)
             link = coded
             coded.start()
         }
+    }
+
+    private fun readSavedClassicDevice(): BluetoothDevice? {
+        val address = runCatching { codes.readClassicProvider() }.getOrNull() ?: return null
+        val adapter = getSystemService(BluetoothManager::class.java)?.adapter ?: return null
+        return runCatching { adapter.getRemoteDevice(address) }.getOrNull()
     }
 
     private fun newTransfer(attempt: Long, network: Network?, enhanced: Boolean): Transfer {
@@ -762,7 +774,11 @@ class LinkService : VpnService() {
         val move = switching
         clearSwitch()
         if (!host && enhanced) window = acceptedWindow
-        if (!host && transport == Transport.CLASSIC) classicProvider = (link as? ClassicLink)?.provider
+        if (!host && transport == Transport.CLASSIC) {
+            val provider = (link as? ClassicLink)?.provider
+            classicProvider = provider
+            if (fixed) provider?.address?.let { runCatching { codes.saveClassicProvider(it) } }
+        }
         active = true
         stage = Stage.ACTIVE
         quality = QualityWatch()
@@ -977,6 +993,7 @@ class LinkService : VpnService() {
         window = null
         secret = null
         classicProvider = null
+        useSavedClassic = false
         dnsServers = emptyList()
         retries = 0
         recoveries = 0

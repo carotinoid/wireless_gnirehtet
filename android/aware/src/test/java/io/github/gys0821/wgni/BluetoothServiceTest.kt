@@ -149,8 +149,10 @@ class BluetoothServiceTest {
 
     // Use the real encrypted stream in both directions. Only the Bluetooth
     // controller and Android's TUN file descriptor are substituted.
-    private fun asProvider(method: Transport, key: String, fixed: Boolean, mask: Int = 0): PeerStream {
-        val task = getField<Transfer>(controller.get(), "transfer")
+    private fun asProvider(
+        method: Transport, key: String, fixed: Boolean, mask: Int = 0, service: LinkService = controller.get()
+    ): PeerStream {
+        val task = getField<Transfer>(service, "transfer")
         val socket = synchronized(task) {
             getField<List<java.io.Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
         }
@@ -650,6 +652,86 @@ class BluetoothServiceTest {
                     LogEvent.PROBE_OK, LogEvent.STOPPED), history.map { it.event })
                 assertEquals(107L, history.single { it.event == LogEvent.PROBE_OK }.snapshot?.probeMs)
             }
+        }
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun classicPersistsAddressForAuthenticatedFixedSessionAndReconnectsWithoutInquiry() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        val first = controller.get()
+        ReflectionHelpers.setField(first, "codes", codes)
+        intent.putExtra("fixed", true)
+        start()
+        val tun1 = TestTun()
+        getField<TunnelSession>(first, "tunnel").attempt().use { it.attach({ tun1 }) { _, _ -> } }
+        discovered(fixed = true)
+        assertFalse(codes.hasClassicProvider())
+        val peer1 = asProvider(Transport.CLASSIC, code, true)
+        assertTrue(codes.hasClassicProvider())
+        assertEquals(device.address, codes.readClassicProvider())
+        peer1.output.writeByte(3)
+        await { Link.provider == null }
+        assertTrue(tun1.closed)
+
+        // Start a brand-new session with savedClassic=true: connects directly without discovery.
+        val secondIntent = Intent(app, LinkService::class.java)
+            .putExtra("transport", "CLASSIC").putExtra("fixed", true).putExtra("savedClassic", true)
+        val second = Robolectric.buildService(LinkService::class.java, secondIntent).create()
+        try {
+            ReflectionHelpers.setField(second.get(), "codes", codes)
+            second.startCommand(0, 1)
+            main.idle()
+            assertFalse(adapter.isDiscovering)
+            val tun2 = TestTun()
+            getField<TunnelSession>(second.get(), "tunnel").attempt().use { it.attach({ tun2 }) { _, _ -> } }
+            await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+            val peer2 = asProvider(Transport.CLASSIC, code, true, service = second.get())
+            assertEquals(R.string.active, Link.message)
+            peer2.output.writeByte(3)
+            await { Link.provider == null }
+            assertTrue(tun2.closed)
+            assertFalse(LogText(app).export(history).contains(device.address))
+        } finally {
+            second.destroy()
+        }
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun classicPerformsDiscoveryWhenSavedOptionIsOffAndNeverSavesForOneTimeCode() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        codes.saveClassicProvider(device.address)
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        intent.putExtra("fixed", true).putExtra("savedClassic", false)
+        start()
+        assertTrue(adapter.isDiscovering)
+        service.onStartCommand(Intent(LinkService.STOP), 0, 2)
+        await { Link.provider == null }
+
+        // One-time code session must never overwrite or save the classic provider address.
+        codes.forgetClassicProvider()
+        val onceIntent = Intent(app, LinkService::class.java)
+            .putExtra("transport", "CLASSIC").putExtra("code", code)
+        val once = Robolectric.buildService(LinkService::class.java, onceIntent).create()
+        try {
+            ReflectionHelpers.setField(once.get(), "codes", codes)
+            once.startCommand(0, 1)
+            main.idle()
+            val tun = TestTun()
+            getField<TunnelSession>(once.get(), "tunnel").attempt().use { it.attach({ tun }) { _, _ -> } }
+            discovered(fixed = false)
+            val peer = asProvider(Transport.CLASSIC, code, false, service = once.get())
+            assertFalse(codes.hasClassicProvider())
+            peer.output.writeByte(3)
+            await { Link.provider == null }
+        } finally {
+            once.destroy()
         }
     }
 }

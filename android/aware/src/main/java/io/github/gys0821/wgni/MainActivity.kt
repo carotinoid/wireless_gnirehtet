@@ -127,6 +127,9 @@ class MainActivity : WgniActivity() {
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
     private val picker by lazy { findViewById<Button>(R.id.transport_picker) }
+    private val classicSaved by lazy { findViewById<CheckBox>(R.id.classic_saved) }
+    private val useSavedClassic get() = options.getBoolean("classic_saved_connect", true)
+    private val skipClassicVisibility get() = options.getBoolean("classic_skip_visibility", false)
     private val preferenceKey get() = if (host) "provider_transport" else "transport"
     private val transport: Transport get() {
         if (Link.provider != null) return Link.transport
@@ -175,6 +178,12 @@ class MainActivity : WgniActivity() {
         }
         roles.setOnCheckedChangeListener(selection)
         modes.setOnCheckedChangeListener(selection)
+        classicSaved.setOnClickListener {
+            if (Link.provider == null) {
+                val key = if (host) "classic_skip_visibility" else "classic_saved_connect"
+                options.edit().putBoolean(key, classicSaved.isChecked).apply()
+            }
+        }
         text(R.id.reveal).setOnClickListener { dialogs.reveal(host) }
         text(R.id.edit).setOnClickListener { dialogs.edit(host) }
         text(R.id.forget).setOnClickListener { dialogs.forget(host) }
@@ -362,9 +371,13 @@ class MainActivity : WgniActivity() {
         val intent = Intent(this, LinkService::class.java)
             .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
         if (host && fixed && timer.selected && !timer.prepare(intent)) return
+        if (!host && fixed && transport == Transport.CLASSIC && useSavedClassic && codes.hasClassicProvider()) {
+            intent.putExtra("savedClassic", true)
+        }
         val classic = transport == Transport.CLASSIC ||
             (transport == Transport.AUTO && Transport.CLASSIC in autoMethods())
-        if (host && classic && !discoverable()) {
+        val skipVisibility = host && fixed && transport == Transport.CLASSIC && skipClassicVisibility
+        if (host && classic && !skipVisibility && !discoverable()) {
             // Only the role, mode, transport and optional timer duration survive recreation.
             pendingClassic = intent.extras
             requestVisibility(START_VISIBLE)
@@ -452,6 +465,7 @@ class MainActivity : WgniActivity() {
         val unavailable = if (running) null else transportError(transport, host)
         timer.render(host && fixed, running)
         renderCodes(running, saved)
+        renderClassicOption(running, saved)
         renderStatus(running, unavailable)
         if (running || host) dns.dismiss()
         val summary = if (host) null else dns.summary()
@@ -469,6 +483,17 @@ class MainActivity : WgniActivity() {
             host -> R.string.start_provider
             else -> R.string.start_receiver
         })
+    }
+
+    private fun renderClassicOption(running: Boolean, saved: Boolean) {
+        val show = !running && fixed && saved && transport == Transport.CLASSIC &&
+            (host || codes.hasClassicProvider())
+        findViewById<View>(R.id.classic_reconnect_controls).visibility = if (show) View.VISIBLE else View.GONE
+        if (!show) return
+        classicSaved.setText(if (host) R.string.bt_skip_visibility else R.string.bt_saved_connect)
+        classicSaved.isChecked = if (host) skipClassicVisibility else useSavedClassic
+        text(R.id.classic_saved_hint).setText(
+            if (host) R.string.bt_skip_visibility_hint else R.string.bt_saved_connect_hint)
     }
 
     private fun renderSelectors(running: Boolean) {

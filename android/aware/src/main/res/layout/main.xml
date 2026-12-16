@@ -94,6 +94,13 @@
                         android:layout_marginTop="10dp" android:layout_marginStart="8dp" android:textColor="@color/danger"/>
                 </LinearLayout>
             </LinearLayout>
+            <LinearLayout android:id="@+id/classic_reconnect_controls" style="@style/Panel" android:visibility="gone">
+                <CheckBox android:id="@+id/classic_saved" style="@style/Label"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:saveEnabled="false"/>
+                <TextView android:id="@+id/classic_saved_hint" style="@style/Body"
+                    android:layout_marginTop="6dp" android:textColor="@color/secondary"/>
+            </LinearLayout>
             <include layout="@layout/timer_controls"/>
             <LinearLayout android:id="@+id/dns_controls" style="@style/Panel" android:visibility="gone"
                 android:orientation="horizontal" android:gravity="center_vertical">
