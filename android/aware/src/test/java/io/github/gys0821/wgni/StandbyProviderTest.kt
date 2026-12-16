@@ -15,6 +15,8 @@ import java.io.DataOutputStream
 import java.io.IOException
 import java.net.*
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -25,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowWifiAwareManager
 import org.robolectric.util.ReflectionHelpers.getField
+import org.robolectric.util.ReflectionHelpers.setField
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [AwareTest.Messages::class])
@@ -37,6 +40,7 @@ class StandbyProviderTest {
     private val session = StandbySession()
     private val methods = setOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED)
     private val failures = mutableListOf<Pair<Transport, Fault?>>()
+    private val assists = mutableListOf<Pair<Transport, Transport>>()
     private var connected = 0
     private var boosts = 0
 
@@ -45,7 +49,11 @@ class StandbyProviderTest {
             selected = { _, _, _ -> }, frequencies = {}, connected = { connected++ },
             checkQuality = {}, requestSwitch = {},
             failed = { method, _, fault, _ -> failures.add(method to fault) },
-            standby = if (direct) key else null, direct = direct, issueSession = !direct, boost = { boosts++ })
+            standby = if (direct) key else null, direct = direct, issueSession = !direct, boost = { boosts++ },
+            assisted = { helper, target ->
+                assertSame(main.looper, Looper.myLooper())
+                assists.add(helper to target)
+            })
 
     @Before fun radios() {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, NEARBY_WIFI_DEVICES)
@@ -84,6 +92,114 @@ class StandbyProviderTest {
         await { raw.outputStreamSink.available() > 0 }
         return BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
             false, Transport.CLASSIC, secret, true)
+    }
+
+    // Hold the main looper until B has seen the authenticated probe response.
+    // A's completion may then race another worker's admission.
+    private fun AutoProvider.probeAware() {
+        val aware = link<AwareLink>(Transport.AWARE)
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val address = InetAddress.getByName("::1") as Inet6Address
+        setField(aware, "enhanced", true)
+        getField<() -> Unit>(aware, "progress")()
+        getField<(Network, Inet6Address, Inet6Address) -> Unit>(aware, "ready")(
+            requireNotNull(cm.activeNetwork), address, address)
+        val done = CountDownLatch(1)
+        var failure: Fault? = null
+        Transfer(protect = { true }, establish = { null }, active = {}, enhanced = true,
+            window = 17L, standby = session, probeTarget = Transport.CLASSIC,
+            onProbeReady = { done.countDown() },
+            failure = { issue, _ ->
+                failure = issue
+                done.countDown()
+            }).use { probe ->
+            probe.connect(InetSocketAddress(address, DATA_PORT)) {}
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertNull(failure)
+        }
+    }
+
+    @Test fun authenticatedProbeRetiresOnlyTheHelperWithoutOpeningARelay() {
+        ServerSocket(31416, 1, InetAddress.getByName("127.0.0.1")).use { relay ->
+            provider(true).use { direct ->
+                direct.start(setOf(Transport.AWARE, Transport.CLASSIC))
+                loop.idle()
+                val classic = direct.link<ClassicLink>(Transport.CLASSIC)
+                val aware = direct.link<AwareLink>(Transport.AWARE)
+                direct.probeAware()
+                await { assists.isNotEmpty() }
+                assertEquals(Transport.AWARE to Transport.CLASSIC, assists.single())
+                assertTrue(getField<Boolean>(aware, "closed"))
+                assertSame(classic, direct.link<ClassicLink>(Transport.CLASSIC))
+                assertEquals(setOf(Transport.CLASSIC), direct.listeningMethods)
+                assertNull(direct.chosen)
+                assertNull(direct.acceptedSession)
+                assertEquals(0, connected)
+                assertTrue(failures.isEmpty())
+                relay.soTimeout = 150
+                assertThrows(SocketTimeoutException::class.java) { relay.accept().close() }
+            }
+        }
+    }
+
+    @Test fun staleProbeCompletionCannotCloseTheReplacementListener() {
+        provider(true).use { direct ->
+            direct.start(setOf(Transport.AWARE))
+            loop.idle()
+            direct.probeAware()
+            direct.refresh(emptySet())
+            radios()
+            direct.refresh(setOf(Transport.AWARE))
+            val replacement = direct.link<AwareLink>(Transport.AWARE)
+            loop.idle()
+            assertSame(replacement, direct.link<AwareLink>(Transport.AWARE))
+            assertTrue(assists.isEmpty())
+            assertTrue(failures.isEmpty())
+        }
+    }
+
+    @Test fun queuedProbeCannotDisplaceAnAdmittedHandover() {
+        ServerSocket(31416, 1, InetAddress.getByName("127.0.0.1")).use { relay ->
+            relay.soTimeout = 3000
+            provider(true).use { direct ->
+                direct.start(setOf(Transport.AWARE, Transport.CLASSIC))
+                val peer = direct.authenticate(session.secret(Transport.CLASSIC))
+                assertEquals(0x57473033, peer.input.readInt())
+                assertEquals(17L, peer.input.readLong())
+                assertEquals(7, peer.input.readUnsignedByte())
+                assertArrayEquals(session.bytes(), ByteArray(StandbySession.SIZE).also(peer.input::readFully))
+                direct.probeAware()
+                peer.output.writeByte(1)
+                // Ensure the provider's worker has claimed the gate before
+                // dispatching the queued helper completion on the main thread.
+                relay.accept().use { client ->
+                    DataOutputStream(client.getOutputStream()).writeInt(42)
+                    assertEquals(42, peer.input.readInt())
+                    peer.output.writeByte(2)
+                    await { connected == 1 }
+                    assertEquals(Transport.CLASSIC, direct.chosen)
+                    assertTrue(assists.isEmpty())
+                    assertTrue(failures.isEmpty())
+                    direct.close()
+                }
+            }
+        }
+    }
+
+    @Test fun initialProviderRejectsProbeBeforeAdmission() {
+        provider(false).use { primary ->
+            primary.start(setOf(Transport.CLASSIC))
+            val peer = primary.authenticate(code)
+            assertEquals(0x57473033, peer.input.readInt())
+            peer.input.readLong()
+            peer.input.readUnsignedByte()
+            peer.input.readFully(ByteArray(StandbySession.SIZE))
+            peer.output.write(byteArrayOf(8, 1))
+            await { failures.isNotEmpty() }
+            assertTrue(assists.isEmpty())
+            assertNull(primary.chosen)
+            assertNull(primary.acceptedSession)
+        }
     }
 
     @Test fun directListenersRejectWrongSessionAndLegacyAwareWithoutRetiringOtherRadios() {

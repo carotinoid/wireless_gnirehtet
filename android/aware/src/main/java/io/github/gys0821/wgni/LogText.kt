@@ -34,7 +34,8 @@ internal class LogText(private val context: Context) {
             else discovery(entry.transport, entry.host))
         LogEvent.CONNECTING -> text(if (entry.transport == Transport.AWARE) entry.event.title
             else path(entry.transport, entry.host))
-        LogEvent.DIRECT_REQUEST, LogEvent.SWITCHING, LogEvent.SWITCHED, LogEvent.METHOD_FAILED ->
+        LogEvent.DIRECT_REQUEST, LogEvent.SWITCHING, LogEvent.SWITCH_CANCELLED, LogEvent.SWITCHED,
+        LogEvent.METHOD_FAILED, LogEvent.ASSIST_START, LogEvent.ASSIST_FOUND, LogEvent.ASSIST_FAILED ->
             text(entry.event.title, text(entry.transport.label))
         LogEvent.SWITCH_FAILED -> when {
             entry.transport == Transport.AUTO -> text(R.string.log_switch_timeout)
@@ -94,6 +95,9 @@ internal class LogText(private val context: Context) {
     fun hint(entry: ConnectionLog.Entry): String? {
         val data = entry.snapshot
         val id = when {
+            entry.event == LogEvent.CLASSIC_HIDDEN && data?.classicVisible == null -> R.string.hint_classic_hidden
+            // An unavailable helper is independent of the requested connection.
+            entry.event.advisory -> return null
             entry.event == LogEvent.UNFINISHED -> R.string.hint_unfinished
             entry.event == LogEvent.SERVICE_ENDED -> R.string.hint_service
             entry.event == LogEvent.DNS_SLOW -> R.string.hint_dns
@@ -165,6 +169,24 @@ internal class LogText(private val context: Context) {
             Stage.WAITING -> R.string.stage_waiting
         }
         if (!live || s.stage != Stage.ACTIVE) add(text(R.string.diag_stage, text(stage)))
+        s.switchTarget?.let { add(text(R.string.diag_switch_target, text(it.label))) }
+        if (s.assisting.isNotEmpty()) {
+            add(text(R.string.diag_assisting, s.assisting.joinToString(" · ") { text(it.label) }))
+        }
+        s.classicVisible?.let {
+            add(text(if (it) R.string.log_classic_visible else R.string.log_classic_hidden))
+            if (!it) add(text(R.string.hint_classic_hidden))
+        }
+        s.classic?.let {
+            add(text(R.string.diag_classic_search, it.found, it.queried))
+            add(text(R.string.diag_classic_results, it.missed, it.timedOut))
+            add(text(when {
+                it.reused -> R.string.diag_classic_reused
+                it.late -> R.string.diag_classic_late
+                it.matched -> R.string.diag_classic_matched
+                else -> R.string.diag_classic_unmatched
+            }))
+        }
         if (s.transport.isBluetooth && (s.stage == Stage.TRANSFER || s.stage == Stage.ACTIVE)) {
             add(text(R.string.diag_bt_channel, if (s.transport == Transport.CLASSIC) "RFCOMM" else "LE L2CAP CoC"))
             // Only B reads the actual PHY over GATT, before opening the LE channel.
@@ -208,6 +230,9 @@ internal class LogText(private val context: Context) {
 
     fun details(entry: ConnectionLog.Entry) = listOfNotNull(
         "${time(entry)}  ·  ${metadata(entry)}", reason(entry), code(entry), hint(entry),
+        entry.snapshot?.takeIf { it.transport != entry.transport }?.let {
+            "${text(R.string.transport_method)} · ${text(it.transport.label)}"
+        },
         entry.snapshot?.let { readings(it, entry.host) }
     ).joinToString("\n\n")
 

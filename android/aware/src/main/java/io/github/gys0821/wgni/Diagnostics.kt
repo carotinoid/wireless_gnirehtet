@@ -78,6 +78,17 @@ internal data class ErrorInfo(val type: Type, val errno: Errno?) {
 
 internal data class TransferRate(val sent: Long, val received: Long)
 
+// Keep discovery evidence independent of device names, addresses and service IDs.
+internal data class ClassicStats(
+    val found: Int = 0,
+    val queried: Int = 0,
+    val missed: Int = 0,
+    val timedOut: Int = 0,
+    val matched: Boolean = false,
+    val reused: Boolean = false,
+    val late: Boolean = false
+)
+
 internal data class Snapshot(
     val stage: Stage = Stage.PREPARE,
     val route: Route? = null,
@@ -94,11 +105,24 @@ internal data class Snapshot(
     val probeMs: Long? = null,
     val rate: TransferRate? = null,
     val transport: Transport = Transport.AWARE,
-    val standbyFast: Boolean? = null
+    val standbyFast: Boolean? = null,
+    val classic: ClassicStats? = null,
+    val classicVisible: Boolean? = null,
+    val assisting: Set<Transport> = emptySet(),
+    val switchTarget: Transport? = null
 ) {
     fun json(): JSONObject = JSONObject().apply {
         put("transport", transport.name)
         put("standbyFast", standbyFast)
+        classic?.let {
+            put("classic", JSONObject()
+                .put("found", it.found).put("queried", it.queried)
+                .put("missed", it.missed).put("timedOut", it.timedOut)
+                .put("matched", it.matched).put("reused", it.reused).put("late", it.late))
+        }
+        put("classicVisible", classicVisible)
+        if (assisting.isNotEmpty()) put("assisting", JSONArray(assisting.map { it.name }))
+        put("switchTarget", switchTarget?.name)
         put("stage", stage.name)
         put("route", route?.name)
         put("interactive", interactive)
@@ -128,6 +152,7 @@ internal data class Snapshot(
     companion object {
         // Absent readings must stay distinct from a measurement of zero.
         private fun JSONObject.millis(key: String) = if (isNull(key)) null else getLong(key)
+        private fun method(name: String) = Transport.entries.firstOrNull { it.name == name }
 
         fun read(json: JSONObject): Snapshot = with(json) {
             Snapshot(
@@ -157,7 +182,16 @@ internal data class Snapshot(
                 probeMs = millis("probeMs"),
                 rate = optJSONObject("rate")?.let { TransferRate(it.getLong("sent"), it.getLong("received")) },
                 transport = Transport.valueOf(optString("transport", Transport.AWARE.name)),
-                standbyFast = if (isNull("standbyFast")) null else getBoolean("standbyFast")
+                standbyFast = if (isNull("standbyFast")) null else getBoolean("standbyFast"),
+                classic = optJSONObject("classic")?.let {
+                    ClassicStats(it.getInt("found"), it.getInt("queried"), it.getInt("missed"),
+                        it.getInt("timedOut"), it.getBoolean("matched"), it.getBoolean("reused"), it.getBoolean("late"))
+                },
+                classicVisible = if (isNull("classicVisible")) null else getBoolean("classicVisible"),
+                assisting = optJSONArray("assisting")?.let { methods ->
+                    (0 until methods.length()).mapNotNull { method(methods.optString(it)) }.toSet()
+                }.orEmpty(),
+                switchTarget = method(optString("switchTarget"))
             )
         }
     }

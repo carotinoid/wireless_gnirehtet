@@ -2,7 +2,7 @@
 
 Share device A’s LTE or 5G connection with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
-**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Update both devices together for adaptive standby (WG03). An earlier test APK can show the same version number and still be incompatible with Auto on the new provider. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+**Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Update both devices together to use assisted switching and cancellation. An earlier test APK can show the same version number and still be incompatible with Auto on the new provider. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
 
@@ -69,13 +69,15 @@ Keep the devices nearby. Disconnect from access points and turn off hotspots, Wi
 
 For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, B needs **Precise location** and Location services. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. A and B can be unpaired. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
 
-Classic visibility lets other nearby Bluetooth devices see A for up to five minutes. Android controls the duration. Existing connections continue when visibility expires. Long Range requests S=8. Range and throughput depend on the controllers and environment. If setup fails in Auto mode, choose a different available method on B.
+Classic visibility lets other nearby Bluetooth devices see A for up to five minutes. Android controls the duration. A shows visibility separately from the listening socket. Existing connections continue when visibility expires. Long Range requests S=8. Range and throughput depend on the controllers and environment. If setup fails in Auto mode, choose a different available method on B.
 
 ### Switch while connected
 
 Set A to **Auto · B chooses**. On B, tap **Switch connection method** and choose a supported radio. B can also do this during the 90-second recovery period after a dropped connection. Check that both devices have enabled the chosen radio and granted its permissions. If Classic visibility has expired, use **Make A visible again** on A.
 
-A keeps lower-power listeners on unused methods. When the link stalls or B asks to switch, A increases standby activity. B authenticates directly on the selected method, even if the old link no longer delivers messages. The app leaves the choice of method to B. Android hardware and radio coexistence limit which methods can run together.
+A keeps lower-power listeners on unused methods. When the link stalls or B asks to switch, A increases standby activity. B authenticates directly on the selected method, even if the old link no longer delivers messages. While the switch is pending, B uses the existing connection and other available methods to help locate A. These short searches require permission and radio support on both devices. Only the selected method can take over internet traffic.
+
+Tap **Cancel switch** on B during discovery or authentication to keep the current connection. If the link has already dropped, B resumes recovery on the original method within its remaining time. The button disappears when Android commits the VPN route to the authenticated target. **Disconnect** still ends the entire session. Android hardware and radio coexistence limit which methods can run together.
 
 B keeps the VPN, DNS settings and sharing deadline. During discovery the current connection can still carry traffic. A successful handover opens a new relay connection, so open TCP sessions may need to reconnect. If setup fails, after 45 seconds B stays on the working method or resumes recovery on the previous one. After 90 seconds without recovery, a one-time session ends and fixed mode resumes normal retries. Check **Log → History** on both devices.
 
@@ -138,7 +140,7 @@ If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least
 
 ## Connection log
 
-Tap **Log** on either device to open **Connection log**. Diagnostics, history and text exports identify the connection method. Earlier 0.5.0 entries appear as Wi-Fi Aware. Bluetooth diagnostics show the setup stage and channel. On B, an active Long Range session shows the bidirectional PHY check made at connection time.
+Tap **Log** on either device to open **Connection log**. Diagnostics, history and text exports identify the connection method. Earlier 0.5.0 entries appear as Wi-Fi Aware. Bluetooth diagnostics show the setup stage and channel. For Classic, check the number of device sightings, service queries, missed or late replies and the visibility status on A. A switch also records the selected method, assisting radios and any user cancellation. On B, an active Long Range session shows the bidirectional PHY check made at connection time.
 
 - **History** lists the latest events first. Tap an event to see its details. After a disconnect, compare the first warning or failure before the retries on **both devices**. Match the local times and device roles. Session numbers are local to each device.
 - **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s mobile data and relay, then B’s DNS and VPN counters.

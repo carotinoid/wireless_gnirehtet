@@ -2,10 +2,12 @@
     <string name="transport_method">Connection method</string>
     <string name="transport_auto">Auto · B chooses</string>
     <string name="auto_intro">A offers the available methods. B selects one using the same code. For Bluetooth Classic, let Android make A visible for up to 5 minutes.</string>
-    <string name="auto_methods">Available on A · %1$s</string>
+    <string name="auto_methods">A is connected or listening via %1$s</string>
     <string name="auto_unavailable">No sharing method is ready. Check Wi-Fi, Bluetooth and app permissions. On Android 11 and 12, turn on Location for Wi-Fi Aware.</string>
     <string name="switch_transport">Switch connection method</string>
-    <string name="switch_hint">Switching may briefly interrupt internet access. For Bluetooth Classic, you may need to make A visible again.</string>
+    <string name="cancel_switch">Cancel switch</string>
+    <string name="cancel_switch_help">Cancelling stops this switch attempt and keeps the VPN session open.</string>
+    <string name="switch_hint">B may use another method to send the switch request. Internet access may pause briefly. If Bluetooth Classic cannot connect, make A visible again.</string>
     <string name="direct_recovery">Connection lost · waiting up to 90 seconds to reconnect</string>
     <string name="direct_recovery_help">Bring the devices closer together. B can try another available method now.</string>
     <string name="direct_recovery_classic_help">B can try another method now. For Bluetooth Classic, make A visible again if needed.</string>
@@ -19,8 +21,11 @@
     <string name="coded_intro">Start nearby with Bluetooth on. B finds A automatically using the same code. No manual pairing is needed. LE Coded PHY prioritizes range over speed.</string>
     <string name="bt_pair_first">The earlier version required a paired provider.</string>
     <string name="bt_visibility">Allow temporary Bluetooth visibility on A so B can find it.</string>
+    <string name="bt_visible">Bluetooth Classic · A is visible to nearby devices</string>
+    <string name="bt_visibility_expired">Bluetooth Classic · A may no longer be visible</string>
+    <string name="bt_visibility_unknown">Bluetooth Classic · Visibility unknown</string>
     <string name="bt_renew">Make A visible again</string>
-    <string name="bt_renew_help">If B cannot find A, renew visibility for up to 5 minutes. Sharing stays on.</string>
+    <string name="bt_renew_help">If B cannot find A, make A visible for up to 5 minutes. Sharing stays on.</string>
     <string name="bt_permission">Allow access to nearby devices. On Android 11, B needs precise location access and Location turned on to scan for Bluetooth devices.</string>
     <string name="bt_disabled">Turn on Bluetooth on both devices.</string>
     <string name="bt_unsupported">This device does not support Bluetooth Classic.</string>

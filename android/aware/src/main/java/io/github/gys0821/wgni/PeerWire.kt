@@ -180,6 +180,11 @@ internal class PeerWire(
         return true
     }
 
+    @Synchronized fun withdrawQueued(target: Transport): Boolean {
+        if (switching?.phase != Phase.QUEUED) return false
+        return cancelSwitch(target)
+    }
+
     @Synchronized fun cancelSwitch(target: Transport): Boolean {
         val request = switching ?: return false
         if (host || state != State.OPEN || request.target != target || request.phase == Phase.ACCEPTED) return false

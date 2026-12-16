@@ -1,4 +1,20 @@
 <resources>
+    <string name="log_switch_cancelled">Switch to %1$s cancelled</string>
+    <string name="log_classic_search">Bluetooth Classic search summary</string>
+    <string name="log_classic_visible">A is discoverable over Bluetooth Classic</string>
+    <string name="log_classic_hidden">Bluetooth Classic visibility on A is unconfirmed</string>
+    <string name="log_assist_start">Additional search started via %1$s</string>
+    <string name="log_assist_found">Peer confirmed via %1$s</string>
+    <string name="log_assist_failed">Additional search unavailable via %1$s</string>
+    <string name="diag_switch_target">Switch target · %1$s</string>
+    <string name="diag_assisting">Additional search methods · %1$s</string>
+    <string name="diag_classic_search">Bluetooth Classic · Device detections %1$d · SDP queries %2$d</string>
+    <string name="diag_classic_results">SDP · No match or query failed %1$d · Timeouts %2$d</string>
+    <string name="diag_classic_matched">Found a matching Classic service</string>
+    <string name="diag_classic_unmatched">No matching Classic service found yet</string>
+    <string name="diag_classic_late">Found a matching Classic service after the SDP timeout</string>
+    <string name="diag_classic_reused">Used a previously known Classic device</string>
+    <string name="hint_classic_hidden">Visibility may have expired. If B cannot find A, make A visible again.</string>
     <string name="log_bt_wait">Waiting for Bluetooth</string>
     <string name="log_bt_setup">Bluetooth setup issue</string>
     <string name="log_bt_scan">Bluetooth scan failed</string>
@@ -17,7 +33,7 @@
     <string name="diag_bt_channel">Bluetooth channel · %1$s</string>
     <string name="diag_coded_phy">LE Coded PHY confirmed at setup for both sending and receiving</string>
     <string name="hint_bt_write">Move the devices closer and pause large transfers. Check battery saver on both devices.</string>
-    <string name="hint_rfcomm">Allow temporary Bluetooth visibility on A, then tap Connect on B. In fixed mode, tap Make A visible again if visibility expires.</string>
-    <string name="hint_coded">Keep the devices nearby. Select Long Range on both, then start sharing on A before connecting on B.</string>
+    <string name="hint_rfcomm">Check that A offers Bluetooth Classic and both devices use the same code. If B cannot find A, make A visible again.</string>
+    <string name="hint_coded">Keep the devices nearby. Check that A offers Long Range and is sharing before connecting on B.</string>
     <string name="hint_bt_transfer">Check the code on both devices, the Termux relay on A and VPN permission on B.</string>
 </resources>

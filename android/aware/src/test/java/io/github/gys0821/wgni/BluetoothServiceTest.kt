@@ -679,4 +679,46 @@ class BluetoothServiceTest {
             }
         }
     }
+
+    @Test @Config(shadows = [Routes::class])
+    fun cancelLegacyBeforeAckFollowsOnlyTheOriginalMethodEvenWhenAckIsLate() {
+        val tun = TestTun()
+        val peer = classicSession(tun)
+        requireNotNull(Link.switchTransport)(Transport.CODED)
+        await { shadowOf(peer.socket as BluetoothSocket).outputStreamSink.available() > 0 }
+        assertEquals(4, peer.input.readUnsignedByte())
+        assertEquals(4, peer.input.readUnsignedByte())
+        requireNotNull(Link.cancelSwitch)()
+        assertNull(Link.cancelSwitch)
+        assertFalse(tun.closed)
+        peer.output.write(byteArrayOf(5, 4))
+        await { Link.message == R.string.switching }
+        main.idleFor(Duration.ofMillis(610))
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+        assertEquals(Transport.CLASSIC, Link.transport)
+        val key = TransportSwitch(Transport.CLASSIC, Transport.CODED, code, 17).secret
+        asProvider(Transport.CLASSIC, key, false, 6)
+        assertEquals(1, history.count { it.event == LogEvent.SWITCH_CANCELLED })
+        assertTrue(history.none { it.event == LogEvent.SWITCH_FAILED || it.event == LogEvent.SWITCHED })
+        assertEquals(LogEvent.RECOVERED, history.last().event)
+        assertNotNull(Link.switchTransport)
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun cancelLegacyDiscoveryRestoresClassicAndDoesNotReleaseTunnel() {
+        val tun = TestTun()
+        requestLongRange(classicSession(tun), 5)
+        await { Link.message == R.string.switching }
+        main.idleFor(Duration.ofMillis(610))
+        assertEquals(Transport.CODED, Link.transport)
+        requireNotNull(Link.cancelSwitch)()
+        await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
+        assertNull(Link.cancelSwitch)
+        assertEquals(Transport.CLASSIC, Link.transport)
+        val key = TransportSwitch(Transport.CLASSIC, Transport.CODED, code, 17).secret
+        asProvider(Transport.CLASSIC, key, false, 6)
+        assertTrue(history.any { it.event == LogEvent.SWITCH_CANCELLED })
+        assertTrue(history.none { it.event == LogEvent.SWITCH_FAILED })
+        assertFalse(tun.closed)
+    }
 }

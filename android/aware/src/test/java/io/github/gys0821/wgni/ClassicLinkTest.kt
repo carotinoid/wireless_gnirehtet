@@ -57,8 +57,9 @@ class ClassicLinkTest {
         loop.idle()
     }
 
-    private fun found(device: BluetoothDevice) =
-        send(Intent(BluetoothDevice.ACTION_FOUND).putExtra(BluetoothDevice.EXTRA_DEVICE, device))
+    private fun found(device: BluetoothDevice, rssi: Int = -80) = send(Intent(BluetoothDevice.ACTION_FOUND)
+        .putExtra(BluetoothDevice.EXTRA_DEVICE, device)
+        .putExtra(BluetoothDevice.EXTRA_RSSI, rssi.toShort()))
 
     private fun finishInquiry() {
         adapter.cancelDiscovery()
@@ -97,12 +98,159 @@ class ClassicLinkTest {
         uuids(provider, service) // Not the device currently being probed.
         assertNull(link.provider)
         uuids(other, BluetoothProtocol.serviceId(Transport.CLASSIC, code, true))
+        assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
+        loop.idleFor(Duration.ofMillis(1500))
         assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
-        uuids(other, service) // Late answer after the probe moved on.
+        uuids(other, service) // Already answered with an explicit mismatch.
         assertEquals(0, progress)
         uuids(provider, service)
         uuids(provider, service)
         awaitSocket()
+        assertEquals(ClassicStats(found = 2, queried = 2, missed = 1, matched = true), link.stats)
+    }
+
+    @Test fun serviceHintThenStrongestSignalTakePriorityButNeverBypassSdp() {
+        val hinted = adapter.getRemoteDevice("11:22:33:44:55:66")
+        shadowOf(hinted).setUuids(arrayOf(ParcelUuid(service)))
+        shadowOf(hinted).setFetchUuidsWithSdpResult(true)
+        link.start(null)
+        found(other, -50)
+        found(provider, -77)
+        found(provider, -30)
+        found(hinted, -98)
+        finishInquiry()
+        assertEquals(1, shadowOf(hinted).fetchUuidsWithSdpCount)
+        assertNull(link.provider)
+        send(Intent(BluetoothDevice.ACTION_UUID).putExtra(BluetoothDevice.EXTRA_DEVICE, hinted))
+        loop.idleFor(Duration.ofMillis(1499))
+        assertEquals(1, link.stats.queried)
+        loop.idleFor(Duration.ofMillis(1))
+        assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+        assertEquals(0, shadowOf(other).fetchUuidsWithSdpCount)
+        uuids(provider, service)
+        awaitSocket()
+        assertEquals(ClassicStats(found = 3, queried = 2, missed = 1, matched = true), link.stats)
+    }
+
+    @Test fun fourSilentCandidatesDoNotBlockFifthOrCauseAnSdpBurst() {
+        link.start(null)
+        for (suffix in 10..13) {
+            val device = adapter.getRemoteDevice("02:00:00:00:00:$suffix")
+            shadowOf(device).setFetchUuidsWithSdpResult(true)
+            found(device)
+        }
+        found(provider)
+        finishInquiry()
+        assertEquals(1, link.stats.queried)
+        loop.idleFor(Duration.ofMillis(4500))
+        assertEquals(4, link.stats.queried)
+        loop.idleFor(Duration.ofMillis(2499))
+        assertEquals(4, link.stats.queried)
+        assertEquals(0, link.stats.timedOut)
+        loop.idleFor(Duration.ofMillis(1))
+        assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+        uuids(provider, service)
+        awaitSocket()
+        loop.idleFor(Duration.ofSeconds(20))
+        assertEquals(ClassicStats(found = 5, queried = 5, timedOut = 1, matched = true), link.stats)
+    }
+
+    @Test fun negativeDispatchIsNotAnOutstandingRequest() {
+        shadowOf(other).setFetchUuidsWithSdpResult(false)
+        link.start(null)
+        found(other)
+        found(provider)
+        finishInquiry()
+        uuids(other, service)
+        assertEquals(0, progress)
+        assertEquals(ClassicStats(found = 2, queried = 1, missed = 1), link.stats)
+        loop.idleFor(Duration.ofMillis(1500))
+        uuids(provider, service)
+        awaitSocket()
+    }
+
+    @Test fun timedOutMatchCancelsOurRepeatedInquiryButUnknownDeviceCannotClaimIt() {
+        link.start(null)
+        found(provider)
+        finishInquiry()
+        loop.idleFor(Duration.ofSeconds(8))
+        assertTrue(adapter.isDiscovering)
+        assertEquals(1, link.stats.timedOut)
+        uuids(other, service)
+        assertNull(link.provider)
+        uuids(provider, service)
+        awaitSocket()
+        assertTrue(link.stats.late)
+        assertTrue(link.stats.matched)
+    }
+
+    @Test fun anotherAppsInquiryDelaysSdpAndConnectionWithoutBeingCancelled() {
+        adapter.startDiscovery()
+        link.start(null)
+        found(provider)
+        loop.idleFor(Duration.ofSeconds(17))
+        assertTrue(adapter.isDiscovering)
+        assertEquals(0, link.stats.queried)
+        adapter.cancelDiscovery()
+        loop.idleFor(Duration.ofMillis(500))
+        assertEquals(1, link.stats.queried)
+        adapter.startDiscovery()
+        uuids(provider, service)
+        assertTrue(adapter.isDiscovering)
+        assertEquals(0, progress)
+        adapter.cancelDiscovery()
+        loop.idleFor(Duration.ofMillis(500))
+        awaitSocket()
+    }
+
+    @Test fun previousServiceIsOnlyAnOptInHintAfterASuccessfulQuery() {
+        val previous = UUID.randomUUID()
+        link.previousService = previous
+        link.start(null)
+        found(provider)
+        uuids(provider, previous)
+        finishInquiry()
+        uuids(other, previous)
+        loop.idleFor(Duration.ofSeconds(3))
+        assertNull(link.provider)
+        uuids(provider, previous)
+        loop.idleFor(Duration.ofMillis(1999))
+        assertNull(link.provider)
+        loop.idleFor(Duration.ofMillis(1))
+        awaitSocket()
+        assertTrue(link.usedPrevious)
+        assertEquals(ClassicStats(found = 1, queried = 1, missed = 1, reused = true), link.stats)
+    }
+
+    @Test fun currentUuidPreemptsPreviousServiceHintAndCancelsFallback() {
+        val previous = UUID.randomUUID()
+        link.previousService = previous
+        link.start(null)
+        found(other)
+        found(provider)
+        finishInquiry()
+        uuids(other, previous)
+        loop.idleFor(Duration.ofMillis(1500))
+        uuids(provider, service)
+        loop.idleFor(Duration.ofSeconds(3))
+        awaitSocket()
+        assertFalse(link.usedPrevious)
+        assertTrue(link.stats.matched)
+        assertFalse(link.stats.reused)
+    }
+
+    @Test fun expiredPreviousServiceHintIsNeverUsedForConnection() {
+        val previous = UUID.randomUUID()
+        link.previousService = previous
+        link.start(null)
+        found(provider)
+        finishInquiry()
+        loop.idleFor(Duration.ofSeconds(8))
+        uuids(provider, previous)
+        loop.idleFor(Duration.ofSeconds(3))
+        assertNull(link.provider)
+        assertEquals(0, progress)
+        assertFalse(link.usedPrevious)
     }
 
     @Test fun repeatInquiryAfterWrongCodeAndRecoverFromLostScanAndSdpCallbacks() {
@@ -153,5 +301,7 @@ class ClassicLinkTest {
         link.start(provider)
         awaitSocket()
         assertEquals(0, shadowOf(provider).fetchUuidsWithSdpCount)
+        assertEquals(ClassicStats(reused = true), link.stats)
+        assertFalse(link.usedPrevious)
     }
 }

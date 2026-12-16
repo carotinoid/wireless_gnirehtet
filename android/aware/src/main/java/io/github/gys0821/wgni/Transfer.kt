@@ -51,6 +51,8 @@ private const val WINDOW_OFFERS = 0x57473032
 private const val WINDOW_STANDBY = 0x57473033
 private const val WINDOW_ACK = 1
 private const val WINDOW_READY = 2
+private const val PROBE = 8
+private const val PROBE_OK = 9
 private const val RELAY_PORT = 31416
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
@@ -87,13 +89,16 @@ internal class Transfer(
     private val standby: StandbySession? = null,
     private val onStandby: (StandbySession) -> Unit = {},
     private val beforeAttach: (() -> Boolean)? = null,
-    private val onBoost: () -> Unit = {}
+    private val onBoost: () -> Unit = {},
+    private val probeTarget: Transport? = null,
+    private val onProbe: ((Transport) -> Unit)? = null,
+    private val onProbeReady: (() -> Unit)? = null
 ) : Closeable {
     private val offers = offers.toSet()
     private val workers = Executors.newFixedThreadPool(2)
     private val resources = mutableListOf<Closeable>()
     private val vpn = tunnel ?: TunnelSession(::fail)
-    private var attempt = if (beforeAttach == null) vpn.attempt() else null
+    private var attempt = if (beforeAttach == null && probeTarget == null && onProbe == null) vpn.attempt() else null
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
 
@@ -125,6 +130,8 @@ internal class Transfer(
 
     fun requestSwitch(target: Transport) = !ended && wire?.requestSwitch(target) == true
 
+    fun withdrawQueued(target: Transport) = !ended && wire?.withdrawQueued(target) == true
+
     fun cancelSwitch(target: Transport) = !ended && wire?.cancelSwitch(target) == true
 
     fun confirmSwitch(target: Transport, done: () -> Unit) =
@@ -151,6 +158,16 @@ internal class Transfer(
         session?.let(onStandby)
         id?.let(accepted)
         active()
+    }
+
+    // No PeerWire or STOP on an auxiliary connection. Only this short-lived
+    // socket is released, leaving the current transfer and its TUN untouched.
+    @Synchronized private fun finishProbe(ready: () -> Unit) {
+        try {
+            if (!ended) ready()
+        } finally {
+            close()
+        }
     }
 
     @Synchronized private fun <T : Closeable> track(value: T): T {
@@ -299,6 +316,7 @@ internal class Transfer(
     }
 
     private fun Io.serve(peer: PeerStream, relayPort: Int) {
+        if (probeTarget != null) throw IOException("Receiver probe on provider")
         if (!enhanced && standby != null) throw IOException("Standby requires an enhanced link")
         if (enhanced) {
             step = Fault.SEND_ID
@@ -314,7 +332,21 @@ internal class Transfer(
             standby?.let { peer.output.write(it.bytes()) }
             step = Fault.PEER_READ
             peer.readTimeout(8000)
-            if (peer.input.readUnsignedByte() != WINDOW_ACK) throw IOException("Window not accepted")
+            when (peer.input.readUnsignedByte()) {
+                WINDOW_ACK -> Unit
+                PROBE -> {
+                    // Only a direct listener authenticated with a per-session
+                    // credential may accept probes. The requested radio can be
+                    // temporarily absent from the provider's current offers.
+                    if (onProbe == null || standby?.supportsProbe != true) throw IOException("Unexpected probe")
+                    val target = WireMethods.target(peer.input.readUnsignedByte())
+                    step = Fault.PEER_WRITE
+                    peer.output.writeByte(PROBE_OK)
+                    peer.output.flush()
+                    return finishProbe { onProbe(target) }
+                }
+                else -> throw IOException("Window not accepted")
+            }
             peer.readTimeout(0)
         }
         // Competing transports must authenticate and finish the window handshake
@@ -389,6 +421,7 @@ internal class Transfer(
 
     private fun Io.receive(peer: PeerStream) {
         step = Fault.RECEIVE_ID
+        if (probeTarget != null && (window == null || standby?.supportsProbe != true)) return rejectWindow(peer)
         if (!enhanced && standby != null) return rejectWindow(peer)
         peer.readTimeout(8000)
         var methods = emptySet<Transport>()
@@ -403,6 +436,15 @@ internal class Transfer(
             }
             if (window != null && window != offered) return rejectWindow(peer)
             if (standby != null && (session == null || !standby.matches(session))) return rejectWindow(peer)
+            if (probeTarget != null) {
+                val bit = WireMethods.bit(probeTarget) ?: throw IOException("Invalid probe target")
+                step = Fault.PEER_WRITE
+                peer.output.write(byteArrayOf(PROBE.toByte(), bit.toByte()))
+                peer.output.flush()
+                step = Fault.PEER_READ
+                if (peer.input.readUnsignedByte() != PROBE_OK) throw IOException("Invalid probe reply")
+                return finishProbe { onProbeReady?.invoke() }
+            }
             peer.output.writeByte(WINDOW_ACK)
             offered
         } else null

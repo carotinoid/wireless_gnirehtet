@@ -4,17 +4,25 @@
 
 ## 준비
 
-1. Android 11 이상인 두 기기에 `test/bluetooth-0.5.0`에서 빌드한 동일한 APK를 설치합니다. 버전은 0.5.0(11)입니다. 두 기기 모두 집중 대기와 절전 대기를 지원하는 동일한 WG03 APK로 업데이트하세요. 이전 테스트 APK도 버전 번호가 같습니다. 기존 설정과 기록을 유지하려면 이전 설치본과 서명 키가 같아야 합니다.
+1. Android 11 이상인 두 기기에 `test/bluetooth-0.5.0`에서 빌드한 동일한 APK를 설치합니다. 버전은 0.5.0(11)입니다. 두 기기 모두 보조 검색과 전환 취소가 포함된 동일한 테스트 APK로 업데이트하세요. 이전 테스트 APK도 버전 번호가 같습니다. 기존 설정과 기록을 유지하려면 이전 설치본과 서명 키가 같아야 합니다.
 2. **A · 제공 기기**에서 LTE 또는 5G로 웹 페이지를 열어 보고 Termux에서 `bash "$HOME/wgni-0.5.0/relay.sh"`를 실행합니다. **B · 수신 기기**의 모바일 데이터와 다른 VPN을 끕니다. 세 방식을 모두 시험할 때에는 양쪽 기기에서 Wi-Fi와 블루투스를 켜고 Wi-Fi 공유기 연결은 해제합니다.
 3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 양쪽 코드 종류와 코드는 일치해야 합니다. 앱에서 생성한 임의의 코드를 사용하세요. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
 
 ## B에서 통신 방식 선택과 전환
 
-1. A에서 **자동 · B가 선택**으로 공유를 시작합니다. 블루투스 클래식을 포함하려면 Android의 임시 기기 공개 요청을 허용합니다. **A에서 사용 가능** 목록에 실제 지원하는 방식이 나타나는지 확인합니다.
+1. A에서 **자동 · B가 선택**으로 공유를 시작합니다. 블루투스 클래식을 포함하려면 Android의 임시 기기 공개 요청을 허용합니다. **A에서 연결 또는 대기 중** 목록에 실제 지원하는 방식이 나타나는지 확인합니다.
 2. B에서 **Wi-Fi Aware**를 선택하고 연결합니다. B에서 **통신 방식 전환 → 블루투스 클래식**을 누른 뒤 **장거리 블루투스 LE**, **Wi-Fi Aware** 순으로 바꿔 봅니다. A에서 통신 방식을 직접 바꾸거나 코드를 다시 입력할 필요가 없습니다. 공개 시간이 지난 뒤 클래식으로 처음 전환할 때에는 A에서 **A 다시 공개**를 눌러야 할 수 있습니다.
 3. 각 전환 뒤 두 화면과 **로그 → 진단**의 방식이 일치하는지, B에서 새 HTTPS 페이지가 열리는지 확인합니다. VPN과 DNS 설정은 유지됩니다. 전환 중 인터넷이 잠시 끊기고 기존 TCP 연결은 다시 열어야 할 수 있습니다. 타이머를 사용하면 남은 시간이 초기화되지 않는지도 확인합니다.
 4. A에서 사용하지 않는 통신 기능을 끄고 B에서 해당 방식으로 변경해 보세요. 45초 안에 새 경로를 찾지 못해도 기존 경로가 정상이라면 웹 페이지를 열 수 있어야 합니다.
 5. **로그 → 기록**에서 직접 전환 요청, 전환 성공과 실패, 대기 모드 변화를 확인합니다. A가 특정 방식 한 가지만 허용한 경우에는 전환 버튼이 표시되지 않습니다. B가 선택하는 방식은 A에서 허용한 통신 방식이며 실제 연결에는 두 기기에서 해당 무선 기능이 작동해야 합니다.
+
+## 보조 검색과 전환 취소
+
+1. 양쪽에서 지원하는 무선 기능과 앱 권한을 모두 켭니다. Wi-Fi Aware로 연결한 뒤 B에서 블루투스 클래식으로 전환합니다. **로그 → 진단**에서 선택한 방식과 보조 검색 방식을 확인합니다. 기존 연결로 A에 대기 강화를 요청하고, 다른 사용 가능한 방식으로도 같은 세션의 A를 찾습니다. 보조 검색이 성공해도 데이터는 선택한 방식으로만 전환됩니다.
+2. A의 클래식 공개 시간이 끝날 때까지 기다립니다. 기기 공개 상태가 연결 대기 목록과 별도로 표시되는지 확인합니다. B에서 A를 찾을 수 없다면 **A 다시 공개**를 누릅니다. 주변 기기가 많을 때는 B의 진단에서 기기 감지, 서비스 조회, 시간 초과와 늦은 일치 응답을 살펴봅니다.
+3. B에서 새 방식을 탐색하거나 인증하는 중에 **전환 취소**를 누릅니다. 기존 경로로 새 웹 페이지를 열고 VPN과 타이머가 유지되는지 확인합니다. **로그 → 기록**에 취소가 남고 45초 뒤 전환 실패가 추가되지 않아야 합니다. 새 경로로 VPN이 바뀌면 취소 버튼이 사라집니다.
+4. 전환을 시도하는 동안 기존 경로를 끄고 취소합니다. 원래 무선 기능을 다시 켜면 남은 복구 시간 내에 원래 방식으로 연결을 시도해야 합니다. 취소 후 같은 방식을 다시 골라도 앞선 시도의 결과가 개입하지 않아야 합니다.
+5. 장거리 블루투스 LE와 클래식을 함께 검색하면 선택한 방식에 먼저 3초를 줍니다. 연결 설정이 시작되면 다른 블루투스 검색을 중단합니다. Android의 검색 제한에 따라 보조 검색이 늦어질 수 있습니다.
 
 ## 기존 경로가 불안정할 때
 
@@ -40,7 +48,7 @@
 
 - **인터넷과 트래픽** · B에서 새 HTTPS 페이지를 열고 양쪽 **로그 → 진단**의 송수신량과 최근 응답을 확인합니다. **인터넷 검사**를 승인하면 Google의 `connectivitycheck.gstatic.com`에 HTTPS 요청을 한 번 보냅니다. Google에 공인 IP가 보이며 데이터 요금이 발생할 수 있습니다. A는 모바일 데이터, B는 WGNI VPN 경로를 사용합니다.
 - **DNS** · 일반 UDP 53 질의에서 응답이 8초 이상 지연되면 B의 진단과 기록에 경고가 나타나는지 확인합니다. 정상 응답 뒤 회복 기록도 확인합니다. 암호화된 DNS를 쓰는 앱의 질의는 이 통계에 포함되지 않습니다.
-- **복구와 종료** · [고정 코드](../README.md#fixed-code)로 연결하고 B의 블루투스를 잠시 껐다 켭니다. 같은 세션이 유지되면 B가 재연결하고 트래픽이 재개되는지 확인합니다. A에서 공유를 끝내면 B의 VPN도 종료되어야 합니다. 일회용 코드는 연결이 끊긴 뒤 새로 발급합니다. [타이머 릴레이](../README.md#sharing-timer)에서도 만료 시 종료되는지 확인합니다.
+- **복구와 종료** · [고정 코드](../README.md#fixed-code)로 연결하고 B의 블루투스를 잠시 껐다 켭니다. 같은 세션이 유지되면 B가 재연결하고 트래픽이 재개되는지 확인합니다. A에서 공유를 끝내면 B의 VPN도 종료되어야 합니다. 일회용 세션의 복구 시간이 끝나면 새 코드를 발급합니다. [타이머 릴레이](../README.md#sharing-timer)에서도 만료 시 종료되는지 확인합니다.
 - **오류와 개인정보** · 서로 다른 코드로는 연결이 완료되지 않아야 합니다. 검색 시간 초과나 연결 실패가 발생할 수 있습니다. **로그 → 기록**에서 최초 오류와 통신 방식을 양쪽에서 비교합니다. **내보내기** 파일에 코드, PIN, 기기 주소, 패킷 내용이 없는지 확인합니다. 이전 0.5.0의 기록에는 Wi-Fi Aware가 표시됩니다.
 
 ## English checklist
@@ -51,3 +59,4 @@
 4. In fixed mode, toggle Bluetooth on B and check reconnection to the same session. Test a deliberate stop and timer expiry separately. Compare **Log → History** on both devices and verify that the exported text includes the method and omits secrets and device addresses.
 5. Repeat the [Wi-Fi Aware tests](aware-test.md) with Wi-Fi enabled. Record device models, Android versions, method, distance and any error codes for each run.
 6. With Auto on A, disable only the active radio. During the 90-second recovery period, use B to select a working alternate. Repeat while disabling the original path during discovery. Check the standby state, new traffic and unchanged VPN on B. A failed 45-second search should leave a healthy primary link available.
+7. Cancel a switch during discovery and authentication. Verify that the original VPN, DNS and timer survive. Repeat after losing the original link and check that recovery resumes on the original method. Review Classic visibility, SDP counts and helper outcomes on both devices.

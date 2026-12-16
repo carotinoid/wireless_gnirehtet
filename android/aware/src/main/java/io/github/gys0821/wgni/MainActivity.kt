@@ -26,6 +26,11 @@ internal object Link {
     var standbyFast: Boolean? = null
     var switchOptions: Set<Transport> = emptySet()
     var switchTransport: ((Transport) -> Unit)? = null
+    var cancelSwitch: (() -> Unit)? = null
+    var refreshVisibility: (() -> Unit)? = null
+    var classicVisible: Boolean? = null
+    var visibilityResult: ((Int) -> Unit)? = null
+    var renewingVisibility = false
     var message = R.string.idle
         private set
     var provider: Boolean? = null
@@ -74,7 +79,14 @@ internal object Link {
 
     fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null, fixed: Boolean = false) {
         val active = host != null && (status == R.string.active || status == R.string.dns_delay)
-        if (host != true) standbyFast = null
+        if (host != false) cancelSwitch = null
+        if (host != true) {
+            standbyFast = null
+            classicVisible = null
+            visibilityResult = null
+            refreshVisibility = null
+            renewingVisibility = false
+        }
         if (host != true || !fixed) {
             deadlineMs = null
             changeTimer = null
@@ -165,6 +177,9 @@ class MainActivity : WgniActivity() {
         text(R.id.switch_transport).setOnClickListener {
             if (canSwitch()) Link.switchTransport?.let { chooseTransport(it) }
         }
+        text(R.id.cancel_switch).setOnClickListener {
+            if (Link.provider == false) Link.cancelSwitch?.invoke()
+        }
         val config = resources.configuration
         if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
             findViewById<View>(R.id.brand).visibility = View.GONE
@@ -187,7 +202,10 @@ class MainActivity : WgniActivity() {
         text(R.id.forget).setOnClickListener { dialogs.forget(host) }
         text(R.id.dns_edit).setOnClickListener { if (!host) dns.edit() }
         text(R.id.bt_renew).setOnClickListener {
-            if (canRenew()) requestVisibility(RENEW_VISIBLE)
+            if (canRenew() && !Link.renewingVisibility) {
+                Link.renewingVisibility = true
+                requestVisibility(RENEW_VISIBLE)
+            }
         }
         toggle.setOnClickListener {
             if (Link.provider != null) {
@@ -259,19 +277,25 @@ class MainActivity : WgniActivity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
         if (code == START_VISIBLE) {
-            // Android returns the approved duration in seconds. A renewal never starts a session.
-            completeVisibility(if (result > 0) null else R.string.bt_visibility)
+            // Android can approve a shorter duration than we requested.
+            completeVisibility(result)
+        } else if (code == RENEW_VISIBLE && Link.renewingVisibility) {
+            // The original provider session owns the prompt, even across rotation.
+            Link.renewingVisibility = false
+            Link.visibilityResult?.invoke(result)
         } else if (code == 2 && Link.provider == null) {
             if (result == RESULT_OK && !host) launch() else rejected(R.string.vpn_permission)
         }
     }
 
-    private fun completeVisibility(error: Int?) {
+    private fun completeVisibility(seconds: Int, error: Int = R.string.bt_visibility) {
         val pending = pendingClassic ?: return
         pendingClassic = null
         if (Link.provider != null || !host || pending.getString("transport") != transport.name ||
             pending.getBoolean("fixed") != fixed) return
-        if (error != null) {
+        if (seconds > 0) {
+            pending.putInt("visibleSeconds", seconds)
+        } else {
             if (transport != Transport.AUTO || autoMethods().none { it != Transport.CLASSIC }) return rejected(error)
             pending.putBoolean("skipClassic", true)
         }
@@ -310,7 +334,7 @@ class MainActivity : WgniActivity() {
             .setNegativeButton(android.R.string.cancel, null).create())
     }
 
-    private fun canSwitch() = Link.provider == false && Link.message != R.string.direct_switching &&
+    private fun canSwitch() = Link.provider == false && Link.cancelSwitch == null && Link.message != R.string.direct_switching &&
         Link.switchTransport != null && Link.switchOptions.any { it != Transport.AUTO && it != Link.transport }
 
     // An older permission prompt must never move a new receiver session.
@@ -336,11 +360,11 @@ class MainActivity : WgniActivity() {
         }
     }
 
-    private fun canRenew() = Link.provider == true &&
-        ((Link.transport == Transport.CLASSIC && Link.fixed && Link.message == R.string.fixed_waiting) ||
-            (Transport.CLASSIC in Link.offered && (Link.message == R.string.waiting ||
-                Link.message == R.string.fixed_waiting || Link.message == R.string.active ||
-                Link.message == R.string.switching || Link.message == R.string.direct_recovery)))
+    private fun canRenew() = Link.provider == true && when (Link.message) {
+        R.string.waiting, R.string.fixed_waiting -> Link.transport == Transport.CLASSIC || Transport.CLASSIC in Link.offered
+        R.string.active, R.string.switching, R.string.direct_recovery -> Transport.CLASSIC in Link.offered
+        else -> false
+    }
 
     private fun discoverable(): Boolean {
         // Only B needs to scan. On Android 12+ A may query visibility if it already has that grant.
@@ -362,8 +386,11 @@ class MainActivity : WgniActivity() {
             startActivityForResult(intent, request)
         } catch (e: RuntimeException) {
             val reason = if (e is SecurityException) R.string.bt_permission else R.string.bt_visibility
-            if (request == START_VISIBLE) completeVisibility(reason)
-            else Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            if (request == START_VISIBLE) completeVisibility(0, reason)
+            else {
+                Link.renewingVisibility = false
+                Toast.makeText(this, reason, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -403,6 +430,7 @@ class MainActivity : WgniActivity() {
 
     override fun onResume() {
         super.onResume()
+        Link.refreshVisibility?.invoke()
         Link.listener = ::render
         resumed = true
         render()
@@ -543,15 +571,32 @@ class MainActivity : WgniActivity() {
         }
         val change = canSwitch()
         text(R.id.switch_transport).visibility = if (change) View.VISIBLE else View.GONE
+        val cancel = Link.provider == false && Link.cancelSwitch != null
+        text(R.id.cancel_switch).visibility = if (cancel) View.VISIBLE else View.GONE
         val renew = canRenew()
         text(R.id.bt_renew).visibility = if (renew) View.VISIBLE else View.GONE
+        text(R.id.bt_visibility_status).apply {
+            visibility = if (renew) View.VISIBLE else View.GONE
+            val visible = Link.classicVisible
+            setText(when (visible) {
+                true -> R.string.bt_visible
+                false -> R.string.bt_visibility_expired
+                null -> R.string.bt_visibility_unknown
+            })
+            setTextColor(getColor(when (visible) {
+                true -> R.color.focus
+                false -> R.color.status_warn
+                null -> R.color.secondary
+            }))
+        }
         text(R.id.help).apply {
             visibility = when {
-                renew || change || status == R.string.active || status == R.string.direct_recovery -> View.VISIBLE
+                cancel || renew || change || status == R.string.active || status == R.string.direct_recovery -> View.VISIBLE
                 running || status == unavailable -> View.GONE
                 else -> View.VISIBLE
             }
             setText(when {
+                cancel -> R.string.cancel_switch_help
                 status == R.string.direct_recovery -> if (renew || (change && Transport.CLASSIC in Link.switchOptions))
                     R.string.direct_recovery_classic_help else R.string.direct_recovery_help
                 status == R.string.active && Link.diagnostic == getString(R.string.switch_failed) -> R.string.switch_failed

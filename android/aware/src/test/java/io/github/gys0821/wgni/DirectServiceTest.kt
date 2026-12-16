@@ -6,6 +6,8 @@ import android.bluetooth.*
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Network
+import android.net.wifi.aware.WifiAwareManager
+import org.robolectric.shadows.ShadowWifiAwareManager
 import android.os.Looper
 import android.os.ParcelUuid
 import java.io.Closeable
@@ -37,6 +39,7 @@ class DirectServiceTest {
     private val device = adapter.getRemoteDevice("22:33:44:55:66:77")
     private val code = PairCode.generate()
     private val session = StandbySession()
+    private var offered = 6
     private val tun = TestTun()
     private val intent = Intent(app, LinkService::class.java)
         .putExtra("transport", "CLASSIC").putExtra("code", code)
@@ -90,7 +93,7 @@ class DirectServiceTest {
         peer.output.apply {
             writeInt(0x57473033)
             writeLong(17)
-            writeByte(6) // CLASSIC and CODED.
+            writeByte(offered)
             write(session.bytes())
             flush()
         }
@@ -128,7 +131,7 @@ class DirectServiceTest {
         }
         val peer = handshake(socket, Transport.CLASSIC, code, fixed)
         assertEquals(LogEvent.CONNECTED, history.last().event)
-        assertEquals(setOf(Transport.CLASSIC, Transport.CODED), Link.switchOptions)
+        assertEquals(WireMethods.decode(offered), Link.switchOptions)
         assertNotNull(Link.switchTransport)
         return peer
     }
@@ -271,5 +274,109 @@ class DirectServiceTest {
         assertFalse(tun.closed)
         assertTrue(history.any { it.event == LogEvent.SWITCH_FAILED })
         assertEquals(LogEvent.RETRY, history.last().event)
+    }
+
+    @Test fun cancelKeepsOriginalTrafficAndRejectsLateCallbacksEvenAfterReselection() {
+        val original = classic()
+        val task = getField<Transfer>(service, "transfer")
+        val since = Link.activeSince
+        val coded = selectCoded()
+        val cancel = requireNotNull(Link.cancelSwitch)
+        val delayedFailure = getField<(Fault, Exception?) -> Unit>(coded, "fail")
+        cancel()
+        assertNull(Link.cancelSwitch)
+        assertEquals(R.string.active, Link.message)
+        assertSame(task, getField<Transfer>(service, "transfer"))
+        assertEquals(since, Link.activeSince)
+        assertFalse(tun.closed)
+        assertTrue(routes.isEmpty())
+        assertEquals(LogEvent.SWITCH_CANCELLED, history.last().event)
+        assertEquals(Transport.CODED, history.last().transport)
+        assertFalse(LogText(app).isIssue(history.last()))
+        delayedFailure(Fault.BT_CONNECT, null)
+        main.idleFor(Duration.ofSeconds(46))
+        assertTrue(history.none { it.event == LogEvent.SWITCH_FAILED })
+        ping(original)
+
+        val next = selectCoded()
+        val current = requireNotNull(Link.cancelSwitch)
+        cancel()
+        assertSame(current, Link.cancelSwitch)
+        completeCoded(next)
+        current()
+        assertNull(Link.cancelSwitch)
+        assertEquals(LogEvent.SWITCHED, history.last().event)
+        assertEquals(Transport.CODED, Link.transport)
+    }
+
+    @Test fun cancelWhenTheOriginalLinkIsLostResumesItWithinTheOriginalWindow() {
+        val peer = classic()
+        selectCoded()
+        val cancel = requireNotNull(Link.cancelSwitch)
+        shadowOf(peer.socket as BluetoothSocket).inputStreamFeeder.close()
+        await { routes.isNotEmpty() }
+        main.idleFor(Duration.ofSeconds(8))
+        assertSame(cancel, Link.cancelSwitch)
+        assertTrue(history.any { it.event == LogEvent.ASSIST_START && it.transport == Transport.CLASSIC })
+        cancel()
+        assertTrue(history.any { it.event == LogEvent.SWITCH_CANCELLED })
+        assertNull(Link.cancelSwitch)
+        assertNotNull(Link.switchTransport)
+        assertEquals(R.string.direct_recovery, Link.message)
+        assertNull(getField<AssistSearch?>(service, "assistance"))
+        val retry = getField<Any>(service, "receiverMove")
+        assertEquals(Transport.CLASSIC, getField<Transport>(retry, "method"))
+        assertFalse(tun.closed)
+        main.idleFor(Duration.ofSeconds(81))
+        assertFalse(tun.closed)
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(tun.closed)
+        assertNull(Link.cancelSwitch)
+    }
+
+    @Test fun switchWithAllThreeRadiosUsesLiveAndStandbyHelpersAndCancelsBoth() {
+        shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES)
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
+        shadowOf(manager).apply {
+            setAvailable(true)
+            setSessionDetached(true)
+            setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, android.os.Binder(), 1))
+            setDiscoverySessionToSubscribe(ShadowWifiAwareManager.newSubscribeDiscoverySession(manager, 1, 2))
+        }
+        offered = 7
+        val peer = classic()
+        selectCoded()
+        val search = requireNotNull(getField<AssistSearch?>(service, "assistance"))
+        assertEquals(setOf(Transport.AWARE), search.methods)
+        val data = requireNotNull(Link.inspect?.invoke())
+        assertEquals(Transport.CODED, data.switchTarget)
+        assertEquals(setOf(Transport.CLASSIC, Transport.AWARE), data.assisting)
+        assertEquals(data.assisting, history.filter { it.event == LogEvent.ASSIST_START }.map { it.transport }.toSet())
+        requireNotNull(Link.cancelSwitch)()
+        assertTrue(search.methods.isEmpty())
+        assertNull(Link.inspect?.invoke()?.switchTarget)
+        assertTrue(requireNotNull(Link.inspect?.invoke()).assisting.isEmpty())
+        ping(peer)
+        assertTrue(routes.isEmpty())
+        main.idleFor(Duration.ofSeconds(45))
+        assertTrue(history.none { it.event == LogEvent.SWITCH_FAILED || it.event == LogEvent.ASSIST_FAILED })
+    }
+
+    @Test fun cancelDuringAuthenticationStopsWorkBeforeRouteChange() {
+        classic()
+        val coded = selectCoded()
+        val socket = device.createInsecureL2capChannel(0x81)
+        socket.connect()
+        getField<() -> Unit>(coded, "progress")()
+        getField<(BluetoothSocket) -> Unit>(coded, "ready")(socket)
+        await { shadowOf(socket).outputStreamSink.available() > 0 }
+        requireNotNull(Link.cancelSwitch)()
+        main.idleFor(Duration.ofSeconds(46))
+        assertFalse(socket.isConnected)
+        assertFalse(tun.closed)
+        assertEquals(Transport.CLASSIC, Link.transport)
+        assertTrue(routes.isEmpty())
+        assertEquals(LogEvent.SWITCH_CANCELLED, history.last().event)
     }
 }

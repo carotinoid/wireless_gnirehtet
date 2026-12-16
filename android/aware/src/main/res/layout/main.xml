@@ -38,10 +38,14 @@
                     android:textColor="@color/secondary" android:saveEnabled="false"/>
                 <TextView style="@style/Body" android:id="@+id/auto_methods" android:visibility="gone"
                     android:layout_marginTop="8dp" android:saveEnabled="false"/>
+                <TextView style="@style/Label" android:id="@+id/bt_visibility_status" android:visibility="gone"
+                    android:accessibilityLiveRegion="polite" android:layout_marginTop="8dp" android:saveEnabled="false"/>
                 <TextView style="@style/Body" android:id="@+id/help" android:layout_marginTop="8dp"
                     android:textColor="@color/secondary"/>
                 <Button android:id="@+id/switch_transport" style="@style/Control" android:text="@string/switch_transport"
                     android:visibility="gone" android:layout_marginTop="10dp" android:drawableEnd="@drawable/ic_next"/>
+                <Button android:id="@+id/cancel_switch" style="@style/Primary" android:text="@string/cancel_switch"
+                    android:visibility="gone" android:layout_marginTop="10dp" android:saveEnabled="false"/>
                 <Button android:id="@+id/bt_renew" style="@style/Control" android:text="@string/bt_renew"
                     android:visibility="gone" android:layout_marginTop="10dp"/>
             </LinearLayout>

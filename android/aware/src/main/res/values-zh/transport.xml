@@ -2,10 +2,12 @@
     <string name="transport_method">连接方式</string>
     <string name="transport_auto">自动 · 由 B 选择</string>
     <string name="auto_intro">A 提供可用的连接方式，B 使用相同的代码选择其中一种。使用经典蓝牙时，请允许 Android 让 A 在最多 5 分钟内可被发现。</string>
-    <string name="auto_methods">A 上可用的方式 · %1$s</string>
+    <string name="auto_methods">A 已连接或正在监听 · %1$s</string>
     <string name="auto_unavailable">暂无可用的连接方式。请检查 Wi-Fi、蓝牙和应用权限。使用 Wi-Fi Aware 时，Android 11 和 12 还需要开启定位服务。</string>
     <string name="switch_transport">切换连接方式</string>
-    <string name="switch_hint">切换时上网可能短暂中断。使用经典蓝牙时，可能需要让 A 再次可见。</string>
+    <string name="cancel_switch">取消切换</string>
+    <string name="cancel_switch_help">取消切换后，VPN 会话仍会保留。</string>
+    <string name="switch_hint">B 可能通过其他连接方式发送切换请求。切换时上网可能短暂中断。如果经典蓝牙无法连接，请让 A 再次可见。</string>
     <string name="direct_recovery">连接已断开 · 最多等待 90 秒以重新连接</string>
     <string name="direct_recovery_help">请将两台设备靠近。现在可以在 B 上尝试其他可用的连接方式。</string>
     <string name="direct_recovery_classic_help">现在可以在 B 上尝试其他连接方式。如果使用经典蓝牙时找不到 A，请让 A 再次可见。</string>
@@ -19,6 +21,9 @@
     <string name="coded_intro">请开启蓝牙并将两台设备靠近。B 会自动查找使用相同代码的 A，无需手动配对。LE Coded PHY 模式优先考虑传输距离，速度较慢。</string>
     <string name="bt_pair_first">旧版应用要求提供端已配对。</string>
     <string name="bt_visibility">请在 A 上允许蓝牙设备暂时可见，以便 B 查找 A。</string>
+    <string name="bt_visible">经典蓝牙 · 附近的设备可发现 A</string>
+    <string name="bt_visibility_expired">经典蓝牙 · A 的可见时间可能已结束</string>
+    <string name="bt_visibility_unknown">经典蓝牙 · A 的可见状态未知</string>
     <string name="bt_renew">让 A 再次可见</string>
     <string name="bt_renew_help">如果 B 找不到 A，请让 A 再次可见，最长 5 分钟。共享会继续。</string>
     <string name="bt_permission">请授予“附近的设备”权限。运行 Android 11 的 B 在扫描蓝牙设备时还需精确位置权限，并且要开启定位服务。</string>

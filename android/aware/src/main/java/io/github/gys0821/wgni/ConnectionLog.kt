@@ -7,6 +7,12 @@ import org.json.JSONObject
 internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary) {
     START(R.string.log_start),
     SEARCH(R.string.log_search),
+    CLASSIC_SEARCH(R.string.log_classic_search),
+    CLASSIC_VISIBLE(R.string.log_classic_visible),
+    CLASSIC_HIDDEN(R.string.log_classic_hidden),
+    ASSIST_START(R.string.log_assist_start),
+    ASSIST_FOUND(R.string.log_assist_found, R.color.focus),
+    ASSIST_FAILED(R.string.log_assist_failed),
     STANDBY(R.string.log_standby),
     STANDBY_FAST(R.string.log_standby_fast),
     STANDBY_LOW(R.string.log_standby_low),
@@ -14,6 +20,7 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     CONNECTED(R.string.active, R.color.focus),
     DIRECT_REQUEST(R.string.log_direct_request),
     SWITCHING(R.string.log_switching),
+    SWITCH_CANCELLED(R.string.log_switch_cancelled),
     SWITCHED(R.string.log_switched, R.color.focus),
     SWITCH_FAILED(R.string.log_switch_failed, R.color.status_warn),
     METHOD_FAILED(R.string.log_method_failed, R.color.status_warn),
@@ -43,6 +50,13 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     FAILED(R.string.log_failed, R.color.danger),
     LOST(R.string.log_lost, R.color.danger),
     STOPPED(R.string.log_stopped);
+
+    // Advisory events may refer to a different radio than the current link.
+    val advisory get() = when (this) {
+        ASSIST_START, ASSIST_FOUND, ASSIST_FAILED, CLASSIC_SEARCH, CLASSIC_VISIBLE, CLASSIC_HIDDEN,
+        SWITCH_CANCELLED -> true
+        else -> false
+    }
 
     val issue get() = when (this) {
         SWITCH_FAILED, METHOD_FAILED,
@@ -116,7 +130,11 @@ internal class ConnectionLog(context: Context) {
         if (fault != null) row.put("fault", fault.name)
         if (value != 0L) row.put("value", value)
         if (session > 0) row.put("session", session)
-        if (snapshot != null) row.put("snapshot", snapshot.json().put("transport", transport.name))
+        if (snapshot != null) {
+            val data = snapshot.json()
+            if (!event.advisory) data.put("transport", transport.name)
+            row.put("snapshot", data)
+        }
         val editor = prefs.edit().putString(slot(id), row.toString()).putLong(HEAD, id)
         if (event == LogEvent.START && session > 0) editor.putLong(SESSION, session)
         editor.apply()

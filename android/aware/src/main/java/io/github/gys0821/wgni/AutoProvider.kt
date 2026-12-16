@@ -26,7 +26,8 @@ internal class AutoProvider(
     private val standby: StandbySession? = null,
     private val direct: Boolean = false,
     private val issueSession: Boolean = false,
-    private val boost: () -> Unit = {}
+    private val boost: () -> Unit = {},
+    private val assisted: (Transport, Transport) -> Unit = { _, _ -> }
 ) : Closeable {
     init {
         require(direct == (standby != null) && !(direct && issueSession))
@@ -179,9 +180,26 @@ internal class AutoProvider(
                 } },
                 checkQuality = { onWinner(checkQuality) },
                 onBoost = { onWinner(boost) },
+                onProbe = if (direct) ::probed else null,
                 onSwitch = { target -> onWinner { requestSwitch(target) } },
                 failure = { issue, error -> main.post { fault(issue, error) } }
             ).also { transfer = it }
+        }
+
+        // A helper authenticated the session but did not request admission.
+        // Retire only this socket. The service may immediately rearm the
+        // listener while a separate candidate continues the actual move.
+        private fun probed(target: Transport) {
+            main.post {
+                synchronized(gate) {
+                    if (closed || winner != null || candidates[method] !== this) return@post
+                    candidates.remove(method)
+                }
+                close()
+                if (closed || winner != null) return@post
+                assisted(method, target)
+                if (winner == null) report()
+            }
         }
 
         // Transfer calls this after authentication and window acknowledgement,

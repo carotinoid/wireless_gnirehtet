@@ -12,12 +12,16 @@ internal class StandbySession(token: ByteArray) {
     companion object {
         const val SIZE = 32
         private val random = SecureRandom()
+        private val probeMarker = "WGP1".toByteArray()
     }
 
-    constructor() : this(ByteArray(SIZE).also(random::nextBytes))
+    // A capability prefix keeps WG03 the same size for older peers. Received
+    // tokens remain byte-for-byte intact, including the 28 random suffix bytes.
+    constructor() : this(probeMarker + ByteArray(SIZE - probeMarker.size).also(random::nextBytes))
 
     init { require(token.size == SIZE) }
     private val token = token.copyOf()
+    val supportsProbe = this.token.copyOf(probeMarker.size).contentEquals(probeMarker)
 
     fun bytes() = token.copyOf()
     fun matches(other: StandbySession) = MessageDigest.isEqual(token, other.token)

@@ -1,4 +1,20 @@
 <resources>
+    <string name="log_switch_cancelled">已取消切换到%1$s</string>
+    <string name="log_classic_search">经典蓝牙搜索摘要</string>
+    <string name="log_classic_visible">可通过经典蓝牙发现 A</string>
+    <string name="log_classic_hidden">无法确认 A 的经典蓝牙可见性</string>
+    <string name="log_assist_start">已通过%1$s启动辅助搜索</string>
+    <string name="log_assist_found">已通过%1$s辅助搜索确认对端设备</string>
+    <string name="log_assist_failed">无法通过%1$s进行辅助搜索</string>
+    <string name="diag_switch_target">目标连接方式 · %1$s</string>
+    <string name="diag_assisting">辅助搜索方式 · %1$s</string>
+    <string name="diag_classic_search">经典蓝牙 · 检测到设备 %1$d 次 · SDP 查询 %2$d 次</string>
+    <string name="diag_classic_results">SDP · 无匹配或查询失败 %1$d 次 · 超时 %2$d 次</string>
+    <string name="diag_classic_matched">已找到匹配的经典蓝牙服务</string>
+    <string name="diag_classic_unmatched">尚未找到匹配的经典蓝牙服务</string>
+    <string name="diag_classic_late">SDP 超时后找到匹配的经典蓝牙服务</string>
+    <string name="diag_classic_reused">使用先前已知的经典蓝牙设备</string>
+    <string name="hint_classic_hidden">可见时间可能已到期。如果 B 找不到 A，请让 A 再次可见。</string>
     <string name="log_bt_wait">等待开启蓝牙</string>
     <string name="log_bt_setup">蓝牙连接设置异常</string>
     <string name="log_bt_scan">蓝牙扫描失败</string>
@@ -17,7 +33,7 @@
     <string name="diag_bt_channel">蓝牙通道 · %1$s</string>
     <string name="diag_coded_phy">建立连接时已确认发送和接收均使用 LE Coded PHY</string>
     <string name="hint_bt_write">请将两台设备靠近并暂停大文件传输。检查两端的省电设置。</string>
-    <string name="hint_rfcomm">请在 A 上临时开启蓝牙可见性，再在 B 上点按“连接”。使用固定代码时，若可见性已过期，请点按“让 A 再次可见”。</string>
-    <string name="hint_coded">请将两台设备靠近，双方均选择长距离模式。先在 A 上启动共享，再在 B 上连接。</string>
+    <string name="hint_rfcomm">请确认 A 支持通过经典蓝牙共享，且两端的连接码相同。如果 B 找不到 A，请让 A 再次可见。</string>
+    <string name="hint_coded">请将两台设备靠近。确认 A 已开启长距离蓝牙共享，然后在 B 上连接。</string>
     <string name="hint_bt_transfer">请检查两端的连接码、A 的 Termux 中继和 B 的 VPN 权限。</string>
 </resources>

@@ -24,6 +24,8 @@ internal class DirectReceiver(
     private var link: Closeable? = null
     private var closed = false
     private var delivered = false
+    var previousService: java.util.UUID? = null
+    val classicStats: ClassicStats? get() = (link as? ClassicLink)?.stats
     val provider: BluetoothDevice? get() = (link as? ClassicLink)?.provider
 
     fun start() {
@@ -54,6 +56,7 @@ internal class DirectReceiver(
                     val id = BluetoothProtocol.serviceId(method, code, fixed)
                     if (method == Transport.CLASSIC) {
                         val classic = ClassicLink(context, main, false, id, ::progress, ::ready, ::fault)
+                        classic.previousService = previousService
                         link = classic
                         classic.start(resume)
                     } else {

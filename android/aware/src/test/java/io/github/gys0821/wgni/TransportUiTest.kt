@@ -42,6 +42,7 @@ class TransportUiTest {
     private val selector get() = activity.findViewById<Button>(R.id.transport_picker)
     private val toggle get() = activity.findViewById<Button>(R.id.toggle)
     private val state get() = activity.findViewById<TextView>(R.id.state).text
+    private val visibilityStatus get() = activity.findViewById<TextView>(R.id.bt_visibility_status)
 
     @Before fun setUp() {
         shadowOf(app.packageManager).apply {
@@ -134,6 +135,7 @@ class TransportUiTest {
         val intent = requireNotNull(shadowOf(app).nextStartedService)
         assertEquals("AUTO", intent.getStringExtra("transport"))
         assertTrue(intent.getBooleanExtra("skipClassic", false))
+        assertFalse(intent.hasExtra("visibleSeconds"))
         assertTrue(ConnectionLog(app).entries().isEmpty())
     }
 
@@ -161,13 +163,23 @@ class TransportUiTest {
         assertTrue(offered.text.contains(app.getString(Transport.CODED.label)))
         assertFalse(offered.text.contains(app.getString(Transport.AWARE.label)))
         assertTrue(renew.isShown)
+        assertEquals(app.getString(R.string.bt_visibility_unknown), visibilityStatus.text)
         Link.show(R.string.switching, true)
         assertTrue(renew.isShown)
         Link.transport = Transport.CODED
+        Link.classicVisible = true
         Link.show(R.string.active, true)
         assertTrue(renew.isShown)
+        assertTrue(visibilityStatus.isShown)
+        assertEquals(app.getString(R.string.bt_visible), visibilityStatus.text)
+        Link.classicVisible = false
+        Link.listener?.invoke()
+        assertEquals(app.getString(R.string.bt_visibility_expired), visibilityStatus.text)
+        assertTrue(offered.text.contains(app.getString(Transport.CLASSIC.label)))
         assertTrue(activity.findViewById<TextView>(R.id.transport).text.contains(app.getString(Transport.CODED.label)))
         Link.show(R.string.idle)
+        assertNull(Link.classicVisible)
+        assertFalse(visibilityStatus.isShown)
         assertEquals(app.getString(Transport.AUTO.label), selector.text)
         assertFalse(renew.isShown)
     }
@@ -227,6 +239,53 @@ class TransportUiTest {
         assertEquals("AWARE", prefs.getString("transport", null))
         Link.show(R.string.active, false)
         assertEquals("CLASSIC", prefs.getString("transport", null))
+    }
+
+    @Test @Config(qualifiers = "ko-rKR")
+    fun cancelSwitchSurvivesRotationWithoutDisconnectingTheVpn() {
+        var cancelled = 0
+        Link.switchOptions = setOf(Transport.CLASSIC)
+        Link.switchTransport = { fail("The previous picker must stay hidden while switching") }
+        Link.show(R.string.active, false)
+        Link.cancelSwitch = {
+            cancelled++
+            Link.cancelSwitch = null
+            Link.show(R.string.active, false)
+        }
+        Link.show(R.string.direct_switching, false)
+        controller.recreate()
+        val cancel = activity.findViewById<Button>(R.id.cancel_switch)
+        val change = activity.findViewById<Button>(R.id.switch_transport)
+        assertTrue(cancel.isShown)
+        assertEquals("전환 취소", cancel.text)
+        assertFalse(change.isShown)
+        assertTrue(toggle.isShown)
+        assertEquals(activity.getString(R.string.stop), toggle.text)
+        assertEquals(0, cancelled)
+        cancel.performClick()
+        assertEquals(1, cancelled)
+        assertEquals(false, Link.provider)
+        assertEquals(R.string.active, Link.message)
+        assertFalse(cancel.isShown)
+        assertTrue(change.isShown)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun cancellationIsBoundToTheReceiverSessionAndDoesNotRequireAStatusChange() {
+        val cancel = activity.findViewById<Button>(R.id.cancel_switch)
+        Link.show(R.string.active, false)
+        Link.cancelSwitch = { fail("The session has ended") }
+        Link.listener?.invoke()
+        assertTrue(cancel.isShown)
+        Link.show(R.string.idle)
+        assertNull(Link.cancelSwitch)
+        assertFalse(cancel.isShown)
+        Link.cancelSwitch = { fail("A provider cannot cancel a receiver switch") }
+        Link.show(R.string.active, true)
+        assertNull(Link.cancelSwitch)
+        assertFalse(cancel.isShown)
+        cancel.performClick()
+        assertNull(shadowOf(app).nextStartedService)
     }
 
     @Test fun liveSwitchRequiresGrantAndNeverReplacesTheRunningService() {
@@ -300,6 +359,7 @@ class TransportUiTest {
         shadowOf(activity).receiveResult(request, 300, null)
         assertNull(shadowOf(app).nextStartedService)
         assertEquals("CLASSIC", intent.getStringExtra("transport"))
+        assertEquals(300, intent.getIntExtra("visibleSeconds", -1))
         assertFalse(intent.hasExtra("device"))
         assertNotNull(PairCode.parse(intent.getStringExtra("code").orEmpty()))
         Link.transport = Transport.CLASSIC
@@ -327,6 +387,7 @@ class TransportUiTest {
         shadowOf(activity).receiveResult(request, 120, null)
         val intent = requireNotNull(shadowOf(app).nextStartedService)
         assertTrue(intent.getBooleanExtra("fixed", false))
+        assertEquals(120, intent.getIntExtra("visibleSeconds", -1))
         assertEquals(30, intent.getIntExtra(ShareTimer.MINUTES, -1))
         assertFalse(intent.hasExtra("code"))
         assertFalse(intent.hasExtra("relayPin"))
@@ -355,22 +416,50 @@ class TransportUiTest {
         assertNotNull(shadowOf(app).nextStartedService)
     }
 
+    @Test fun oneTimeClassicVisibilityRenewalForwardsTheApprovedDurationOnceAcrossRecreation() {
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
+        val results = mutableListOf<Int>()
+        Link.transport = Transport.CLASSIC
+        Link.visibilityResult = { seconds ->
+            results.add(seconds)
+            Link.classicVisible = seconds > 0
+            Link.listener?.invoke()
+        }
+        Link.show(R.string.waiting, true, PairCode.generate())
+        val renew = activity.findViewById<Button>(R.id.bt_renew)
+        assertTrue(renew.isShown)
+        renew.performClick()
+        val request = visibilityRequest()
+        controller.recreate()
+        shadowOf(activity).receiveResult(request, 90, null)
+        shadowOf(activity).receiveResult(request, 90, null)
+        assertEquals(listOf(90), results)
+        assertEquals(app.getString(R.string.bt_visible), visibilityStatus.text)
+        assertEquals(R.string.waiting, Link.message)
+        assertNull(shadowOf(app).nextStartedService)
+    }
+
     @Test fun renewVisibilityDoesNotRestartOrStopAnExistingSession() {
         val renew = activity.findViewById<Button>(R.id.bt_renew)
         assertFalse(renew.isShown)
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE)
         Link.transport = Transport.CLASSIC
+        val results = mutableListOf<Int>()
+        Link.visibilityResult = { results.add(it) }
         Link.show(R.string.fixed_waiting, true, fixed = true)
         assertTrue(renew.isShown)
         renew.performClick()
         shadowOf(activity).receiveResult(visibilityRequest(), Activity.RESULT_CANCELED, null)
+        assertEquals(listOf(Activity.RESULT_CANCELED), results)
         assertEquals(R.string.fixed_waiting, Link.message)
         assertEquals(true, Link.provider)
         assertTrue(ConnectionLog(app).entries().isEmpty())
         renew.performClick()
         val request = visibilityRequest()
         Link.show(R.string.idle)
+        assertNull(Link.visibilityResult)
         shadowOf(activity).receiveResult(request, 300, null)
+        assertEquals(listOf(Activity.RESULT_CANCELED), results)
         assertNull(shadowOf(app).nextStartedService)
         assertNull(Link.provider)
         assertFalse(renew.isShown)

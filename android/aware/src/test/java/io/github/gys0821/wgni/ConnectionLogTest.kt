@@ -341,6 +341,97 @@ class ConnectionLogTest {
         }
     }
 
+    @Test fun classicDiscoverySummaryAndVisibilitySurviveReopeningInEveryLanguage() {
+        val initial = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CLASSIC)
+        val scan = initial.copy(classic = ClassicStats(found = 12, queried = 8, missed = 4, timedOut = 2,
+            matched = true, late = true))
+        history.record(false, false, LogEvent.CLASSIC_SEARCH, snapshot = scan)
+        history.record(true, false, LogEvent.CLASSIC_VISIBLE, snapshot = initial.copy(classicVisible = true))
+        history.record(true, false, LogEvent.CLASSIC_HIDDEN, snapshot = initial.copy(classicVisible = false))
+        val entries = ConnectionLog(app).entries().reversed()
+        assertEquals(scan, entries.first().snapshot)
+        assertEquals(listOf(null, true, false), entries.map { it.snapshot?.classicVisible })
+        assertTrue(entries.none { it.event.issue || it.event.terminal })
+        val reused = initial.copy(classic = ClassicStats(reused = true))
+        assertEquals(reused, Snapshot.read(reused.json()))
+        assertEquals(initial, Snapshot.read(initial.json()))
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            val export = format.export(entries)
+            for (entry in entries) assertEquals(locale.getString(entry.event.title), format.title(entry))
+            val live = format.readings(scan, false, live = true)
+            for (line in listOf(locale.getString(R.string.diag_classic_search, 12, 8),
+                locale.getString(R.string.diag_classic_results, 4, 2), locale.getString(R.string.diag_classic_late))) {
+                assertTrue(live.contains(line))
+                assertTrue(export.contains(line))
+            }
+            val unconfirmed = locale.getString(R.string.hint_classic_hidden)
+            assertTrue(format.details(entries.last()).contains(unconfirmed))
+            assertFalse(format.details(entries[1]).contains(unconfirmed))
+            assertFalse(format.readings(initial, true, live = true).contains(unconfirmed))
+            assertTrue(format.readings(reused, false).contains(locale.getString(R.string.diag_classic_reused)))
+            assertFalse(format.readings(reused, false).contains(locale.getString(R.string.diag_classic_unmatched)))
+            val empty = initial.copy(classic = ClassicStats())
+            assertTrue(format.readings(empty, false).contains(locale.getString(R.string.diag_classic_unmatched)))
+            val match = initial.copy(classic = ClassicStats(matched = true))
+            assertTrue(format.readings(match, false).contains(locale.getString(R.string.diag_classic_matched)))
+        }
+    }
+
+    @Test fun auxiliarySearchAndCancellationKeepTheLiveTransportAndDoNotReportAnIssue() {
+        val active = Snapshot(stage = Stage.ACTIVE, transport = Transport.AWARE, channels = listOf(5180),
+            assisting = setOf(Transport.CODED), switchTarget = Transport.CLASSIC)
+        val events = listOf(LogEvent.ASSIST_START, LogEvent.ASSIST_FOUND, LogEvent.ASSIST_FAILED)
+        for (event in events) {
+            history.record(false, true, event, snapshot = active, transport = Transport.CODED,
+                fault = if (event == LogEvent.ASSIST_FAILED) Fault.BT_SCAN else null)
+        }
+        history.record(false, true, LogEvent.SWITCH_CANCELLED, snapshot = active, transport = Transport.CLASSIC)
+        val entries = ConnectionLog(app).entries().reversed()
+        assertEquals(events + LogEvent.SWITCH_CANCELLED, entries.map { it.event })
+        assertTrue(entries.all { it.snapshot == active && !it.event.terminal })
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            val live = format.readings(active, false, live = true)
+            val export = format.export(entries)
+            assertTrue(entries.none(format::isIssue))
+            assertTrue(entries.all { format.hint(it) == null })
+            for (entry in entries) {
+                val target = if (entry.event == LogEvent.SWITCH_CANCELLED) Transport.CLASSIC else Transport.CODED
+                val title = locale.getString(entry.event.title, locale.getString(target.label))
+                assertEquals(title, format.title(entry))
+                assertTrue(export.contains(title))
+            }
+            for (line in listOf(locale.getString(R.string.diag_switch_target, locale.getString(Transport.CLASSIC.label)),
+                locale.getString(R.string.diag_assisting, locale.getString(Transport.CODED.label)), "5180 MHz")) {
+                assertTrue(live.contains(line))
+                assertTrue(export.contains(line))
+            }
+            assertFalse(export.contains(locale.getString(R.string.diag_coded_phy)))
+            assertFalse(export.contains("RFCOMM"))
+        }
+    }
+
+    @Test fun discoveryEvidenceOnlyAcceptsKnownTransportNamesAndCounts() {
+        val secrets = listOf("22:33:44:55:66:77", PairCode.generate(), java.util.UUID.randomUUID().toString())
+        val sample = Snapshot(classic = ClassicStats(), assisting = setOf(Transport.AWARE, Transport.CODED))
+        val json = sample.json()
+        json.getJSONArray("assisting").put(secrets[0])
+        json.put("switchTarget", secrets[1])
+        json.getJSONObject("classic").put("service", secrets[2])
+        val decoded = Snapshot.read(json)
+        assertEquals(sample, decoded)
+        history.record(false, true, LogEvent.CLASSIC_SEARCH, snapshot = decoded)
+        val stored = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE).all.toString()
+        val output = LogText(app).export(history.entries())
+        for (value in secrets) {
+            assertFalse(stored.contains(value))
+            assertFalse(output.contains(value))
+        }
+    }
+
     @Test fun classicVisibilityAndDiscoveryAreDistinctFromLegacyPairingFailures() {
         history.record(false, true, LogEvent.FAILED, fault = Fault.BT_PAIR, transport = Transport.CLASSIC)
         history.record(true, false, LogEvent.FAILED, R.string.bt_visibility, transport = Transport.CLASSIC)

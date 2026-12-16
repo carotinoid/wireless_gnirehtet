@@ -1,4 +1,20 @@
 <resources>
+    <string name="log_switch_cancelled">%1$s 방식으로 전환 취소</string>
+    <string name="log_classic_search">블루투스 클래식 검색 결과</string>
+    <string name="log_classic_visible">블루투스 클래식에서 A 검색 가능</string>
+    <string name="log_classic_hidden">A의 블루투스 클래식 공개 상태 확인 필요</string>
+    <string name="log_assist_start">%1$s 보조 검색 시작</string>
+    <string name="log_assist_found">%1$s 보조 검색으로 상대 기기 확인</string>
+    <string name="log_assist_failed">%1$s 보조 검색 사용 불가</string>
+    <string name="diag_switch_target">전환할 통신 방식 · %1$s</string>
+    <string name="diag_assisting">보조 검색 방식 · %1$s</string>
+    <string name="diag_classic_search">블루투스 클래식 · 기기 감지 %1$d회 · SDP 조회 %2$d회</string>
+    <string name="diag_classic_results">SDP · 일치하는 서비스 없음 또는 조회 실패 %1$d회 · 시간 초과 %2$d회</string>
+    <string name="diag_classic_matched">일치하는 블루투스 클래식 서비스 발견</string>
+    <string name="diag_classic_unmatched">아직 일치하는 블루투스 클래식 서비스를 찾지 못함</string>
+    <string name="diag_classic_late">SDP 시간 초과 후 일치하는 블루투스 클래식 서비스 발견</string>
+    <string name="diag_classic_reused">이전에 확인한 블루투스 클래식 기기 사용</string>
+    <string name="hint_classic_hidden">공개 시간이 끝났을 수 있습니다. B에서 A를 찾을 수 없다면 A에서 기기를 다시 공개하세요.</string>
     <string name="log_bt_wait">블루투스가 켜지기를 기다리는 중</string>
     <string name="log_bt_setup">블루투스 연결 설정 문제</string>
     <string name="log_bt_scan">블루투스 검색 실패</string>
@@ -17,7 +33,7 @@
     <string name="diag_bt_channel">블루투스 채널 · %1$s</string>
     <string name="diag_coded_phy">연결 시 송신과 수신 모두 LE Coded PHY 사용 확인</string>
     <string name="hint_bt_write">두 기기를 가까이 두고 대용량 전송을 잠시 멈추세요. 양쪽 기기의 절전 설정을 확인하세요.</string>
-    <string name="hint_rfcomm">A에서 일시적으로 기기 공개를 허용한 뒤 B에서 ‘연결’을 누르세요. 고정 코드 모드에서 공개 시간이 끝나면 ‘A 다시 공개’를 누르세요.</string>
-    <string name="hint_coded">두 기기를 가까이 두고 양쪽에서 장거리 모드를 선택하세요. A에서 먼저 공유를 시작한 뒤 B에서 연결하세요.</string>
+    <string name="hint_rfcomm">A에서 블루투스 클래식으로 공유 중인지, 두 기기의 코드가 같은지 확인하세요. B에서 A를 찾을 수 없다면 A를 다시 공개하세요.</string>
+    <string name="hint_coded">두 기기를 가까이 두세요. A에서 장거리 블루투스로 공유 중인지 확인한 뒤 B에서 연결하세요.</string>
     <string name="hint_bt_transfer">양쪽 기기의 연결 코드, A의 Termux 릴레이, B의 VPN 권한을 확인하세요.</string>
 </resources>
