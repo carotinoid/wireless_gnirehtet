@@ -431,7 +431,7 @@ class TransportUiTest {
         }
     }
 
-    @Test fun fixedCodesEncryptsAndClearsClassicProviderWithReceiverCode() {
+    @Test fun fixedCodesStoresMultipleClassicProvidersAndKeepsThemOnCodeChange() {
         val key = KeyGenerator.getInstance("AES").generateKey()
         val codes = FixedCodes(app) { key }
         val fixedCode = PairCode.generate()
@@ -444,17 +444,31 @@ class TransportUiTest {
         } catch (_: IllegalArgumentException) {
             // Expected.
         }
-        codes.saveClassicProvider("aa:bb:cc:dd:ee:ff")
+        codes.saveClassicProvider("aa:bb:cc:dd:ee:ff", "Phone A")
+        codes.saveClassicProvider("12:34:56:78:9a:bc", "Tablet A")
         assertTrue(codes.hasClassicProvider())
+        assertEquals(2, codes.readClassicProviders().size)
+        assertEquals("12:34:56:78:9A:BC", codes.readClassicProvider())
+        assertEquals("Tablet A", codes.readSelectedClassicProvider()?.alias)
+
+        // Selecting and renaming works independently.
+        codes.selectClassicProvider("AA:BB:CC:DD:EE:FF")
         assertEquals("AA:BB:CC:DD:EE:FF", codes.readClassicProvider())
-        // Saving a new receiver fixed code clears the saved Classic provider.
+        codes.renameClassicProvider("AA:BB:CC:DD:EE:FF", "Main Phone")
+        assertEquals("Main Phone", codes.readSelectedClassicProvider()?.alias)
+
+        // Changing or forgetting the receiver fixed code must NOT clear saved Classic providers.
         codes.save(false, PairCode.generate())
-        assertFalse(codes.hasClassicProvider())
-        assertNull(codes.readClassicProvider())
-        // Forgetting the receiver fixed code also clears the saved Classic provider.
-        codes.saveClassicProvider("12:34:56:78:9A:BC")
-        assertTrue(codes.hasClassicProvider())
+        assertEquals(2, codes.readClassicProviders().size)
+        assertEquals("AA:BB:CC:DD:EE:FF", codes.readClassicProvider())
         codes.forget(false)
+        assertEquals(2, codes.readClassicProviders().size)
+
+        // Removing the selected device falls back to the remaining device.
+        codes.removeClassicProvider("AA:BB:CC:DD:EE:FF")
+        assertEquals(1, codes.readClassicProviders().size)
+        assertEquals("12:34:56:78:9A:BC", codes.readClassicProvider())
+        codes.removeClassicProvider("12:34:56:78:9A:BC")
         assertFalse(codes.hasClassicProvider())
     }
 
@@ -471,7 +485,10 @@ class TransportUiTest {
         val panel = activity.findViewById<android.view.View>(R.id.classic_reconnect_controls)
         val checkbox = activity.findViewById<android.widget.CheckBox>(R.id.classic_saved)
         val hint = activity.findViewById<TextView>(R.id.classic_saved_hint)
+        val deviceRow = activity.findViewById<android.view.View>(R.id.classic_device_row)
+        val pick = activity.findViewById<Button>(R.id.classic_device_pick)
         assertEquals(android.view.View.VISIBLE, panel.visibility)
+        assertEquals(android.view.View.GONE, deviceRow.visibility)
         assertEquals(app.getString(R.string.bt_skip_visibility), checkbox.text)
         assertEquals(app.getString(R.string.bt_skip_visibility_hint), hint.text)
         assertFalse(checkbox.isChecked)
@@ -487,15 +504,20 @@ class TransportUiTest {
         assertTrue(providerIntent.getBooleanExtra("host", false))
         assertTrue(providerIntent.getBooleanExtra("fixed", false))
 
-        // Receiver (B) + Fixed + Classic: hidden when no saved Classic provider exists.
+        // Receiver (B) + Fixed + Classic: shows empty state with Save action when no devices are saved.
         activity.findViewById<Button>(R.id.receiver).performClick()
         select(Transport.CLASSIC)
-        assertEquals(android.view.View.GONE, panel.visibility)
-
-        // Once a Classic provider address is saved, option appears checked by default.
-        codes.saveClassicProvider("12:34:56:78:9A:BC")
-        Link.show(R.string.idle)
         assertEquals(android.view.View.VISIBLE, panel.visibility)
+        assertEquals(android.view.View.GONE, checkbox.visibility)
+        assertEquals(android.view.View.VISIBLE, deviceRow.visibility)
+        assertEquals(android.view.View.GONE, pick.visibility)
+
+        // Once Classic provider addresses are saved, checkbox and picker appear.
+        codes.saveClassicProvider("12:34:56:78:9A:BC", "Work Phone")
+        Link.show(R.string.idle)
+        assertEquals(android.view.View.VISIBLE, checkbox.visibility)
+        assertEquals(android.view.View.VISIBLE, pick.visibility)
+        assertEquals("Work Phone (12:34:56:78:9A:BC)", pick.text)
         assertEquals(app.getString(R.string.bt_saved_connect), checkbox.text)
         assertEquals(app.getString(R.string.bt_saved_connect_hint), hint.text)
         assertTrue(checkbox.isChecked)

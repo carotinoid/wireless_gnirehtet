@@ -21,8 +21,17 @@
     <string name="bt_disabled">Turn on Bluetooth on both devices.</string>
     <string name="bt_unsupported">This device does not support Bluetooth Classic.</string>
     <string name="coded_unsupported">Long Range requires Bluetooth LE Coded PHY and extended advertising. Try Bluetooth Classic.</string>
-    <string name="bt_saved_connect">Connect to previous device</string>
-    <string name="bt_saved_connect_hint">Connects without A\'s 5-minute visibility window. Turn off to find a different A.</string>
-    <string name="bt_skip_visibility">Start without visibility (previous B)</string>
+    <string name="bt_saved_connect">Connect to saved device</string>
+    <string name="bt_saved_connect_hint">Connects without A\'s 5-minute visibility window. Turn off to scan for a new A.</string>
+    <string name="bt_saved_devices">Saved A devices</string>
+    <string name="bt_saved_empty">No saved A device yet · Tap Save to add or connect once</string>
+    <string name="bt_device_add">Save</string>
+    <string name="bt_device_alias">Alias</string>
+    <string name="bt_device_delete">Delete</string>
+    <string name="bt_device_address_hint">Bluetooth address (AA:BB:CC:DD:EE:FF)</string>
+    <string name="bt_device_address_invalid">Enter a valid Bluetooth address (e.g. AA:BB:CC:DD:EE:FF).</string>
+    <string name="bt_device_alias_hint">Alias (optional)</string>
+    <string name="bt_device_delete_confirm">Remove %1$s from saved devices?</string>
+    <string name="bt_skip_visibility">Start without visibility (saved B)</string>
     <string name="bt_skip_visibility_hint">Starts sharing without the 5-minute visibility prompt. Use "Make A visible again" for a new B.</string>
 </resources>

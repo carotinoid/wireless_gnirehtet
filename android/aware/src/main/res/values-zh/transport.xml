@@ -21,8 +21,17 @@
     <string name="bt_disabled">请在两台设备上开启蓝牙。</string>
     <string name="bt_unsupported">此设备不支持经典蓝牙。</string>
     <string name="coded_unsupported">长距离模式需要低功耗蓝牙 LE Coded PHY 和扩展广播支持。请尝试使用经典蓝牙。</string>
-    <string name="bt_saved_connect">连接到上次连接的设备</string>
-    <string name="bt_saved_connect_hint">无需在 A 上开启 5 分钟可见即可直接连接。如需连接其他 A 设备，请关闭此项。</string>
-    <string name="bt_skip_visibility">跳过可见直接开始（仅限上次的 B）</string>
+    <string name="bt_saved_connect">连接到已保存的设备</string>
+    <string name="bt_saved_connect_hint">无需在 A 上开启 5 分钟可见即可直接连接。如需扫描新的 A 设备，请关闭此项。</string>
+    <string name="bt_saved_devices">已保存的 A 设备</string>
+    <string name="bt_saved_empty">暂无已保存的 A 设备 · 连接成功后会自动保存，也可手动保存</string>
+    <string name="bt_device_add">保存</string>
+    <string name="bt_device_alias">别名</string>
+    <string name="bt_device_delete">删除</string>
+    <string name="bt_device_address_hint">蓝牙地址 (AA:BB:CC:DD:EE:FF)</string>
+    <string name="bt_device_address_invalid">请输入有效的蓝牙地址（例如 AA:BB:CC:DD:EE:FF）。</string>
+    <string name="bt_device_alias_hint">别名（可选）</string>
+    <string name="bt_device_delete_confirm">要从已保存列表中删除 %1$s 吗？</string>
+    <string name="bt_skip_visibility">跳过可见直接开始（已保存的 B）</string>
     <string name="bt_skip_visibility_hint">不弹出 5 分钟可见提示直接开始共享。若是首次连接的 B，请点击“让 A 再次可见”。</string>
 </resources>

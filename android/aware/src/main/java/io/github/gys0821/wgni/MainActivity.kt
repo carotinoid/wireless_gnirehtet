@@ -124,6 +124,7 @@ class MainActivity : WgniActivity() {
     private lateinit var codes: FixedCodes
     private lateinit var timer: TimerControls
     private val dialogs by lazy { CodeDialogs(this, codes) }
+    private val classicDialogs by lazy { ClassicDeviceDialogs(this, { codes }, ::render) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
     private val picker by lazy { findViewById<Button>(R.id.transport_picker) }
@@ -183,6 +184,18 @@ class MainActivity : WgniActivity() {
                 val key = if (host) "classic_skip_visibility" else "classic_saved_connect"
                 options.edit().putBoolean(key, classicSaved.isChecked).apply()
             }
+        }
+        text(R.id.classic_device_pick).setOnClickListener {
+            if (Link.provider == null && !host) classicDialogs.pick()
+        }
+        text(R.id.classic_device_add).setOnClickListener {
+            if (Link.provider == null && !host) classicDialogs.add()
+        }
+        text(R.id.classic_device_alias).setOnClickListener {
+            if (Link.provider == null && !host) codes.readSelectedClassicProvider()?.let(classicDialogs::rename)
+        }
+        text(R.id.classic_device_delete).setOnClickListener {
+            if (Link.provider == null && !host) codes.readSelectedClassicProvider()?.let(classicDialogs::remove)
         }
         text(R.id.reveal).setOnClickListener { dialogs.reveal(host) }
         text(R.id.edit).setOnClickListener { dialogs.edit(host) }
@@ -419,6 +432,7 @@ class MainActivity : WgniActivity() {
         chooser = null
         timer.dismiss()
         dialogs.dismiss()
+        classicDialogs.dismiss()
         dns.dismiss()
         super.onPause()
     }
@@ -486,14 +500,35 @@ class MainActivity : WgniActivity() {
     }
 
     private fun renderClassicOption(running: Boolean, saved: Boolean) {
-        val show = !running && fixed && saved && transport == Transport.CLASSIC &&
-            (host || codes.hasClassicProvider())
+        val show = !running && fixed && transport == Transport.CLASSIC && (!host || saved)
         findViewById<View>(R.id.classic_reconnect_controls).visibility = if (show) View.VISIBLE else View.GONE
-        if (!show) return
-        classicSaved.setText(if (host) R.string.bt_skip_visibility else R.string.bt_saved_connect)
-        classicSaved.isChecked = if (host) skipClassicVisibility else useSavedClassic
-        text(R.id.classic_saved_hint).setText(
-            if (host) R.string.bt_skip_visibility_hint else R.string.bt_saved_connect_hint)
+        if (!show) {
+            classicDialogs.dismiss()
+            return
+        }
+        val deviceRow = findViewById<View>(R.id.classic_device_row)
+        if (host) {
+            classicSaved.visibility = View.VISIBLE
+            classicSaved.setText(R.string.bt_skip_visibility)
+            classicSaved.isChecked = skipClassicVisibility
+            text(R.id.classic_saved_hint).setText(R.string.bt_skip_visibility_hint)
+            deviceRow.visibility = View.GONE
+        } else {
+            val selected = codes.readSelectedClassicProvider()
+            val hasDevices = selected != null
+            classicSaved.visibility = if (hasDevices) View.VISIBLE else View.GONE
+            classicSaved.setText(R.string.bt_saved_connect)
+            classicSaved.isChecked = useSavedClassic
+            text(R.id.classic_saved_hint).setText(
+                if (hasDevices) R.string.bt_saved_connect_hint else R.string.bt_saved_empty)
+            deviceRow.visibility = View.VISIBLE
+            text(R.id.classic_device_pick).apply {
+                visibility = if (hasDevices) View.VISIBLE else View.GONE
+                text = selected?.label().orEmpty()
+            }
+            text(R.id.classic_device_alias).visibility = if (hasDevices) View.VISIBLE else View.GONE
+            text(R.id.classic_device_delete).visibility = if (hasDevices) View.VISIBLE else View.GONE
+        }
     }
 
     private fun renderSelectors(running: Boolean) {

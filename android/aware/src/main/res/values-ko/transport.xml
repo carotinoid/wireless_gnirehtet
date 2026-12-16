@@ -21,8 +21,17 @@
     <string name="bt_disabled">두 기기에서 블루투스를 켜세요.</string>
     <string name="bt_unsupported">이 기기는 블루투스 클래식을 지원하지 않습니다.</string>
     <string name="coded_unsupported">장거리 모드에는 블루투스 LE Coded PHY와 확장 광고 지원이 필요합니다. 블루투스 클래식을 사용해 보세요.</string>
-    <string name="bt_saved_connect">이전에 연결했던 기기로 연결</string>
-    <string name="bt_saved_connect_hint">A에서 5분 기기 공개 없이 바로 연결합니다. 다른 A 기기에 연결하려면 끄세요.</string>
+    <string name="bt_saved_connect">저장된 기기로 연결</string>
+    <string name="bt_saved_connect_hint">A에서 5분 기기 공개 없이 바로 연결합니다. 새 A 기기를 찾으려면 끄세요.</string>
+    <string name="bt_saved_devices">저장된 A 기기</string>
+    <string name="bt_saved_empty">저장된 A 기기가 없습니다 · 연결 후 자동 저장되거나 직접 저장할 수 있습니다</string>
+    <string name="bt_device_add">저장</string>
+    <string name="bt_device_alias">별칭</string>
+    <string name="bt_device_delete">삭제</string>
+    <string name="bt_device_address_hint">블루투스 주소 (AA:BB:CC:DD:EE:FF)</string>
+    <string name="bt_device_address_invalid">올바른 블루투스 주소를 입력하세요 (예: AA:BB:CC:DD:EE:FF).</string>
+    <string name="bt_device_alias_hint">별칭 (선택 사항)</string>
+    <string name="bt_device_delete_confirm">%1$s 기기를 저장 목록에서 삭제할까요?</string>
     <string name="bt_skip_visibility">이전 기기용으로 바로 시작 (공개 생략)</string>
     <string name="bt_skip_visibility_hint">5분 기기 공개 팝업 없이 공유를 시작합니다. 처음 연결하는 B라면 \'A 다시 공개\'를 누르세요.</string>
 </resources>
