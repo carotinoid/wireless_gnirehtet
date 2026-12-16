@@ -228,10 +228,6 @@ internal class Transfer(
     private fun tcp(socket: Socket): PeerStream {
         socket.keepAlive = true
         socket.tcpNoDelay = true
-        runCatching {
-            socket.sendBufferSize = 262144
-            socket.receiveBufferSize = 262144
-        }
         return PeerStream(socket)
     }
 
