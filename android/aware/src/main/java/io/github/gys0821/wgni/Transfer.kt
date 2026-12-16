@@ -83,12 +83,13 @@ private const val WINDOW_OFFERS = 0x57473032
 private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
 // Coalesce queued Bluetooth IPv4 frames into one AES-GCM record (+18B overhead).
-// Classic aligns with five 990B RFCOMM frames (3 full 1500B packets + ACKs);
-// Coded stays near 1KB for low S=8 latency. Only small idle packets wait briefly.
-private const val CLASSIC_BATCH = 4932
+// Classic aligns with four 990B RFCOMM frames and pipelines up to 64KB;
+// Coded stays near 1KB with 1-batch backpressure and ACK/SYN/DNS priority for low S=8 latency.
+private const val CLASSIC_BATCH = 3942
 private const val CODED_BATCH = 972
 private const val SMALL_PACKET = 512
-private const val COALESCE_NS = 1_000_000L
+private const val CLASSIC_COALESCE_NS = 1_500_000L
+private const val CODED_COALESCE_NS = 1_000_000L
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
 // peer stream, excluding handshakes, record overhead and control signals.
@@ -131,6 +132,7 @@ internal class Transfer(
     @Volatile private var wire: PeerWire? = null
     @Volatile private var batcher: PacketBatcher? = null
     private var batchLimit = 0
+    private var batchCoded = false
 
     // Each field has a single writer. The UI can sample without acquiring any
     // socket or TUN locks, even if a packet has been blocked for several seconds.
@@ -220,7 +222,7 @@ internal class Transfer(
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
         peer.start()
-        if (batchLimit > 0) batcher = PacketBatcher(stream, batchLimit)
+        if (batchLimit > 0) batcher = PacketBatcher(stream, batchLimit, batchCoded)
     }
 
     private fun tcp(socket: Socket): PeerStream {
@@ -253,14 +255,21 @@ internal class Transfer(
         }
     }
 
-    // Bound staging to one batch (maxBatch) so backpressure propagates to TUN
-    // and the local relay without user-space bufferbloat, while prioritizing
-    // pure TCP ACKs/SYNs and UDP/53 DNS ahead of queued bulk data.
-    private inner class PacketBatcher(private val peer: PeerStream, private val maxBatch: Int) : Closeable {
+    // Classic pipelines up to 64KB and coalesces up to maxBatch for high RFCOMM
+    // throughput. Coded bounds staging to one batch (maxBatch) to avoid
+    // bufferbloat and prioritizes pure TCP ACKs/SYNs and UDP/53 DNS.
+    private inner class PacketBatcher(
+        private val peer: PeerStream,
+        private val maxBatch: Int,
+        private val coded: Boolean
+    ) : Closeable {
         private val lock = Object()
-        private var urgent = ByteArray(65535)
+        private var urgent = if (coded) ByteArray(65535) else ByteArray(0)
         private var staging = ByteArray(65535)
         private var sending = ByteArray(65535)
+        private val stageLimit = if (coded) maxBatch else staging.size
+        private val coalesceLimit = if (coded) minOf(SMALL_PACKET, maxBatch) else maxBatch
+        private val coalesceNs = if (coded) CODED_COALESCE_NS else CLASSIC_COALESCE_NS
         private var urgentLen = 0
         private var staged = 0
         private var flushNow = false
@@ -272,7 +281,7 @@ internal class Transfer(
 
         fun enqueue(packet: ByteArray, size: Int) {
             if (Frames.frameSize(packet, 0, size) != size) throw IOException("Invalid IPv4 frame")
-            val priority = Frames.isUrgent(packet, size)
+            val priority = coded && Frames.isUrgent(packet, size)
             synchronized(lock) {
                 if (priority) {
                     if (!closed && urgentLen > 0 && urgentLen + size > maxBatch) {
@@ -284,18 +293,18 @@ internal class Transfer(
                     val wasEmpty = urgentLen == 0 && staged == 0
                     packet.copyInto(urgent, urgentLen, 0, size)
                     urgentLen += size
-                    if (wasEmpty || urgentLen >= SMALL_PACKET || urgentLen >= maxBatch) lock.notifyAll()
+                    if (wasEmpty || urgentLen >= coalesceLimit || urgentLen >= maxBatch) lock.notifyAll()
                 } else {
-                    if (!closed && staged > 0 && staged + size > maxBatch) {
+                    if (!closed && staged > 0 && staged + size > stageLimit) {
                         flushNow = true
                         lock.notifyAll()
-                        while (!closed && staged > 0 && staged + size > maxBatch) lock.wait()
+                        while (!closed && staged > 0 && staged + size > stageLimit) lock.wait()
                     }
                     if (closed) return
                     val wasEmpty = urgentLen == 0 && staged == 0
                     packet.copyInto(staging, staged, 0, size)
                     staged += size
-                    if (wasEmpty || staged >= SMALL_PACKET || staged >= maxBatch) lock.notifyAll()
+                    if (wasEmpty || staged >= coalesceLimit) lock.notifyAll()
                 }
             }
         }
@@ -311,10 +320,10 @@ internal class Transfer(
                             lock.wait()
                         }
                         if (fromIdle && !closed && !flushNow &&
-                            urgentLen + staged < SMALL_PACKET && urgentLen < maxBatch && staged < maxBatch) {
-                            val deadline = System.nanoTime() + COALESCE_NS
+                            urgentLen + staged < coalesceLimit && urgentLen < maxBatch && staged < maxBatch) {
+                            val deadline = System.nanoTime() + coalesceNs
                             while (!closed && !flushNow &&
-                                urgentLen + staged < SMALL_PACKET && urgentLen < maxBatch && staged < maxBatch) {
+                                urgentLen + staged < coalesceLimit && urgentLen < maxBatch && staged < maxBatch) {
                                 val remain = deadline - System.nanoTime()
                                 if (remain <= 0L) break
                                 lock.wait(remain / 1_000_000L, (remain % 1_000_000L).toInt())
@@ -338,7 +347,21 @@ internal class Transfer(
                         fromIdle = false
                         lock.notifyAll()
                     }
-                    if (!ended) peer.writeChunk(sending, 0, total, batch = true)
+                    if (total <= maxBatch) {
+                        if (!ended) peer.writeChunk(sending, 0, total, batch = true)
+                    } else {
+                        var pos = 0
+                        while (pos < total && !ended) {
+                            var end = pos
+                            while (end < total) {
+                                val pktLen = Frames.frameSize(sending, end, total)
+                                if (end > pos && end + pktLen - pos > maxBatch) break
+                                end += pktLen
+                            }
+                            peer.writeChunk(sending, pos, end - pos, batch = true)
+                            pos = end
+                        }
+                    }
                 }
             } catch (_: InterruptedException) {
             } catch (e: Exception) {
@@ -442,7 +465,8 @@ internal class Transfer(
     ) {
         check(enhanced && transport.isBluetooth)
         track(peer.socket)
-        batchLimit = if (transport == Transport.CODED) CODED_BATCH else CLASSIC_BATCH
+        batchCoded = transport == Transport.CODED
+        batchLimit = if (batchCoded) CODED_BATCH else CLASSIC_BATCH
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
             if (host) serve(encrypted, relayPort) else receive(encrypted)
