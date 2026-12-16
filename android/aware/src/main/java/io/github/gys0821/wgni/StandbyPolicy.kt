@@ -12,12 +12,12 @@ internal class StandbyPolicy {
     private var lastSample: Long? = null
     private var healthySince: Long? = null
 
-    fun update(now: Long, sample: TrafficSample, events: List<LogEvent>): Boolean {
+    fun update(now: Long, sample: TrafficSample, events: List<LogEvent>, coded: Boolean = false): Boolean {
         // QualityWatch reports each stall once. Keep a one-way warning active
         // while B still sends traffic, but allow an idle link to settle.
         if (sample.received > previous.received || LogEvent.FLOW_RESUMED in events) dataStalled = false
         if (LogEvent.DATA_STALL in events) dataStalled = true
-        val degraded = sample.writeMs >= 5_000 || (sample.peerAgeMs ?: 0) >= 30_000 ||
+        val degraded = sample.writeMs >= writeStallLimit(coded) || (sample.peerAgeMs ?: 0) >= 30_000 ||
             LogEvent.WRITE_STALL in events || LogEvent.PEER_SLOW in events ||
             LogEvent.DATA_STALL in events || (dataStalled && sample.sent > previous.sent)
         previous = sample

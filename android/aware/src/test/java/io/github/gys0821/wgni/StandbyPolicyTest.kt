@@ -6,6 +6,20 @@ import org.junit.Test
 class StandbyPolicyTest {
     private val policy = StandbyPolicy()
 
+    @Test fun codedToleratesOneLongWriteButKeepsRecoveryForAStallOrLostPeer() {
+        val watch = QualityWatch(coded = true)
+        fun update(now: Long, sample: TrafficSample): Boolean {
+            val events = watch.update(now, false, sample, null)
+            return policy.update(now, sample, events, coded = true)
+        }
+        assertFalse(update(0, TrafficSample()))
+        assertFalse(update(5_000, TrafficSample(writeMs = 5_100)))
+        assertFalse(update(10_000, TrafficSample(sent = 16_384)))
+        assertFalse(update(15_000, TrafficSample(sent = 16_384, writeMs = 5_000)))
+        assertTrue(update(20_000, TrafficSample(sent = 16_384, writeMs = 10_000)))
+        assertTrue(StandbyPolicy().update(0, TrafficSample(peerAgeMs = 30_000), emptyList(), coded = true))
+    }
+
     @Test fun quietPeersAndUnrelatedDiagnosticsStayInReducedMode() {
         assertFalse(policy.fast)
         for (now in 0L..60_000L step 5_000L) {

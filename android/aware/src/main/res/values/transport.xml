@@ -18,7 +18,7 @@
     <string name="transport_coded">Bluetooth LE Long Range</string>
     <string name="aware_intro">Turn on Wi-Fi on both devices. WGNI finds the other device without a hotspot.</string>
     <string name="classic_intro">Use the same code on both devices. Make A visible for up to 5 minutes. B can also allow temporary visibility so A can find B. If B declines, it still searches for A. No manual pairing is needed.</string>
-    <string name="coded_intro">Start nearby with Bluetooth on. B finds A automatically using the same code. No manual pairing is needed. LE Coded PHY prioritizes range over speed.</string>
+    <string name="coded_intro">Start nearby with Bluetooth on. B finds A by code without manual pairing. With LE Coded PHY, B requests settings that favor speed or range as conditions change.</string>
     <string name="bt_pair_first">The earlier version required a paired provider.</string>
     <string name="bt_visibility">Allow temporary Bluetooth visibility on A so B can find it.</string>
     <string name="bt_visible">Bluetooth Classic · A is visible to nearby devices</string>

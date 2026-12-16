@@ -13,7 +13,9 @@ import java.util.concurrent.TimeUnit.MILLISECONDS
 
 // RFCOMM and LE CoC provide streams but no IP socket or Android Network.
 // The service bounds Bluetooth setup by closing the socket on timeout.
-internal class PeerStream(val socket: Closeable, input: InputStream, output: OutputStream) {
+internal class PeerStream(
+    val socket: Closeable, input: InputStream, output: OutputStream, val codedHints: Boolean = false
+) {
     constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
     val input = DataInputStream(input)
     val output = DataOutputStream(output)
@@ -54,7 +56,8 @@ internal class PeerWire(
     private val offers: Set<Transport> = emptySet(),
     private val onSwitch: (Transport) -> Unit = {},
     private val onRejected: (Transport) -> Unit = {},
-    private val onBoost: (() -> Unit)? = null
+    private val onBoost: (() -> Unit)? = null,
+    private val onCoding: ((Int) -> Unit)? = null
 ) : Closeable {
     private companion object {
         const val PING = 1
@@ -64,6 +67,7 @@ internal class PeerWire(
         const val SWITCH_ACK = 5
         const val SWITCH_REJECT = 6
         const val BOOST = 7
+        const val CODING = 8
         const val IDLE_MS = 20_000L
         const val RESPONSE_MS = 10_000L
         const val MAX_MISSES = 3
@@ -85,6 +89,8 @@ internal class PeerWire(
     private val expired = mutableSetOf<Transport>()
     private var lastReceived = clock()
     private var nextBoost = lastReceived
+    private var lastCoding = 0
+    private var nextCoding = lastReceived
     private var deadline = lastReceived + IDLE_MS
     @Volatile private var probes = 0
     @Volatile var pings = 0
@@ -115,6 +121,12 @@ internal class PeerWire(
                         nextBoost = clock() + 1_000L
                         onBoost()
                     }
+                }
+                CODING -> {
+                    if (!host || !peer.codedHints || onCoding == null) throw IOException("Unexpected coding hint")
+                    val coding = input.readUnsignedByte()
+                    if (coding != 2 && coding != 8) throw IOException("Invalid coding hint")
+                    if (received(first) && noteCoding(coding)) onCoding(coding)
                 }
                 STOP -> {
                     synchronized(this) { if (state == State.OPEN) state = State.REMOTE_STOP }
@@ -166,6 +178,22 @@ internal class PeerWire(
     @Synchronized fun boost(): Boolean {
         if (!started || state != State.OPEN || host || offers.isEmpty() || onBoost == null) return false
         enqueue(BOOST)
+        return true
+    }
+
+    // B can suggest S=2 or S=8 only on a mutually negotiated LE link. Limit
+    // identical hints on each end, but always accept a change of preference.
+    @Synchronized private fun noteCoding(coding: Int): Boolean {
+        val now = clock()
+        if (coding == lastCoding && now < nextCoding) return false
+        lastCoding = coding
+        nextCoding = now + 1_000L
+        return true
+    }
+
+    @Synchronized fun requestCoding(coding: Int): Boolean {
+        if (!started || state != State.OPEN || host || !peer.codedHints || (coding != 2 && coding != 8)) return false
+        if (noteCoding(coding)) enqueue(CODING)
         return true
     }
 
@@ -296,11 +324,17 @@ internal class PeerWire(
     private fun enqueue(signal: Int) {
         if (!pending.add(signal)) return
         writer.execute {
-            synchronized(this) { pending.remove(signal) }
             try {
                 synchronized(writeLock) {
+                    // Sample the latest hint only once we can write a complete
+                    // frame. An update during the write queues a new task.
+                    val coding = synchronized(this) {
+                        pending.remove(signal)
+                        lastCoding
+                    }
                     if (state == State.OPEN && (signal != PING || probes != 0)) {
-                        output.write(signal)
+                        if (signal == CODING) output.write(byteArrayOf(CODING.toByte(), coding.toByte()))
+                        else output.write(signal)
                         // A queued check may be coalesced or stuck behind a data write.
                         if (signal == PING) pings++
                     }

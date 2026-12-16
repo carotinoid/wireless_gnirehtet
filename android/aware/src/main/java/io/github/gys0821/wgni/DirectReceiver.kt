@@ -94,7 +94,7 @@ internal class DirectReceiver(
                 return
             }
             val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
-            open(null).bluetooth(peer, false, method, code, fixed)
+            open(null).bluetooth(peer, false, method, code, fixed, radio = link as? CodedLink)
         } catch (e: Exception) {
             runCatching { socket.close() }
             fault(if (e is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, e)

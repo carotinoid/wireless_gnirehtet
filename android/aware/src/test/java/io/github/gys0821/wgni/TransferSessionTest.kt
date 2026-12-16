@@ -187,6 +187,7 @@ class TransferSessionTest {
                                 assertEquals(5 * bytes + tcp.size, guest.sample().received)
                                 assertNull(quality.poll())
                                 assertNull(tun.incoming.poll())
+                                if (round == 0) verifyRelayDownload(relay, tun, transport)
                                 if (round == 1) host.requestStop()
                                 host.close()
                                 assertEquals(if (round == 1) "REMOTE_STOP" else "PEER_READ", b.next())
@@ -200,6 +201,25 @@ class TransferSessionTest {
         }
         assertTrue(tun.closed)
         assertNull(b.poll())
+    }
+
+    private fun verifyRelayDownload(relay: Socket, tun: TestTun, method: Transport?) {
+        // Run a full gnirehtet-sized packet through both real Transfer
+        // instances. The following UDP packet must retain its boundary.
+        val large = relayTcpPacket(16_384)
+        relay.getOutputStream().write(large + udp)
+        if (method == Transport.CODED) {
+            var offset = 40
+            repeat(12) {
+                val ip = requireNotNull(tun.incoming.next())
+                assertTrue(ip.size in 41..1500)
+                val end = offset + ip.size - 40
+                assertArrayEquals(large.copyOfRange(offset, end), ip.copyOfRange(40, ip.size))
+                offset = end
+            }
+            assertEquals(large.size, offset)
+        } else assertArrayEquals(large, tun.incoming.next())
+        assertArrayEquals(udp, tun.incoming.next())
     }
 
     @Test fun deniedAdmissionClosesOnlyThatCandidateBeforeOpeningTheRelay() {

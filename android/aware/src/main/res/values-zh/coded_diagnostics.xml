@@ -1,0 +1,23 @@
+<resources>
+    <string name="log_coded_tuning">已请求调整 LE Coded 设置</string>
+    <string name="log_coded_request">LE Coded · 已请求使用 S=%1$d 发送</string>
+    <string name="log_coded_fallback">LE Coded 设置调整受限</string>
+    <string name="diag_coded_rate">近期发送 %1$.1f kbps · 接收 %2$.1f kbps</string>
+    <string name="diag_coded_request">本机请求的发送编码 · S=%1$d。实际编码可能不同。</string>
+    <string name="diag_coded_reason">调整原因 · %1$s</string>
+    <string name="coding_start">初始设置</string>
+    <string name="coding_strong">信号强</string>
+    <string name="coding_weak">信号弱</string>
+    <string name="coding_stall">传输停滞</string>
+    <string name="coding_recovery">持续稳定传输</string>
+    <string name="coding_peer">对端请求</string>
+    <string name="diag_coded_hints">设备间编码提示%1$s · 初始设置后更改 %2$d 次</string>
+    <string name="diag_coded_limited">部分低功耗蓝牙设置无法调整。</string>
+    <string name="diag_coded_rssi">信号强度 · RSSI %1$d dBm</string>
+    <string name="diag_coded_mtu">GATT · ATT MTU %1$d 字节</string>
+    <string name="diag_coded_tx">CoC 最大发送 %1$d 字节</string>
+    <string name="diag_coded_rx">CoC 最大接收 %1$d 字节</string>
+    <string name="diag_coded_split">A 端已拆分的超大 TCP 数据包 · %1$d 个</string>
+    <string name="diag_coded_high">请求的连接优先级 · 高</string>
+    <string name="diag_coded_balanced">请求的连接优先级 · 均衡</string>
+</resources>

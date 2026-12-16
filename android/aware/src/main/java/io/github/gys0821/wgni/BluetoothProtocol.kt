@@ -16,6 +16,7 @@ import javax.crypto.spec.SecretKeySpec
 // application data even when the Bluetooth link itself is unpaired.
 internal object BluetoothProtocol {
     private val random = SecureRandom()
+    private val codingPrefix = "WGCOD1".toByteArray()
     private const val MAX_RECORD = 16384
     private const val TAG_BYTES = 16
 
@@ -57,7 +58,12 @@ internal object BluetoothProtocol {
 
         // Sender first in each proof prevents reflection. Read exactly the
         // handshake because the first encrypted record may already be queued.
-        val local = header(host) + ByteArray(32).also(random::nextBytes)
+        // Older WGB2 peers accept any 32-byte challenge. On LE only, signal
+        // coding support inside the proof-bound challenge, leaving 208 random bits.
+        val challenge = ByteArray(32).also(random::nextBytes)
+        val coded = transport == Transport.CODED
+        if (coded) codingPrefix.copyInto(challenge)
+        val local = header(host) + challenge
         peer.output.write(local)
         peer.output.flush()
         val remote = ByteArray(local.size).also(peer.input::readFully)
@@ -78,7 +84,8 @@ internal object BluetoothProtocol {
             return SecretKeySpec(hmac(prk, info + 1.toByte()), "AES")
         }
         val records = Records(peer)
-        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)))
+        val hints = coded && codingPrefix.indices.all { remote[expected.size + it] == codingPrefix[it] }
+        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)), codedHints = hints)
     }
 
     // Each direction has its own implicit sequence number. Only the big-endian

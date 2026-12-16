@@ -10,6 +10,8 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     CLASSIC_SEARCH(R.string.log_classic_search),
     CLASSIC_VISIBLE(R.string.log_classic_visible),
     CLASSIC_HIDDEN(R.string.log_classic_hidden),
+    CODED_TUNING(R.string.log_coded_tuning),
+    CODED_FALLBACK(R.string.log_coded_fallback),
     ASSIST_START(R.string.log_assist_start),
     ASSIST_FOUND(R.string.log_assist_found, R.color.focus),
     ASSIST_FAILED(R.string.log_assist_failed),
@@ -54,7 +56,7 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     // Advisory events may refer to a different radio than the current link.
     val advisory get() = when (this) {
         ASSIST_START, ASSIST_FOUND, ASSIST_FAILED, CLASSIC_SEARCH, CLASSIC_VISIBLE, CLASSIC_HIDDEN,
-        SWITCH_CANCELLED -> true
+        CODED_TUNING, CODED_FALLBACK, SWITCH_CANCELLED -> true
         else -> false
     }
 

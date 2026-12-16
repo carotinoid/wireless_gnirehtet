@@ -1,0 +1,23 @@
+<resources>
+    <string name="log_coded_tuning">LE Coded settings requested</string>
+    <string name="log_coded_request">LE Coded · Requested transmit coding S=%1$d</string>
+    <string name="log_coded_fallback">LE Coded adjustments limited</string>
+    <string name="diag_coded_rate">Recent · Sent %1$.1f kbps · Received %2$.1f kbps</string>
+    <string name="diag_coded_request">Local TX request · S=%1$d. Actual coding may differ.</string>
+    <string name="diag_coded_reason">Reason · %1$s</string>
+    <string name="coding_start">Initial setup</string>
+    <string name="coding_strong">Strong signal</string>
+    <string name="coding_weak">Weak signal</string>
+    <string name="coding_stall">Transfer stalled</string>
+    <string name="coding_recovery">Sustained data transfer</string>
+    <string name="coding_peer">Peer request</string>
+    <string name="diag_coded_hints">Peer coding hints %1$s · Changes after setup %2$d</string>
+    <string name="diag_coded_limited">Some optional LE adjustments are unavailable.</string>
+    <string name="diag_coded_rssi">Signal strength · RSSI %1$d dBm</string>
+    <string name="diag_coded_mtu">GATT · ATT MTU %1$d B</string>
+    <string name="diag_coded_tx">CoC TX max %1$d B</string>
+    <string name="diag_coded_rx">CoC RX max %1$d B</string>
+    <string name="diag_coded_split">Oversized TCP packets split on A · %1$d</string>
+    <string name="diag_coded_high">Requested connection priority · High</string>
+    <string name="diag_coded_balanced">Requested connection priority · Balanced</string>
+</resources>

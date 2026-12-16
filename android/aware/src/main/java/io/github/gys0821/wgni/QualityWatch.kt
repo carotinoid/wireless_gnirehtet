@@ -1,8 +1,13 @@
 package io.github.gys0821.wgni
 
+// One large UDP datagram on a Coded connection can occupy more than
+// one five-second sample. Avoid boosting scans on the very same radio
+// until a blocked write spans a second interval. Peer deadlines stay fixed.
+internal fun writeStallLimit(coded: Boolean) = if (coded) 10_000L else 5_000L
+
 // Per attempt. Observe existing traffic only. A quiet connection is normal, as
 // are policy-filtered packets. A one-way stream is evidence, not proof of loss.
-internal class QualityWatch {
+internal class QualityWatch(private val coded: Boolean = false) {
     private var baseline = TrafficSample()
     private var drops = 0L
     private var lastPoll: Long? = null
@@ -44,7 +49,7 @@ internal class QualityWatch {
             baseline = sample
         }
         val next = buildSet {
-            if (sample.writeMs >= 5_000) add(LogEvent.WRITE_STALL)
+            if (sample.writeMs >= writeStallLimit(coded)) add(LogEvent.WRITE_STALL)
             if ((sample.peerAgeMs ?: 0) >= 30_000) add(LogEvent.PEER_SLOW)
             if (oneWaySince?.let { now - it >= 15_000 } == true ||
                 (!incoming && LogEvent.DATA_STALL in warnings)) add(LogEvent.DATA_STALL)

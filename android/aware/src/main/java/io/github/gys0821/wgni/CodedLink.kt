@@ -7,6 +7,7 @@ import android.bluetooth.le.*
 import android.content.Context
 import android.os.Handler
 import android.os.ParcelUuid
+import android.os.SystemClock
 import java.io.Closeable
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -161,9 +162,32 @@ internal class CodedLink(
     private var gatt: BluetoothGatt? = null
     private var psm = 0
     private var confirmed = false
+    private var policy: CodedPolicy? = null
+    private var provider: CodedProviderPhy? = null
+    private var active = false
+    private var hint: ((Int) -> Boolean)? = null
+    private var event: ((LogEvent) -> Unit)? = null
+    private var nextPoll = 0L
+    private var nextPriority = 0L
+    private var lastRssiAt = 0L
+    private var pendingRssi: Int? = null
+    private var readingRssi = false
+    private var waitingMtu = false
+    var stats = CodedStats()
+        private set
     private val connector = BluetoothConnector(main, { socket ->
+        stats = stats.copy(
+            tx = runCatching { socket.maxTransmitPacketSize }.getOrNull()?.takeIf { it > 0 },
+            rx = runCatching { socket.maxReceivePacketSize }.getOrNull()?.takeIf { it > 0 })
         if (host) {
             advertising.close()
+            // The source of a hint can only target this authenticated socket.
+            // Register the optional GATT server lazily on the first hint.
+            socket.remoteDevice?.let { device ->
+                provider = CodedProviderPhy(context, main, device) { coding, success ->
+                    if (success) requested(coding, CodingReason.PEER) else limited()
+                }
+            }
             progress()
         }
         ready(socket)
@@ -183,6 +207,104 @@ internal class CodedLink(
 
     fun setStandby(fast: Boolean) {
         if (host && !closed) advertising.setStandby(fast)
+    }
+
+    // Main thread only. Standby listeners, probes and unauthenticated peers
+    // never get to change scheduling or run periodic signal checks.
+    fun activate(coordinated: Boolean, send: (Int) -> Boolean, log: (LogEvent) -> Unit) {
+        if (closed || active) return
+        active = true
+        event = log
+        stats = stats.copy(coordinated = coordinated)
+        if (coordinated && !host && confirmed) {
+            hint = send
+            stats.coding?.let { if (!send(it)) limited() }
+        }
+    }
+
+    // The sole stream reader delivers hints after the activation callback has
+    // been queued on this handler. Never run Android calls on the I/O worker.
+    fun peerCoding(coding: Int) {
+        main.post {
+            if (!closed && host && active && stats.coordinated) {
+                provider?.request(coding) ?: limited()
+            }
+        }
+    }
+
+    private fun limited() {
+        if (closed || stats.failed) return
+        stats = stats.copy(failed = true)
+        event?.invoke(LogEvent.CODED_FALLBACK)
+    }
+
+    private fun requested(coding: Int, reason: CodingReason) {
+        if (closed || stats.coding == coding) return
+        val changed = stats.coding != null
+        stats = stats.copy(coding = coding, reason = reason,
+            changes = stats.changes + if (changed) 1 else 0)
+        event?.invoke(LogEvent.CODED_TUNING)
+    }
+
+    private fun prefer(link: BluetoothGatt, selection: CodedPolicy) {
+        val option = if (selection.coding == 2) PHY_OPTION_S2 else PHY_OPTION_S8
+        link.setPreferredPhy(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, option)
+        requested(selection.coding, selection.reason)
+    }
+
+    // ATT MTU and CoC SDU size are distinct. Some Android stacks request a
+    // longer LL data length during the exchange. Never gate CoC on this.
+    private val mtuTimeout = Runnable { waitingMtu = false; limited() }
+    private fun exchangeMtu(link: BluetoothGatt) {
+        waitingMtu = true
+        main.postDelayed(mtuTimeout, 4_000)
+        if (!runCatching { link.requestMtu(247) }.getOrDefault(false)) {
+            main.removeCallbacks(mtuTimeout)
+            mtuTimeout.run()
+        }
+    }
+
+    private val rssiTimeout = Runnable { readingRssi = false }
+
+    fun tune(now: Long, traffic: TrafficSample) {
+        val link = gatt ?: return
+        val selection = policy ?: return
+        if (!active || !confirmed || closed || now < nextPoll) return
+        // checkQuality may also be called in bursts by the DNS or VPN paths.
+        nextPoll = now + 4_000
+        val fresh = pendingRssi?.takeIf { now - lastRssiAt in 0..10_000L }
+        pendingRssi = null
+        if (now - lastRssiAt > 15_000) stats = stats.copy(rssi = null)
+        val previous = selection.coding
+        selection.update(now, fresh, traffic)
+        if (selection.coding != previous) {
+            // Each controller chooses the coding for its own transmitter.
+            // A may still benefit if B's local preference was rejected.
+            if (hint?.invoke(selection.coding) == false) limited()
+            try {
+                prefer(link, selection)
+            } catch (_: RuntimeException) {
+                limited()
+            }
+        }
+        val high = selection.high
+        if ((stats.high ?: false) != high && now >= nextPriority) {
+            val priority = if (high) BluetoothGatt.CONNECTION_PRIORITY_HIGH else BluetoothGatt.CONNECTION_PRIORITY_BALANCED
+            if (runCatching { link.requestConnectionPriority(priority) }.getOrDefault(false)) {
+                stats = stats.copy(high = high)
+            } else {
+                limited()
+                nextPriority = now + 30_000
+            }
+        }
+        if (!waitingMtu && !readingRssi) {
+            readingRssi = true
+            main.postDelayed(rssiTimeout, 4_000)
+            if (!runCatching { link.readRemoteRssi() }.getOrDefault(false)) {
+                readingRssi = false
+                main.removeCallbacks(rssiTimeout)
+            }
+        }
     }
 
     fun start() {
@@ -218,6 +340,10 @@ internal class CodedLink(
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (scanner == null) return
             psm = CodedDiscovery.channel(service, result) ?: return
+            val signal = result.rssi.takeIf { it in -127..-1 }
+            policy = CodedPolicy(signal)
+            stats = stats.copy(rssi = signal)
+            lastRssiAt = SystemClock.elapsedRealtime()
             stopScan()
             progress()
             guarded(Fault.BT_CONNECT) {
@@ -246,14 +372,46 @@ internal class CodedLink(
                 // reports an update when already using LE Coded.
                 main.postDelayed(phyTimeout, 10_000)
                 main.postDelayed(readPhy, 2000)
-                link.setPreferredPhy(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8)
+                val selection = checkNotNull(policy)
+                try {
+                    prefer(link, selection)
+                } catch (e: RuntimeException) {
+                    if (selection.coding == 8) throw e
+                    limited()
+                    val conservative = CodedPolicy(null)
+                    policy = conservative
+                    prefer(link, conservative)
+                }
+            }
+        }
+
+        override fun onMtuChanged(link: BluetoothGatt, mtu: Int, status: Int) {
+            if (link !== gatt || !confirmed) return
+            waitingMtu = false
+            main.removeCallbacks(mtuTimeout)
+            if (status == BluetoothGatt.GATT_SUCCESS && mtu in 23..517) stats = stats.copy(mtu = mtu)
+            else limited()
+        }
+
+        override fun onReadRemoteRssi(link: BluetoothGatt, rssi: Int, status: Int) {
+            if (link !== gatt || !readingRssi) return
+            readingRssi = false
+            main.removeCallbacks(rssiTimeout)
+            if (status == BluetoothGatt.GATT_SUCCESS && rssi in -127..-1) {
+                pendingRssi = rssi
+                lastRssiAt = SystemClock.elapsedRealtime()
+                stats = stats.copy(rssi = rssi)
             }
         }
 
         override fun onPhyUpdate(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
             if (link !== gatt) return
             val coded = status == BluetoothGatt.GATT_SUCCESS && txPhy == PHY_LE_CODED && rxPhy == PHY_LE_CODED
-            if (confirmed && !coded) fail(Fault.BT_PHY, null)
+            if (confirmed && status != BluetoothGatt.GATT_SUCCESS) {
+                // A rejected preference does not establish that Coded was lost.
+                limited()
+                runCatching { link.readPhy() }
+            } else if (confirmed && !coded) fail(Fault.BT_PHY, null)
             else if (coded && main.hasCallbacks(readPhy)) {
                 main.removeCallbacks(readPhy)
                 readPhy.run()
@@ -261,7 +419,14 @@ internal class CodedLink(
         }
 
         override fun onPhyRead(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
-            if (link !== gatt || !main.hasCallbacks(phyTimeout)) return
+            if (link !== gatt) return
+            if (confirmed) {
+                if (status == BluetoothGatt.GATT_SUCCESS && (txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED)) {
+                    fail(Fault.BT_PHY, null)
+                }
+                return
+            }
+            if (!main.hasCallbacks(phyTimeout)) return
             main.removeCallbacks(phyTimeout)
             main.removeCallbacks(readPhy)
             if (status != BluetoothGatt.GATT_SUCCESS || txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED) {
@@ -269,6 +434,7 @@ internal class CodedLink(
                 return
             }
             confirmed = true
+            exchangeMtu(link)
             connector.connect { link.device.createInsecureL2capChannel(psm) }
         }
     }
@@ -276,14 +442,21 @@ internal class CodedLink(
     override fun close() {
         if (closed) return
         closed = true
+        event = null
+        hint = null
+        provider?.close()
+        provider = null
         connector.close()
         advertising.close()
         stopScan()
         scans.shutdown()
         main.removeCallbacks(readPhy)
         main.removeCallbacks(phyTimeout)
+        main.removeCallbacks(mtuTimeout)
+        main.removeCallbacks(rssiTimeout)
         val link = gatt ?: return
         gatt = null
+        if (stats.high == true) runCatching { link.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_BALANCED) }
         runCatching { link.disconnect() }
         runCatching { link.close() }
     }

@@ -18,7 +18,7 @@
     <string name="transport_coded">장거리 블루투스 LE</string>
     <string name="aware_intro">두 기기에서 Wi-Fi를 켜세요. WGNI가 핫스팟 없이 상대 기기를 찾습니다.</string>
     <string name="classic_intro">두 기기에서 같은 코드를 사용하고 A를 최대 5분 동안 공개하세요. B도 잠시 공개하면 A가 B를 찾을 수 있습니다. B에서 공개를 거부해도 B는 A를 계속 검색합니다. 직접 페어링할 필요가 없습니다.</string>
-    <string name="coded_intro">블루투스를 켜고 두 기기를 가까이 두세요. B가 같은 코드를 사용하는 A를 자동으로 찾습니다. 직접 페어링할 필요가 없습니다. LE Coded PHY는 속도보다 통신 거리를 우선합니다.</string>
+    <string name="coded_intro">블루투스를 켜고 두 기기를 가까이 두세요. B는 직접 페어링하지 않고 같은 코드의 A를 찾습니다. B는 통신 상태에 따라 속도나 거리를 우선하는 LE Coded PHY 설정을 요청합니다.</string>
     <string name="bt_pair_first">이전 버전에서는 페어링된 제공 기기가 필요했습니다.</string>
     <string name="bt_visibility">B가 A를 찾을 수 있도록 A에서 일시적으로 블루투스 기기 공개를 허용하세요.</string>
     <string name="bt_visible">블루투스 클래식 · A가 주변 기기에 공개되어 있습니다.</string>

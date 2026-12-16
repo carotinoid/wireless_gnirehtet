@@ -109,10 +109,11 @@ class LinkService : VpnService() {
         val traffic = transfer?.sample() ?: return
         val dns = dnsMonitor?.sample()
         val now = SystemClock.elapsedRealtime()
+        if (transport == Transport.CODED) transfer?.tuneCoded(now, traffic)
         val events = quality.update(now, !host, traffic, dns)
         for (event in events) record(event, snapshot = snapshot().copy(traffic = traffic, dns = dns))
         if (direct == null) return
-        val fast = standbyPolicy.update(now, traffic, events)
+        val fast = standbyPolicy.update(now, traffic, events, coded = transport == Transport.CODED)
         if (host) updateStandby()
         else if ((fast || requested != null) && now >= nextBoost) {
             // Advisory only. Discovery never waits for this byte or its acknowledgement.
@@ -135,6 +136,7 @@ class LinkService : VpnService() {
             channels = Link.frequencies, traffic = transfer?.sample(), dns = dnsMonitor?.sample(),
             replyTimeouts = replyTimeouts, error = ErrorInfo.from(error) ?: timer?.failureInfo,
             classic = classicStats(), classicVisible = if (host) Link.classicVisible else null,
+            coded = transfer?.codedStats,
             switchTarget = requested ?: pendingSwitch ?: switching?.to,
             assisting = assistance?.methods.orEmpty() +
                 (if (active && requested != null) setOf(transport) else emptySet()),
@@ -1305,7 +1307,7 @@ class LinkService : VpnService() {
                 val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
                 val task = newTransfer(attempt, null, enhanced = true)
                 transfer = task
-                task.bluetooth(peer, host, transport, code, fixed)
+                task.bluetooth(peer, host, transport, code, fixed, radio = link as? CodedLink)
             } catch (e: SecurityException) {
                 runCatching { socket.close() }
                 failed(Fault.BT_PERMISSION, e)
@@ -1425,13 +1427,19 @@ class LinkService : VpnService() {
         if (!host && directFrom != null && !bluetooth) receiverForeground(false)
         active = true
         stage = Stage.ACTIVE
-        quality = QualityWatch()
+        quality = QualityWatch(coded = transport == Transport.CODED)
         standbyPolicy = StandbyPolicy()
         nextBoost = 0L
         boostedUntil = 0L
         retries = 0
         lastIssue = null
         val attempt = generation
+        if (transport == Transport.CODED) {
+            val task = transfer
+            task?.activateCoded { event ->
+                if (current(attempt) && active && transfer === task) record(event, snapshot = snapshot())
+            }
+        }
         Link.reportProbe = { result, ms ->
             if (current(attempt) && active) {
                 val event = when (result) {

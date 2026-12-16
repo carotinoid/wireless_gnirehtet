@@ -101,6 +101,20 @@ internal class Transfer(
     private var attempt = if (beforeAttach == null && probeTarget == null && onProbe == null) vpn.attempt() else null
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
+    // The radio owner keeps lifetime control, including on a handover. A
+    // short-lived helper never reaches activateCoded or sends a coding hint.
+    private var coded: CodedLink? = null
+    @Volatile private var codingHints = false
+    @Volatile private var splitPackets = 0L
+    val codedStats get() = coded?.stats?.copy(split = splitPackets)
+
+    fun activateCoded(event: (LogEvent) -> Unit) {
+        if (!ended) coded?.activate(codingHints, { wire?.requestCoding(it) == true }, event)
+    }
+
+    fun tuneCoded(now: Long, sample: TrafficSample) {
+        if (!ended) coded?.tune(now, sample)
+    }
 
     // Each field has a single writer. The UI can sample without acquiring any
     // socket or TUN locks, even if a packet has been blocked for several seconds.
@@ -198,7 +212,9 @@ internal class Transfer(
         val peer = PeerWire(stream, { fail(Fault.HEARTBEAT) }, { fail(Fault.PEER_WRITE, it) },
             onLate = checkQuality, host = host, offers = methods,
             onSwitch = { if (!ended) onSwitch(it) }, onRejected = { if (!ended) onRejected(it) },
-            onBoost = if (wg03) onBoost else null)
+            onBoost = if (wg03) onBoost else null,
+            onCoding = if (host && stream.codedHints) { value -> coded?.peerCoding(value) } else null)
+        codingHints = stream.codedHints
         wire = peer
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
@@ -305,17 +321,19 @@ internal class Transfer(
     // Own the socket before scheduling work so even an immediate stop closes it.
     @Synchronized fun bluetooth(
         peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean,
-        relayPort: Int = RELAY_PORT
+        relayPort: Int = RELAY_PORT, radio: CodedLink? = null
     ) {
         check(enhanced && transport.isBluetooth)
+        check(radio == null || transport == Transport.CODED)
+        coded = radio
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
-            if (host) serve(encrypted, relayPort) else receive(encrypted)
+            if (host) serve(encrypted, relayPort, transport == Transport.CODED) else receive(encrypted)
         }
     }
 
-    private fun Io.serve(peer: PeerStream, relayPort: Int) {
+    private fun Io.serve(peer: PeerStream, relayPort: Int, codedDownlink: Boolean = false) {
         if (probeTarget != null) throw IOException("Receiver probe on provider")
         if (!enhanced && standby != null) throw IOException("Standby requires an enhanced link")
         if (enhanced) {
@@ -383,7 +401,15 @@ internal class Transfer(
                 step = Fault.RELAY_READ
                 val n = Frames.read(incoming, buf)
                 step = Fault.PEER_WRITE
-                peer.write(buf, n)
+                // gnirehtet can emit 16 KiB IP frames. On Coded, let B
+                // deliver each smaller TCP segment to TUN as it arrives and
+                // release the shared writer between authenticated frames.
+                if (codedDownlink && n > CodedTcp.MTU) {
+                    val count = CodedTcp.forward(buf, n) { segment, size ->
+                        if (!ended) peer.write(segment, size)
+                    }
+                    if (count > 1 && !ended) splitPackets++
+                } else peer.write(buf, n)
             }
         }
         step = Fault.PEER_READ

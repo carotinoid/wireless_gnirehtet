@@ -18,7 +18,7 @@
     <string name="transport_coded">低功耗蓝牙长距离模式</string>
     <string name="aware_intro">请在两台设备上开启 Wi-Fi。WGNI 会直接查找另一台设备，无需开启热点。</string>
     <string name="classic_intro">请在两台设备上使用相同的代码，并允许 A 最多在 5 分钟内可见。B 也可允许暂时可见，让 A 查找 B。即使 B 拒绝公开，B 仍会查找 A。无需手动配对。</string>
-    <string name="coded_intro">请开启蓝牙并将两台设备靠近。B 会自动查找使用相同代码的 A，无需手动配对。LE Coded PHY 模式优先考虑传输距离，速度较慢。</string>
+    <string name="coded_intro">请开启蓝牙并将两台设备靠近。B 会按代码查找 A，无需手动配对。B 会根据连接状况请求优先考虑速度或距离的 LE Coded PHY 设置。</string>
     <string name="bt_pair_first">旧版应用要求提供端已配对。</string>
     <string name="bt_visibility">请在 A 上允许蓝牙设备暂时可见，以便 B 查找 A。</string>
     <string name="bt_visible">经典蓝牙 · 附近的设备可发现 A</string>

@@ -31,7 +31,7 @@ import org.robolectric.util.ReflectionHelpers.setField
 // B uses the real WG03 handshake and packet pump. Only the Android radios,
 // provider endpoint and VPN descriptor are substituted.
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [BluetoothServiceTest.Routes::class])
+@Config(sdk = [35], shadows = [BluetoothServiceTest.Routes::class, CodedLinkTest.Radio::class])
 class DirectServiceTest {
     private val app = RuntimeEnvironment.getApplication()
     private val main = shadowOf(Looper.getMainLooper())
@@ -202,6 +202,52 @@ class DirectServiceTest {
         stale(Fault.BT_LOST, null)
         assertSame(current, Link.switchTransport)
         assertEquals(R.string.active, Link.message)
+    }
+
+    @Test fun switchingToCodedStartsAuthenticatedAutotuningOnTheSameVpn() {
+        classic()
+        val tunnel = getField<TunnelSession>(service, "tunnel")
+        val link = selectCoded()
+        // Supply a discovered peer and successful PHY read on the selected
+        // WG03 candidate. Exercise the actual CoC, authentication and poll.
+        val observer = getField<BluetoothGattCallback>(link, "observer")
+        val gatt = requireNotNull(device.connectGatt(app, false, observer))
+        setField(link, "gatt", gatt)
+        setField(link, "policy", CodedPolicy(-55))
+        setField(link, "psm", 0x81)
+        getField<() -> Unit>(link, "progress")()
+        observer.onConnectionStateChange(gatt, 0, BluetoothProfile.STATE_CONNECTED)
+        observer.onPhyRead(gatt, BluetoothDevice.PHY_LE_CODED, BluetoothDevice.PHY_LE_CODED, 0)
+        observer.onMtuChanged(gatt, 247, 0)
+        val move = getField<Any>(service, "receiverMove")
+        await { getField<Transfer?>(move, "task") != null }
+        val task = getField<Transfer>(move, "task")
+        val socket = synchronized(task) {
+            getField<List<Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
+        }
+        val peer = handshake(socket, Transport.CODED, session.secret(Transport.CODED), false)
+        fun expectCoding(value: Int) {
+            assertEquals(8, peer.control())
+            assertEquals(value, peer.input.readUnsignedByte())
+            val stats = requireNotNull(Link.inspect?.invoke()?.coded)
+            assertEquals(value, stats.coding)
+            assertTrue(stats.coordinated)
+            assertEquals(247, stats.mtu)
+            assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
+            assertFalse(tun.closed)
+        }
+        expectCoding(2)
+        fun signal(rssi: Int) {
+            observer.onReadRemoteRssi(gatt, rssi, 0)
+            main.idleFor(Duration.ofSeconds(5))
+        }
+        repeat(2) { signal(-90) }
+        expectCoding(8)
+        repeat(4) { signal(-60) }
+        expectCoding(2)
+        assertEquals(listOf(8, 2), history.filter { it.event == LogEvent.CODED_TUNING }
+            .map { it.snapshot?.coded?.coding })
+        ping(peer)
     }
 
     @Test fun receiverSelectsCodedAfterClassicHasAlreadyDisconnected() {

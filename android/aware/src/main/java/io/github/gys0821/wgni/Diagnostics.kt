@@ -78,6 +78,42 @@ internal data class ErrorInfo(val type: Type, val errno: Errno?) {
 
 internal data class TransferRate(val sent: Long, val received: Long)
 
+internal enum class CodingReason { START, STRONG, WEAK, STALL, RECOVERY, PEER }
+
+// Android accepts a local TX preference but does not report the actual S value.
+internal data class CodedStats(
+    val coding: Int? = null,
+    val rssi: Int? = null,
+    val mtu: Int? = null,
+    val tx: Int? = null,
+    val rx: Int? = null,
+    val high: Boolean? = null,
+    val coordinated: Boolean = false,
+    val changes: Int = 0,
+    val failed: Boolean = false,
+    val split: Long = 0,
+    val reason: CodingReason? = null
+) {
+    fun json(): JSONObject = JSONObject()
+        .put("coding", coding).put("rssi", rssi).put("mtu", mtu)
+        .put("tx", tx).put("rx", rx).put("high", high)
+        .put("coordinated", coordinated).put("changes", changes)
+        .put("failed", failed).put("split", split).put("reason", reason?.name)
+
+    companion object {
+        fun read(data: JSONObject): CodedStats = with(data) {
+            fun reading(key: String) = (opt(key) as? Number)?.toInt()
+            CodedStats(
+                coding = reading("coding")?.takeIf { it == 2 || it == 8 },
+                rssi = reading("rssi"), mtu = reading("mtu"), tx = reading("tx"), rx = reading("rx"),
+                high = opt("high") as? Boolean, coordinated = optBoolean("coordinated"),
+                changes = optInt("changes"), failed = optBoolean("failed"), split = optLong("split"),
+                reason = CodingReason.entries.firstOrNull { it.name == optString("reason") }
+            )
+        }
+    }
+}
+
 // Keep discovery evidence independent of device names, addresses and service IDs.
 internal data class ClassicStats(
     val found: Int = 0,
@@ -159,12 +195,14 @@ internal data class Snapshot(
     val classic: ClassicStats? = null,
     val classicVisible: Boolean? = null,
     val assisting: Set<Transport> = emptySet(),
-    val switchTarget: Transport? = null
+    val switchTarget: Transport? = null,
+    val coded: CodedStats? = null
 ) {
     fun json(): JSONObject = JSONObject().apply {
         put("transport", transport.name)
         put("standbyFast", standbyFast)
         classic?.let { put("classic", it.json()) }
+        coded?.let { put("coded", it.json()) }
         put("classicVisible", classicVisible)
         if (assisting.isNotEmpty()) put("assisting", JSONArray(assisting.map { it.name }))
         put("switchTarget", switchTarget?.name)
@@ -233,7 +271,8 @@ internal data class Snapshot(
                 assisting = optJSONArray("assisting")?.let { methods ->
                     (0 until methods.length()).mapNotNull { method(methods.optString(it)) }.toSet()
                 }.orEmpty(),
-                switchTarget = method(optString("switchTarget"))
+                switchTarget = method(optString("switchTarget")),
+                coded = optJSONObject("coded")?.let(CodedStats::read)
             )
         }
     }

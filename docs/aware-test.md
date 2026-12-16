@@ -1,6 +1,6 @@
 # WGNI Aware 0.5.0 · Device test checklist
 
-**A** shares its mobile connection. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same 0.5.0 build (version code 11). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, start with the [two-phone Classic checks](#10-test-classic-discovery-and-switching) and [receiver selection and switching](bluetooth-test.md).
+**A** shares its mobile connection. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same 0.5.0 build (version code 11). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, see the [Classic checks](#10-test-classic-discovery-and-switching), [LE Long Range tests](#11-compare-le-long-range-downloads-and-uploads) and [receiver selection and switching](bluetooth-test.md).
 
 ## 1. Check the Wi-Fi network list
 
@@ -156,3 +156,14 @@ Read the Classic search details for the same attempt, including the selected tar
 | Device reports but no candidates | Compare LE-only and filtered counts. A BLE detection does not establish that Android can reach the device over Classic. |
 
 If a switch fails while the old link works, verify that B can still use it after the 45-second switch window. During recovery, the remaining 90-second budget can shorten that window. Keep device addresses, codes and PINs out of test notes.
+
+## 11. Compare LE Long Range downloads and uploads
+
+Use two phones that support LE Coded and extended advertising. Keep A in the same spot on cellular data with the regular 0.5.0 relay. Disable B’s mobile data and disconnect it from Wi-Fi networks. Use a trusted HTTPS test server over TCP with a non-sensitive file. Disable caching and use the same file, server and test duration across runs. These transfers use A’s data allowance.
+
+- [ ] **Single method.** Select **Bluetooth LE Long Range** on both devices. Start close together. Confirm LE L2CAP CoC and B’s bidirectional LE Coded check in **Log → Diagnostics**.
+- [ ] **Measure separately.** Download on B for at least 30 seconds, pause, then upload for at least 30 seconds. Check completed files against their original hashes where supported. Record useful bytes divided by elapsed seconds for each direction. B’s received and sent counters should rise respectively. Allow for protocol overhead and background traffic.
+- [ ] **Change signal strength.** Move only B farther away during a transfer, then bring it back. Compare RSSI, S=2 or S=8 requests, priority and transfer rates over several five-second samples. If B requested high priority, leave the connection idle for 15 seconds and check for a return to balanced priority. A coding request alone cannot establish the applied coding. The active method should remain Long Range.
+- [ ] **Auto.** Restart A with **Auto · B chooses**. Repeat with B choosing Long Range initially, then with B switching from Wi-Fi Aware or Classic. Start each timed transfer after the switch completes. Check the VPN and compare both phones’ diagnostics and history.
+
+For a before-and-after comparison, run each case three times on the earlier build and three times on the new build. Keep both phones on the same build within each run. Compare median download and upload rates separately and record stalls or disconnections. A faster cellular network or a different server can also change the result.

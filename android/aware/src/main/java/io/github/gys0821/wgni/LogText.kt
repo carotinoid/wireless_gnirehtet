@@ -38,6 +38,8 @@ internal class LogText(private val context: Context) {
     }
 
     fun title(entry: ConnectionLog.Entry): String = when (entry.event) {
+        LogEvent.CODED_TUNING -> entry.snapshot?.coded?.coding?.let { text(R.string.log_coded_request, it) }
+            ?: text(entry.event.title)
         LogEvent.CLASSIC_VISIBLE, LogEvent.CLASSIC_HIDDEN ->
             text(visibility(entry.event == LogEvent.CLASSIC_VISIBLE, entry.snapshot?.classic))
         LogEvent.SEARCH -> text(if (entry.transport == Transport.AWARE) entry.event.title
@@ -116,7 +118,8 @@ internal class LogText(private val context: Context) {
             entry.event == LogEvent.DATA_STALL -> R.string.hint_stall
             entry.event == LogEvent.PROBE_FAILED -> R.string.hint_probe
             entry.event == LogEvent.ROUTE_CHANGED -> R.string.hint_route
-            entry.event == LogEvent.WRITE_STALL || (data?.traffic?.writeMs ?: 0L) >= 5_000 -> when (entry.transport) {
+            entry.event == LogEvent.WRITE_STALL ||
+                (data?.traffic?.writeMs ?: 0L) >= writeStallLimit(data?.transport == Transport.CODED) -> when (entry.transport) {
                 Transport.AWARE -> R.string.hint_write
                 Transport.CLASSIC, Transport.CODED -> R.string.hint_bt_write
                 Transport.AUTO -> return null
@@ -161,6 +164,10 @@ internal class LogText(private val context: Context) {
         s.rate?.let {
             add(text(R.string.diag_rate, Formatter.formatShortFileSize(context, it.sent),
                 Formatter.formatShortFileSize(context, it.received)))
+            if (s.transport == Transport.CODED) {
+                // The sample measures transferred bytes per second, not the PHY bit rate.
+                add(text(R.string.diag_coded_rate, it.sent / 125.0, it.received / 125.0))
+            }
         }
     }.joinToString("\n")
 
@@ -213,6 +220,37 @@ internal class LogText(private val context: Context) {
         }
     }
 
+    private fun MutableList<String>.addCoded(c: CodedStats, host: Boolean, active: Boolean) {
+        c.coding?.let { add(text(R.string.diag_coded_request, it)) }
+        c.reason?.let { reason ->
+            val label = when (reason) {
+                CodingReason.START -> R.string.coding_start
+                CodingReason.STRONG -> R.string.coding_strong
+                CodingReason.WEAK -> R.string.coding_weak
+                CodingReason.STALL -> R.string.coding_stall
+                CodingReason.RECOVERY -> R.string.coding_recovery
+                CodingReason.PEER -> R.string.coding_peer
+            }
+            add(text(R.string.diag_coded_reason, text(label)))
+        }
+        if (active || c.coordinated || c.changes > 0) {
+            add(text(R.string.diag_coded_hints, enabled(c.coordinated), c.changes))
+        }
+        if (c.failed) add(text(R.string.diag_coded_limited))
+        c.rssi?.let { add(text(R.string.diag_coded_rssi, it)) }
+        c.mtu?.let { add(text(R.string.diag_coded_mtu, it)) }
+        val limits = listOfNotNull(
+            c.tx?.let { text(R.string.diag_coded_tx, it) },
+            c.rx?.let { text(R.string.diag_coded_rx, it) }
+        )
+        if (limits.isNotEmpty()) add(limits.joinToString(" · "))
+        if (host) {
+            if (active || c.split > 0) add(text(R.string.diag_coded_split, c.split))
+        } else c.high?.let {
+            add(text(if (it) R.string.diag_coded_high else R.string.diag_coded_balanced))
+        }
+    }
+
     fun readings(s: Snapshot, host: Boolean, live: Boolean = false): String = buildList {
         // History and exported details already show the transport in metadata.
         if (live) add(text(s.transport.label))
@@ -242,6 +280,7 @@ internal class LogText(private val context: Context) {
             // Only B reads the actual PHY over GATT, before opening the LE channel.
             if (!host && s.transport == Transport.CODED && s.stage == Stage.ACTIVE) add(text(R.string.diag_coded_phy))
         }
+        s.coded?.let { addCoded(it, host, s.transport == Transport.CODED && s.stage == Stage.ACTIVE) }
         if (!live) overview(s).takeIf { it.isNotEmpty() }?.let { add(it) }
         s.route?.let {
             val route = when (it) {

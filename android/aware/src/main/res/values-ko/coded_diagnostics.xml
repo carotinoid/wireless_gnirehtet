@@ -1,0 +1,23 @@
+<resources>
+    <string name="log_coded_tuning">LE Coded 설정 요청</string>
+    <string name="log_coded_request">LE Coded · 송신용 S=%1$d 요청</string>
+    <string name="log_coded_fallback">LE Coded 설정 조정 제한</string>
+    <string name="diag_coded_rate">최근 송신 %1$.1f kbps · 수신 %2$.1f kbps</string>
+    <string name="diag_coded_request">이 기기의 송신 요청 · S=%1$d. 실제 적용된 코딩은 다를 수 있습니다.</string>
+    <string name="diag_coded_reason">조정 사유 · %1$s</string>
+    <string name="coding_start">초기 설정</string>
+    <string name="coding_strong">강한 신호</string>
+    <string name="coding_weak">약한 신호</string>
+    <string name="coding_stall">전송 정체</string>
+    <string name="coding_recovery">안정적인 전송 지속</string>
+    <string name="coding_peer">상대 기기 요청</string>
+    <string name="diag_coded_hints">기기 간 코딩 요청 %1$s · 초기 설정 후 변경 %2$d회</string>
+    <string name="diag_coded_limited">일부 LE 설정을 조정할 수 없습니다.</string>
+    <string name="diag_coded_rssi">신호 세기 · RSSI %1$d dBm</string>
+    <string name="diag_coded_mtu">GATT · ATT MTU %1$d바이트</string>
+    <string name="diag_coded_tx">CoC 최대 송신 %1$d바이트</string>
+    <string name="diag_coded_rx">CoC 최대 수신 %1$d바이트</string>
+    <string name="diag_coded_split">A에서 분할한 대용량 TCP 패킷 · %1$d개</string>
+    <string name="diag_coded_high">요청한 연결 우선순위 · 높음</string>
+    <string name="diag_coded_balanced">요청한 연결 우선순위 · 균형</string>
+</resources>
