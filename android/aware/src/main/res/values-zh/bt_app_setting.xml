@@ -1,0 +1,6 @@
+<resources>
+    <string name="bt_app_section">蓝牙 · 应用联网状态</string>
+    <string name="bt_app_network">自动建立 Wi-Fi Aware 控制连接</string>
+    <string name="bt_app_help">帮助 B 上的应用识别互联网连接。请在两台设备上开启 Wi-Fi 并授予 Wi-Fi Aware 权限。应用数据仍通过蓝牙传输。部分应用可能仍显示离线。</string>
+    <string name="bt_app_locked">请先结束当前会话再更改此设置。</string>
+</resources>

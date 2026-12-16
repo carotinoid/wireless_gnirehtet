@@ -5,6 +5,7 @@ import android.Manifest.permission.BLUETOOTH_SCAN
 import android.bluetooth.*
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
 import android.net.Network
 import android.net.wifi.aware.WifiAwareManager
 import org.robolectric.shadows.ShadowWifiAwareManager
@@ -26,6 +27,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowVpnService
+import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.util.ReflectionHelpers.getField
 import org.robolectric.util.ReflectionHelpers.setField
 
@@ -41,6 +43,7 @@ class DirectServiceTest {
     private val code = PairCode.generate()
     private val session = StandbySession()
     private var offered = 6
+    private var allowCompanion = false
     private val tun = TestTun()
     private val intent = Intent(app, LinkService::class.java)
         .putExtra("transport", "CLASSIC").putExtra("code", code)
@@ -92,7 +95,7 @@ class DirectServiceTest {
         val raw = shadowOf(socket)
         await { raw.outputStreamSink.available() > 0 }
         val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-            true, method, key, fixed)
+            true, method, key, fixed, companion = allowCompanion)
         peer.output.apply {
             writeInt(0x57473033)
             writeLong(17)
@@ -383,7 +386,7 @@ class DirectServiceTest {
         assertNull(Link.cancelSwitch)
     }
 
-    @Test fun switchWithAllThreeRadiosUsesLiveAndStandbyHelpersAndCancelsBoth() {
+    private fun enableAware() {
         shadowOf(app).grantPermissions(android.Manifest.permission.NEARBY_WIFI_DEVICES)
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
         val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
@@ -393,6 +396,99 @@ class DirectServiceTest {
             setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, android.os.Binder(), 1))
             setDiscoverySessionToSubscribe(ShadowWifiAwareManager.newSubscribeDiscoverySession(manager, 1, 2))
         }
+    }
+
+    @Test fun onlineReceiverDefersDiscoveryUntilTheDefaultNetworkDisappears() {
+        enableAware()
+        allowCompanion = true
+        val cm = requireNotNull(service.getSystemService(ConnectivityManager::class.java))
+        assertEquals(true, AppConnectivity.legacyConnected(cm))
+        val peer = classic()
+        assertNotNull(peer.companionCode)
+        main.idleFor(Duration.ofSeconds(5))
+        assertNull(getField<BluetoothCompanion?>(service, "controlLink"))
+        ping(peer)
+        shadowOf(cm).setActiveNetworkInfo(null)
+        main.idleFor(Duration.ofSeconds(17))
+        assertEquals(9, peer.control())
+        assertEquals(CompanionState.STARTING, Link.inspect?.invoke()?.apps?.state)
+        assertTrue(routes.isEmpty())
+    }
+
+    @Test fun companionAdvertisesOnlyAfterPeerCheckAndLossLeavesBluetoothWorking() {
+        enableAware()
+        allowCompanion = true
+        shadowOf(requireNotNull(service.getSystemService(ConnectivityManager::class.java))).setActiveNetworkInfo(null)
+        val peer = classic()
+        val key = requireNotNull(peer.companionCode)
+        val tunnel = getField<TunnelSession>(service, "tunnel")
+        main.idleFor(Duration.ofMillis(1_600))
+        assertEquals(9, peer.control())
+        val channel = getField<BluetoothCompanion>(service, "controlLink")
+        assertEquals(CompanionState.STARTING, Link.inspect?.invoke()?.apps?.state)
+        assertTrue(routes.isEmpty())
+        val path = ShadowNetwork.newInstance(62)
+        val ready = getField<(Network) -> Unit>(channel, "ready")
+        val lost = getField<() -> Unit>(channel, "lost")
+        ready(path)
+        assertEquals(listOf(path), routes.single())
+        assertEquals(CompanionState.ACTIVE, Link.inspect?.invoke()?.apps?.state)
+        main.idleFor(Duration.ofSeconds(1))
+        ping(peer)
+        lost()
+        ready(path)
+        lost()
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(listOf(listOf(path), null), routes)
+        assertEquals(CompanionState.UNAVAILABLE, Link.inspect?.invoke()?.apps?.state)
+        assertEquals(2, history.count { it.event == LogEvent.APP_NETWORK })
+        assertFalse(LogText(app).export(history).contains(key))
+        assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
+        assertFalse(tun.closed)
+        assertEquals(Transport.CLASSIC, Link.transport)
+        ping(peer)
+        main.idleFor(Duration.ofSeconds(10))
+        assertEquals(9, peer.control())
+        main.idleFor(Duration.ofSeconds(60))
+        assertNull(getField<BluetoothCompanion?>(service, "controlLink"))
+        ping(peer)
+    }
+
+    @Test fun companionYieldsToHandoverAndCannotReplaceCodedRoute() {
+        enableAware()
+        allowCompanion = true
+        shadowOf(requireNotNull(service.getSystemService(ConnectivityManager::class.java))).setActiveNetworkInfo(null)
+        val peer = classic()
+        main.idleFor(Duration.ofSeconds(2))
+        assertEquals(9, peer.control())
+        val channel = getField<BluetoothCompanion>(service, "controlLink")
+        val path = ShadowNetwork.newInstance(63)
+        val ready = getField<(Network) -> Unit>(channel, "ready")
+        ready(path)
+        val link = selectCoded()
+        assertNull(getField<BluetoothCompanion?>(service, "controlLink"))
+        assertEquals(listOf(listOf(path), null), routes)
+        val socket = device.createInsecureL2capChannel(0x81)
+        socket.connect()
+        getField<() -> Unit>(link, "progress")()
+        getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+        val next = handshake(socket, Transport.CODED, session.secret(Transport.CODED), false)
+        assertNotNull(next.companionCode)
+        assertNotEquals(peer.companionCode, next.companionCode)
+        main.idleFor(Duration.ofSeconds(2))
+        assertEquals(9, next.control())
+        ready(path)
+        getField<() -> Unit>(channel, "lost")()
+        assertEquals(listOf(listOf(path), null, null), routes)
+        main.idleFor(Duration.ofSeconds(26))
+        assertEquals(CompanionState.UNAVAILABLE, Link.inspect?.invoke()?.apps?.state)
+        assertEquals(R.string.active, Link.message)
+        assertFalse(tun.closed)
+        ping(next)
+    }
+
+    @Test fun switchWithAllThreeRadiosUsesLiveAndStandbyHelpersAndCancelsBoth() {
+        enableAware()
         offered = 7
         val peer = classic()
         selectCoded()

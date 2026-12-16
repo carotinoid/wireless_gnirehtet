@@ -35,12 +35,26 @@ internal fun Context.hasTransportPermissions(transport: Transport, host: Boolean
     return transport.permissions(host).all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 }
 
-// Request the other direction at explicit setup only. A denial must never
-// remove the original Classic listener on A or the original scanner on B.
+internal fun Context.companionEnabled() =
+    packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) &&
+        getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean("bt_app_network", true)
+
+// Extra permissions are requested only at explicit setup. Neither optional
+// discovery nor the app compatibility link is required for a Bluetooth session.
+internal fun Context.companionAvailable(host: Boolean, requireGrants: Boolean = true): Boolean = try {
+    companionEnabled() && (!requireGrants || hasTransportPermissions(Transport.AWARE, host)) &&
+        awareLocationEnabled() && awareError() == null
+} catch (_: RuntimeException) {
+    false
+}
+
 internal fun Context.setupPermissions(method: Transport, host: Boolean): Set<String> {
     val methods = if (method == Transport.AUTO && host) autoMethods(requireGrants = false) else setOf(method)
     return buildSet {
         methods.forEach { addAll(it.permissions(host)) }
+        if (method.isBluetooth && companionAvailable(host, requireGrants = false)) {
+            addAll(Transport.AWARE.permissions(host))
+        }
         if (Transport.CLASSIC in methods && packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
             if (Build.VERSION.SDK_INT >= 31) add(if (host) BLUETOOTH_SCAN else BLUETOOTH_ADVERTISE)
             else if (host && awareLocationEnabled()) add(ACCESS_FINE_LOCATION)

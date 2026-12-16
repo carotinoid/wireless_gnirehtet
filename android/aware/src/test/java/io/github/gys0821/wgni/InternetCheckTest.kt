@@ -42,7 +42,7 @@ class InternetCheckTest {
     }
 
     @Test @Config(sdk = [30, 35])
-    fun refuseUnverifiedRoutesAndForeignVpns() {
+    fun providerAcceptsValidatedCellularOrInternetVpnButReceiverRequiresItsOwnVpn() {
         val caps = ShadowNetworkCapabilities.newInstance()
         shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -54,11 +54,29 @@ class InternetCheckTest {
         shadowOf(caps).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
         assertFalse(caps.canProbe(true))
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        assertTrue(caps.canProbe(true))
         for (uid in listOf(Process.myUid() + 1, Process.myUid())) {
             ReflectionHelpers.callInstanceMethod<NetworkCapabilities>(caps, "setOwnerUid",
                 ReflectionHelpers.ClassParameter.from(Int::class.javaPrimitiveType!!, uid))
             assertEquals(uid == Process.myUid(), caps.canProbe(false))
         }
+    }
+
+    @Test @Config(sdk = [30, 35])
+    fun providerAllowsVpnWithoutReportedUnderlayOrValidationAndRejectsBareWifi() {
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        shadowOf(caps).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        assertTrue(caps.canProbe(true))
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        assertTrue(caps.canProbe(true))
+        shadowOf(caps).removeTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        assertFalse(caps.canProbe(true))
+        assertFalse(ProviderRoute(null).usable)
     }
 
     @Test fun onlyExpectedResponseSucceedsAndRequestNeverFollowsRedirects() {

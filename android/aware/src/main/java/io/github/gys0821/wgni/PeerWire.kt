@@ -16,7 +16,8 @@ import kotlin.concurrent.withLock
 // RFCOMM and LE CoC provide streams but no IP socket or Android Network.
 // The service bounds Bluetooth setup by closing the socket on timeout.
 internal class PeerStream(
-    val socket: Closeable, input: InputStream, output: OutputStream, val codedHints: Boolean = false
+    val socket: Closeable, input: InputStream, output: OutputStream, val codedHints: Boolean = false,
+    val companionCode: String? = null
 ) {
     constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
     val input = DataInputStream(input)
@@ -59,7 +60,8 @@ internal class PeerWire(
     private val onSwitch: (Transport) -> Unit = {},
     private val onRejected: (Transport) -> Unit = {},
     private val onBoost: (() -> Unit)? = null,
-    private val onCoding: ((Int) -> Unit)? = null
+    private val onCoding: ((Int) -> Unit)? = null,
+    private val onCompanion: (() -> Unit)? = null
 ) : Closeable {
     private companion object {
         const val PING = 1
@@ -70,6 +72,7 @@ internal class PeerWire(
         const val SWITCH_REJECT = 6
         const val BOOST = 7
         const val CODING = 8
+        const val COMPANION = 9
         const val IDLE_MS = 20_000L
         const val RESPONSE_MS = 10_000L
         const val MAX_MISSES = 3
@@ -93,6 +96,7 @@ internal class PeerWire(
     private val expired = mutableSetOf<Transport>()
     private var lastReceived = clock()
     private var nextBoost = lastReceived
+    private var nextCompanion = lastReceived
     private var lastCoding = 0
     private var nextCoding = lastReceived
     private var deadline = lastReceived + IDLE_MS
@@ -131,6 +135,15 @@ internal class PeerWire(
                     val coding = input.readUnsignedByte()
                     if (coding != 2 && coding != 8) throw IOException("Invalid coding hint")
                     if (received(first) && noteCoding(coding)) onCoding(coding)
+                }
+                COMPANION -> {
+                    if (!host || peer.companionCode == null || onCompanion == null) {
+                        throw IOException("Unexpected companion request")
+                    }
+                    if (received(first) && clock() >= nextCompanion) {
+                        nextCompanion = clock() + 1_000L
+                        onCompanion()
+                    }
                 }
                 STOP -> {
                     synchronized(this) { if (state == State.OPEN) state = State.REMOTE_STOP }
@@ -198,6 +211,14 @@ internal class PeerWire(
     @Synchronized fun requestCoding(coding: Int): Boolean {
         if (!started || state != State.OPEN || host || !peer.codedHints || (coding != 2 && coding != 8)) return false
         if (noteCoding(coding)) enqueue(CODING)
+        return true
+    }
+
+    // The WGB2 exchange already derived the passphrase. B sends only a
+    // one-byte request when it needs A to open the auxiliary Aware link.
+    @Synchronized fun requestCompanion(): Boolean {
+        if (!started || state != State.OPEN || host || peer.companionCode == null) return false
+        enqueue(COMPANION)
         return true
     }
 

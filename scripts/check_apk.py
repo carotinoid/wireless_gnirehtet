@@ -52,10 +52,13 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"requestConnectionPriority",
         b"readRemoteRssi",
         b"WGCOD1",
+        b"WGAWR1",
+        b"BluetoothCompanion;",
+        b"setUnderlyingNetworks",
     ):
         if symbol not in code:
             sys.exit(f"Missing transport component · {symbol!r}")
 print(
-    "Aware, Bluetooth discovery, RFCOMM, adaptive LE CoC and WGB2 symbols present. "
+    "Aware, Bluetooth discovery, RFCOMM, adaptive LE CoC, WGB2 and Aware control symbols present. "
     "No known hotspot, Wi-Fi Direct, tethering or explicit bonding entry points."
 )

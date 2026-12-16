@@ -1,0 +1,6 @@
+<resources>
+    <string name="bt_app_section">Bluetooth · App connectivity</string>
+    <string name="bt_app_network">Automatic Wi-Fi Aware control link</string>
+    <string name="bt_app_help">Helps apps on B detect internet access. Turn on Wi-Fi and allow Wi-Fi Aware access on both devices. App traffic stays on Bluetooth. Some apps may still report being offline.</string>
+    <string name="bt_app_locked">End the current session to change this setting.</string>
+</resources>

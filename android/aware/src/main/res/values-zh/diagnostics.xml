@@ -35,7 +35,7 @@
     <string name="stage_active">已连接</string>
     <string name="stage_waiting">等待重连</string>
     <string name="diag_stage">阶段 · %1$s</string>
-    <string name="diag_route">默认网络 · %1$s</string>
+    <string name="diag_route">WGNI 默认网络 · %1$s</string>
     <string name="route_none">无</string>
     <string name="route_wifi">Wi-Fi</string>
     <string name="route_vpn">VPN</string>
@@ -63,11 +63,11 @@
     <string name="diag_probe">%1$s · %2$d 毫秒</string>
     <string name="hint_missed">至少 30 秒未收到对端消息。请对比另一台设备的记录，检查省电模式和设备间距。</string>
     <string name="hint_write">本机发送受阻，请检查两台设备的传输状态和 Wi-Fi Aware 连接。</string>
-    <string name="hint_stall">B 持续发送了 15 秒，未收到数据。单向传输也可能正常。如果网页卡住，请检查 A 的移动数据和中继。</string>
+    <string name="hint_stall">B 持续发送了 15 秒，未收到数据。单向传输也可能正常。如果网页卡住，请检查 A 的互联网连接和中继。</string>
     <string name="hint_drop">B 的 VPN 队列已满。请减少同时进行的传输，观察丢包计数是否继续增加。</string>
-    <string name="hint_dns">所选 DNS 服务器至少 8 秒未响应。请检查 A 的移动网络和 B 的 DNS 设置。</string>
+    <string name="hint_dns">所选 DNS 服务器至少 8 秒未响应。请检查 A 的互联网连接和 B 的 DNS 设置。</string>
     <string name="hint_dns_error">所选 DNS 服务器返回错误。请检查 B 的 DNS 设置。RCODE 2 表示服务器故障，5 表示拒绝。</string>
-    <string name="hint_route">请查看 A 当时的默认网络。共享需要将可上网的移动数据设为默认网络。</string>
+    <string name="hint_route">请检查 A 上的 WGNI 是否使用了已验证可上网的移动数据或支持上网的 VPN。如需共享 VPN，请让 Termux 也通过该 VPN 连接，并在 B 上核实实际路径。</string>
     <string name="hint_unfinished">重新打开应用时未找到结束记录。应用可能曾意外退出。所示时间是发现此情况的时间。</string>
     <string name="hint_service">服务在未收到停止请求时结束。请检查 Android 电池设置和另一台设备的记录。</string>
     <string name="hint_timeout">操作超时。请对比连接阶段与另一台设备同一时间的记录。</string>

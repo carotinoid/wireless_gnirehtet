@@ -134,7 +134,7 @@ class AwareTest {
         controller.destroy()
     }
 
-    @Test fun providerNeedsMobileData() {
+    @Test fun providerRejectsMissingInternetRoute() {
         enableAware()
         val controller = Robolectric.buildService(LinkService::class.java, start).create().startCommand(0, 1)
         assertEquals(R.string.mobile, Link.message)
@@ -150,6 +150,81 @@ class AwareTest {
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
         shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
+    }
+
+    private fun vpn(internet: Boolean) = ShadowNetworkCapabilities.newInstance().also { caps ->
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+        shadowOf(caps).removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        if (internet) shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    @Test @Config(sdk = [30, 35])
+    fun providerStartsOnInternetVpnAndKeepsActivePathAcrossCellularTransitions() {
+        enableProvider()
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val cellular = requireNotNull(cm.getNetworkCapabilities(network))
+        val internetVpn = vpn(internet = true)
+        val localOnly = vpn(internet = false)
+        shadowOf(cm).setNetworkCapabilities(network, internetVpn)
+        val controller = Robolectric.buildService(LinkService::class.java, start).create().startCommand(0, 1)
+        main.idle()
+        val service = controller.get()
+        assertEquals(R.string.waiting, Link.message)
+        service.activate()
+        val original = service.path()
+        val monitor = ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(service, "monitor")
+        assertEquals(Route.VPN, history.last().snapshot?.route)
+        for (caps in listOf(cellular, internetVpn)) {
+            shadowOf(cm).setNetworkCapabilities(network, caps)
+            monitor.onCapabilitiesChanged(network, caps)
+            main.idle()
+            assertSame(original, service.path())
+            assertEquals(R.string.active, Link.message)
+            assertEquals(Route.from(caps), Link.inspect?.invoke()?.route)
+        }
+        // A stale capability report cannot interrupt the working VPN.
+        monitor.onCapabilitiesChanged(network, localOnly)
+        main.idle()
+        assertSame(original, service.path())
+        assertEquals(LogEvent.ROUTE_CHANGED, history.last().event)
+        shadowOf(cm).setNetworkCapabilities(network, localOnly)
+        monitor.onCapabilitiesChanged(network, localOnly)
+        main.idle()
+        assertNull(Link.provider)
+        assertEquals(R.string.mobile, Link.message)
+        assertEquals(Route.VPN, history.last().snapshot?.route)
+        controller.destroy()
+    }
+
+    @Test fun fixedProviderResumesOnInternetVpnAfterCallbackOrPeriodicRetry() {
+        enableProvider()
+        codes.save(true, PairCode.generate())
+        val controller = Robolectric.buildService(LinkService::class.java, start.putExtra("fixed", true)).create()
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        controller.startCommand(0, 1)
+        main.idle()
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val monitor = ReflectionHelpers.getField<ConnectivityManager.NetworkCallback>(service, "monitor")
+        val window = ReflectionHelpers.getField<Long>(service, "window")
+        for (callback in listOf(true, false)) {
+            val localOnly = vpn(internet = false)
+            shadowOf(cm).setNetworkCapabilities(network, localOnly)
+            monitor.onCapabilitiesChanged(network, localOnly)
+            main.idle()
+            assertEquals(R.string.mobile_wait, Link.message)
+            enableAware()
+            val restored = vpn(internet = true)
+            shadowOf(cm).setNetworkCapabilities(network, restored)
+            if (callback) {
+                monitor.onCapabilitiesChanged(network, restored)
+                main.idle()
+            } else main.idleFor(Duration.ofSeconds(30))
+            assertEquals(R.string.fixed_waiting, Link.message)
+            assertEquals(Route.VPN, Link.inspect?.invoke()?.route)
+            assertEquals(window, ReflectionHelpers.getField<Long>(service, "window"))
+        }
+        controller.destroy()
     }
 
     @Test fun transientDefaultNetworkIsRecordedWithoutBreakingWorkingCellular() {

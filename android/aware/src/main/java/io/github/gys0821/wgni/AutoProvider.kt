@@ -27,6 +27,7 @@ internal class AutoProvider(
     private val direct: Boolean = false,
     private val issueSession: Boolean = false,
     private val boost: () -> Unit = {},
+    private val companionRequested: () -> Unit = {},
     private val assisted: (Transport, Transport) -> Unit = { _, _ -> }
 ) : Closeable {
     init {
@@ -180,6 +181,8 @@ internal class AutoProvider(
             methods = offers + candidates.keys
             return Transfer(
                 protect = { false }, establish = { null }, enhanced = enhanced, window = window,
+                allowCompanion = method.isBluetooth && context.companionAvailable(host = true),
+                onCompanion = { onWinner(companionRequested) },
                 offers = methods, admit = ::admit, standby = issued,
                 active = { onWinner {
                     main.removeCallbacks(timeout)

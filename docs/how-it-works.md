@@ -2,7 +2,7 @@
 
 [Setup](../README.md) · [DNS](#dns-server-selection-and-response-checks) · [Reconnection](#standby-and-reconnection) · [Sharing timer](#sharing-timer) · [Diagnostics](#connection-log) · [Source](#source)
 
-**When B opens a web page, the Termux relay on A connects to the web server.** The selected wireless link carries packets between the devices. A uses mobile data to reach the internet. The diagram shows Wi-Fi Aware, the initial method on B. [Bluetooth setup](#bluetooth-setup) changes how A and B establish the stream before exchanging the session ID.
+**When B opens a web page, the Termux relay on A connects to the web server.** The selected wireless link carries packets between the devices. Android routes the outbound sockets according to the network settings for Termux. The diagram shows Wi-Fi Aware, the initial method on B. [Bluetooth setup](#bluetooth-setup) changes how A and B establish the stream before exchanging the session ID.
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
     Note over B: Android VPN / TUN
     B->>A: IPv4 packets over TCP
     A->>R: Filtered IPv4 packets
-    R->>S: TCP 443 · Mobile data
+    R->>S: TCP 443 · Termux network route
     S-->>R: HTTPS response data
     R-->>A: Reconstructed IPv4 packets
     A-->>B: IPv4 packets to TUN
@@ -41,7 +41,11 @@ Open [**Settings → Language**](../README.md#language-settings) to choose **Sys
 
 ## 1. How the devices find each other
 
-On A, tap **Start sharing** in one-time mode or **Allow connections** in fixed mode. WGNI checks that Android has validated the default cellular network and that it is outside a VPN. When you tap **Connect** on B, the app requests Android VPN consent if needed. B creates the VPN interface only after the relay responds.
+On A, tap **Start sharing** in one-time mode or **Allow connections** in fixed mode. WGNI accepts its Android default network if it is validated cellular data or a VPN with `NET_CAPABILITY_INTERNET`. WGNI accepts this VPN capability even when Android has not validated internet access. Wi-Fi alone is unsupported.
+
+**Split tunneling on A.** Android can route WGNI and Termux differently. To share a VPN, include both apps and check the intended destination from B. B can reach private services accessible to the relay. If the VPN disconnects and mobile data becomes the default, sharing may continue outside the VPN.
+
+When you tap **Connect** on B, the app requests Android VPN consent if needed. B creates the VPN interface only after the relay responds.
 
 In one-time mode, A generates a random code each time sharing starts. In fixed mode, each device reads its own saved code. With Wi-Fi Aware, both modes use the 16-character code for two purposes.
 
@@ -133,7 +137,7 @@ B accepts two weak readings five to ten seconds apart even if one intermediate r
 
 #### Authentication
 
-Both methods use Android socket APIs that allow unpaired devices. WGNI supplies authentication and encryption at the application layer. Each WGB2 greeting carries a 32-byte challenge. Classic uses 32 random bytes. Long Range peers that support coding hints use the six ASCII bytes `WGCOD1` followed by 26 fresh random bytes. Each peer verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. B sends coding hints only if both peers advertised support in the authenticated exchange.
+Both methods use Android socket APIs that allow unpaired devices. WGNI supplies authentication and encryption at the application layer. Each WGB2 greeting carries a 32-byte challenge. Long Range peers that support coding hints start with the six ASCII bytes `WGCOD1`. An optional `WGAWR1` marker starts at byte offset 0 for Classic or 6 for Long Range. The remaining bytes are fresh random data, at least 20 bytes per peer. Each peer verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. B sends a coding or control link request only when both peers advertised the corresponding support.
 
 WGB2 uses HKDF-SHA256 to derive separate AES-256-GCM keys for each direction. An authenticated two-byte length and implicit per-direction sequence number protect each record. A failed proof, invalid record or tag ends the transfer. There is no fallback to the earlier paired protocol.
 
@@ -142,6 +146,18 @@ Each direction reuses fixed buffers. One socket read can supply the length and c
 Session IDs, relay IDs, IP packets, heartbeats and stop signals all run inside the encrypted stream. Nearby observers may see device identifiers, the service UUID, lengths and timing. A weak code can be guessed offline. The shared-code protocol has no forward secrecy. Use a new random one-time code when possible.
 
 After authentication the devices continue at step 3 with the same session, relay, VPN, DNS monitoring and heartbeat protocol as Wi-Fi Aware. Bluetooth sockets operate outside the IP network. The diagnostics show the selected method and channel, and the receiver reports the initial LE Coded check. See the [device test guide](bluetooth-test.md).
+
+#### App connectivity on B
+
+RFCOMM and LE CoC sockets have no Android `Network`. A VPN can carry working internet traffic while [getActiveNetworkInfo](https://developer.android.com/reference/android/net/ConnectivityManager#getActiveNetworkInfo()) reports no connected underlying network. One example of a client using this check is [AndroidX Media3](https://github.com/androidx/media/blob/release/libraries/common/src/main/java/androidx/media3/common/util/NetworkTypeObserver.java). Other clients can use different criteria. WGNI samples its own VPN ownership, Android internet and validation capabilities, and legacy connectivity independently. The optional HTTPS test measures actual access to one site.
+
+1. If both peers advertise the feature, a separate HKDF expansion of the WGB2 session key material uses the label `Wi-Fi-Aware/companion/v1` in the existing method and mode domain. The resulting unpadded URL-safe Base64 string is the Aware passphrase. This session credential is independent of the standby credential and stays in memory.
+2. After Bluetooth admission and VPN attachment, B checks the legacy result. While a connected default already exists, B only repeats a local check every 20 seconds. When the result is offline, B sends encrypted control byte 9 to A. The devices request a peer-specific, PSK-protected Aware path with a 25-second setup limit.
+3. A listens on its scoped Aware IPv6 address at TCP port 31419 and verifies the peer address. B binds and protects only the control socket. Both sides prove knowledge of their session secret with fresh challenges and role-specific HMACs. B repeats the exchange every 20 seconds. No user traffic, relay IDs or DNS requests use this socket.
+4. After the first authenticated exchange, B reports the live control network through [VpnService.setUnderlyingNetworks](https://developer.android.com/reference/android/net/VpnService#setUnderlyingNetworks(android.net.Network%5B%5D). Android controls validation and the result visible to each app. The existing TUN, Bluetooth packet stream, DNS and relay remain in use.
+5. If the control path drops, B restores the ordinary Bluetooth setting (`null`) and makes one delayed attempt to restore a previously working control link. A successful manual HTTPS test can trigger another attempt. A switch releases the control path for discovery. Cancelling the switch allows the original link to request it again. VPN recovery still declares an empty network list while disconnected.
+
+The control path uses extra Wi-Fi power and can have less range than Bluetooth. It requires Wi-Fi Aware support and permissions on both devices. Either side can turn it off in Settings before connecting. Older builds and Bluetooth-only devices retain the original tunnel behavior.
 
 ## DNS server selection and response checks
 
@@ -193,11 +209,11 @@ WGNI inserts heartbeat, switch, coding and stop signals only between IPv4 packet
 | Action or event | What the app does |
 | --- | --- |
 | On both devices, choose **Fixed code → Set code → Save** | On A, tap **Generate** or enter 16 characters. Save the same code on B. Neither device needs to discover the other yet. |
-| Start the relay and tap **Allow connections** on A | The foreground service listens on the offered methods and monitors cellular internet. By default, A waits indefinitely. A sharing timer limits the entire session. |
+| Start the relay and tap **Allow connections** on A | The foreground service listens on the offered methods and monitors WGNI’s default network. By default, A waits indefinitely. A sharing timer limits the entire session. |
 | Tap **Connect** on B | B begins discovery. A starts its own setup timer once it selects a peer and requests the data path. |
 | Tap **Disconnect** on B or revoke VPN permission | B cancels retries and closes the VPN. A returns to standby with the same code. Tap **Connect** on B to start a new session. |
 | Move out of range or temporarily lose Wi-Fi Aware after connecting | A returns to standby. B shows **Reconnecting** and tries to resume the same session once the link is available again. |
-| A loses its default cellular network | A displays **Waiting for mobile data** and pauses forwarding until Android validates the default cellular network again. |
+| A loses its supported default network | A displays **Waiting for mobile data or VPN** and pauses forwarding until validated cellular data or an internet-capable VPN becomes the default again. |
 | The Termux relay stops on A | For a regular relay, A keeps access enabled while you restart the relay. Losing the `--timer` relay ends sharing even with the countdown off. |
 | Tap **Stop allowing** on A | A stops listening, cancels retries and sends a stop signal to the connected B. B disconnects if it receives the signal. The code stays saved. |
 
@@ -239,7 +255,7 @@ Open [Log → History](../README.md#connection-log) and tap a warning, failure o
 | Classic direction | BLE discovery, reverse listener readiness, A’s reverse searches, RFCOMM attempts and the selected reverse socket describe different stages. Only the selected socket establishes the direction. |
 | LE Long Range | Compare B’s RSSI, coding and priority requests with send and receive rates. The change count excludes the initial request. It cannot confirm the applied coding or predict throughput. |
 | Long Range packet sizes | ATT MTU and the CoC socket’s maximum send and receive sizes describe separate limits. A counts original TCP packets split for delivery. A zero count is normal if no eligible oversized packet arrived. |
-| A’s default network | A can pause when Android switches to Wi-Fi or a VPN, loses the default route or stops validating mobile internet. A brief change can appear even if the route recovered before the app had to pause. |
+| A’s default network | A can pause on plain Wi-Fi, an unvalidated cellular network, a VPN without internet capability or no default route. The **VPN** label alone does not confirm internet access. A brief change can appear even if the route recovered before the app had to pause. |
 | Peer response and data ages | Time since the latest incoming frame includes heartbeat activity. Data age uses ordinary packets only. A peer warning can appear after 30 seconds of silence. |
 | Send and receive totals | A blocked write can trigger a warning after 10 seconds on LE Coded or five seconds on Wi-Fi Aware and Classic. On B, continued sending with no incoming data for about 15 seconds can also trigger a warning. Some apps send one-way traffic by design. |
 | TCP ACK batching on A | Bytes saved on the encrypted Bluetooth stream during this transfer. The IP totals above still include all ACKs. Zero is normal if they arrive individually. |
@@ -248,7 +264,7 @@ Open [Log → History](../README.md#connection-log) and tap a warning, failure o
 | Screen, battery saver and device idle | Compare these states across interruptions. A screen-off event alone cannot establish that Android suspended the app. |
 | Failure details | WGNI keeps known exception types and system error names when available. For example, `ECONNREFUSED` indicates a refused connection and `ETIMEDOUT` indicates a timeout. |
 
-**Check internet** runs only after confirmation while connected. It sends an HTTPS GET to `https://connectivitycheck.gstatic.com/generate_204` and expects HTTP 204 without following redirects. A uses its validated cellular network. B uses the active VPN only if Android identifies WGNI as its owner. If the intended network cannot be verified, WGNI skips the test. Google sees the public IP address and mobile data charges may apply. The result and elapsed time describe one request to one site. Compare with a fresh HTTPS page if the site is unavailable.
+**Check internet** runs only after confirmation while connected. It sends an HTTPS GET to `https://connectivitycheck.gstatic.com/generate_204` and expects HTTP 204 without following redirects. A uses WGNI’s own Android default network, either validated mobile data or an internet-capable VPN. This check cannot confirm the route used by Termux. B uses the active VPN only if Android identifies WGNI as its owner. If the intended network cannot be verified, WGNI skips the test. Google sees the public IP address and mobile data charges may apply. The result and elapsed time describe one request to one site. Compare with a fresh HTTPS page if the site is unavailable.
 
 WGNI keeps up to 100 events in private storage and translates them on display. History and exports omit codes, PINs, Bluetooth and IP addresses, DNS names, packet contents and exception messages. If the last saved session has no end event when WGNI restarts, it can flag an unfinished session. The timestamp marks detection, and the reason for the exit remains unknown. **Export** writes plain text through the Android file picker. **Clear** removes the local history while preserving exported copies, saved settings, the separate [Classic device hint](#reusing-a-classic-device) and the running session.
 

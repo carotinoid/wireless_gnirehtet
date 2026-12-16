@@ -196,13 +196,15 @@ internal data class Snapshot(
     val classicVisible: Boolean? = null,
     val assisting: Set<Transport> = emptySet(),
     val switchTarget: Transport? = null,
-    val coded: CodedStats? = null
+    val coded: CodedStats? = null,
+    val apps: AppConnectivity? = null
 ) {
     fun json(): JSONObject = JSONObject().apply {
         put("transport", transport.name)
         put("standbyFast", standbyFast)
         classic?.let { put("classic", it.json()) }
         coded?.let { put("coded", it.json()) }
+        apps?.let { put("apps", it.json()) }
         put("classicVisible", classicVisible)
         if (assisting.isNotEmpty()) put("assisting", JSONArray(assisting.map { it.name }))
         put("switchTarget", switchTarget?.name)
@@ -274,7 +276,8 @@ internal data class Snapshot(
                     (0 until methods.length()).mapNotNull { method(methods.optString(it)) }.toSet()
                 }.orEmpty(),
                 switchTarget = method(optString("switchTarget")),
-                coded = optJSONObject("coded")?.let(CodedStats::read)
+                coded = optJSONObject("coded")?.let(CodedStats::read),
+                apps = optJSONObject("apps")?.let(AppConnectivity::fromJson)
             )
         }
     }

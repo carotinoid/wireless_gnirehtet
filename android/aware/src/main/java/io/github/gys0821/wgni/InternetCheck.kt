@@ -28,9 +28,9 @@ internal enum class ProbeResult(val title: Int) {
     FAILED(R.string.probe_failed)
 }
 
-// Never use a different network if the intended one disappears or its owner is unknown.
+// B can probe only its own WGNI tunnel. A follows its eligible default route.
 internal fun NetworkCapabilities.canProbe(host: Boolean): Boolean = if (host) {
-    Route.from(this) == Route.CELLULAR
+    ProviderRoute(this).usable
 } else {
     Route.from(this) == Route.VPN && ownerUid == Process.myUid()
 }

@@ -2,12 +2,14 @@ package io.github.gys0821.wgni
 
 import android.app.AlertDialog
 import android.app.LocaleManager
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.LocaleList
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.RadioGroup
 import android.widget.TextView
 import org.junit.After
@@ -52,6 +54,53 @@ class SettingsUiTest {
         home.restart().start().resume()
         assertFalse(activity.isFinishing)
         home.pause().stop().destroy()
+    }
+
+    @Test fun bluetoothControlLinkDefaultsOnAndRemembersOptOut() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        fun toggle() = settings.get().findViewById<CheckBox>(R.id.bt_app_network)
+        assertEquals(View.VISIBLE, settings.get().findViewById<View>(R.id.bt_app_settings).visibility)
+        assertTrue(toggle().isChecked)
+        assertTrue(toggle().isEnabled)
+        toggle().performClick()
+        assertFalse(options.getBoolean("bt_app_network", true))
+        assertFalse(app.companionEnabled())
+        settings.recreate()
+        assertFalse(toggle().isChecked)
+        toggle().performClick()
+        assertTrue(app.companionEnabled())
+        assertNull(shadowOf(app).nextStartedService)
+        settings.pause().stop().destroy()
+    }
+
+    @Test fun bluetoothControlLinkLocksUntilSharingOrReceivingEnds() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        Link.show(R.string.waiting, true, fixed = true)
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val toggle = settings.get().findViewById<CheckBox>(R.id.bt_app_network)
+        val note = settings.get().findViewById<View>(R.id.bt_app_locked)
+        assertFalse(toggle.isEnabled)
+        assertEquals(View.VISIBLE, note.visibility)
+        Link.show(R.string.idle)
+        assertTrue(toggle.isEnabled)
+        assertEquals(View.GONE, note.visibility)
+        toggle.performClick()
+        Link.show(R.string.active, false)
+        assertFalse(toggle.isEnabled)
+        assertFalse(toggle.isChecked)
+        assertFalse(app.companionEnabled())
+        settings.pause().stop().destroy()
+    }
+
+    @Test @Config(sdk = [30])
+    fun bluetoothControlLinkHiddenWithoutAwareSupport() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, false)
+        options.edit().putBoolean("bt_app_network", true).apply()
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        assertEquals(View.GONE, settings.get().findViewById<View>(R.id.bt_app_settings).visibility)
+        assertFalse(app.companionEnabled())
+        settings.pause().stop().destroy()
     }
 
     @Test @Config(sdk = [30], qualifiers = "en-rUS")

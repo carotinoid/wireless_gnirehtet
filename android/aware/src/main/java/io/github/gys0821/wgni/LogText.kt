@@ -38,6 +38,7 @@ internal class LogText(private val context: Context) {
     }
 
     fun title(entry: ConnectionLog.Entry): String = when (entry.event) {
+        LogEvent.APP_NETWORK -> text(entry.snapshot?.apps?.state?.let(::appNetworkTitle) ?: entry.event.title)
         LogEvent.CODED_TUNING -> entry.snapshot?.coded?.coding?.let { text(R.string.log_coded_request, it) }
             ?: text(entry.event.title)
         LogEvent.CLASSIC_VISIBLE, LogEvent.CLASSIC_HIDDEN ->
@@ -74,7 +75,13 @@ internal class LogText(private val context: Context) {
 
     fun reason(entry: ConnectionLog.Entry): String? {
         val snapshot = entry.snapshot
-        if (snapshot?.probe != null) return text(R.string.diag_probe, text(snapshot.probe.title), snapshot.probeMs ?: 0L)
+        if (snapshot?.probe != null) {
+            val result = text(R.string.diag_probe, text(snapshot.probe.title), snapshot.probeMs ?: 0L)
+            if (!entry.host && snapshot.probe == ProbeResult.OK && snapshot.apps?.legacyConnected == false) {
+                return result + "\n" + text(R.string.hint_app_network_offline)
+            }
+            return result
+        }
         return entry.reason?.let { text(it) }
     }
 
@@ -251,6 +258,28 @@ internal class LogText(private val context: Context) {
         }
     }
 
+    private fun appNetworkTitle(state: CompanionState) = when (state) {
+        CompanionState.OFF -> R.string.app_network_off
+        CompanionState.STARTING -> R.string.app_network_starting
+        CompanionState.ACTIVE -> R.string.app_network_active
+        CompanionState.UNAVAILABLE -> R.string.app_network_unavailable
+    }
+
+    private fun MutableList<String>.addAppConnectivity(apps: AppConnectivity, bluetooth: Boolean) {
+        fun status(value: Boolean?) = text(when (value) {
+            true -> R.string.app_network_yes
+            false -> R.string.app_network_no
+            null -> R.string.app_network_unknown
+        })
+        add(text(R.string.diag_app_vpn, status(apps.vpn)))
+        if (apps.vpn == true) add(text(R.string.diag_app_caps, status(apps.internet), status(apps.validated)))
+        add(text(R.string.diag_app_legacy, status(apps.legacyConnected)))
+        if (bluetooth) {
+            add(text(appNetworkTitle(apps.state)))
+            if (apps.state == CompanionState.ACTIVE) add(text(R.string.hint_app_network_active))
+        }
+    }
+
     fun readings(s: Snapshot, host: Boolean, live: Boolean = false): String = buildList {
         // History and exported details already show the transport in metadata.
         if (live) add(text(s.transport.label))
@@ -281,6 +310,7 @@ internal class LogText(private val context: Context) {
             if (!host && s.transport == Transport.CODED && s.stage == Stage.ACTIVE) add(text(R.string.diag_coded_phy))
         }
         s.coded?.let { addCoded(it, host, s.transport == Transport.CODED && s.stage == Stage.ACTIVE) }
+        if (!host) s.apps?.let { addAppConnectivity(it, s.transport.isBluetooth) }
         if (!live) overview(s).takeIf { it.isNotEmpty() }?.let { add(it) }
         s.route?.let {
             val route = when (it) {

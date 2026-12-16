@@ -520,6 +520,25 @@ class TransportUiTest {
         assertFalse(renew.isShown)
     }
 
+    @Test fun awareControlPermissionIsOptionalForBothBluetoothReceivers() {
+        enableAware()
+        for (method in listOf(Transport.CLASSIC, Transport.CODED)) {
+            assertTrue(NEARBY_WIFI_DEVICES in app.setupPermissions(method, false))
+            assertTrue(NEARBY_WIFI_DEVICES in app.setupPermissions(method, true))
+        }
+        ShadowVpnService.setPrepareResult(null)
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        select(Transport.CODED)
+        activity.findViewById<EditText>(R.id.code).setText(PairCode.generate())
+        toggle.performClick()
+        permissionResult(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
+        assertEquals("CODED", requireNotNull(shadowOf(app).nextStartedService).getStringExtra("transport"))
+        assertFalse(app.companionAvailable(false))
+        app.getSharedPreferences("choices", 0).edit().putBoolean("bt_app_network", false).apply()
+        assertFalse(NEARBY_WIFI_DEVICES in app.setupPermissions(Transport.CLASSIC, false))
+        assertFalse(NEARBY_WIFI_DEVICES in app.setupPermissions(Transport.CODED, true))
+    }
+
     @Test fun classicReceiverUsesOnlyTheCodeWithoutAPairedDeviceOrChooser() {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
         ShadowVpnService.setPrepareResult(null)

@@ -28,6 +28,15 @@
                 android:drawableEnd="@drawable/ic_next" android:gravity="start|center_vertical"
                 android:textColor="@color/button_text" android:layout_marginTop="12dp"/>
         </LinearLayout>
+        <LinearLayout android:id="@+id/bt_app_settings" android:orientation="vertical" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <TextView style="@style/Section" android:text="@string/bt_app_section"/>
+            <CheckBox android:id="@+id/bt_app_network" style="@style/Option"
+                android:text="@string/bt_app_network" android:saveEnabled="false"/>
+            <TextView style="@style/Body" android:text="@string/bt_app_help" android:layout_marginTop="8dp"/>
+            <TextView android:id="@+id/bt_app_locked" style="@style/Body" android:text="@string/bt_app_locked"
+                android:layout_marginTop="6dp" android:visibility="gone"/>
+        </LinearLayout>
         <TextView style="@style/Section" android:text="@string/title"/>
         <TextView style="@style/Body" android:text="@string/intro"/>
         <TextView android:id="@+id/version" style="@style/Body" android:layout_marginTop="20dp" android:gravity="center"/>

@@ -1,6 +1,6 @@
 # WGNI Aware 0.5.0
 
-Share device A’s LTE or 5G connection with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
+Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
 **Bluetooth test branch** · Install the same build from `test/bluetooth-0.5.0` on both devices. The app keeps the 0.5.0 version name and version code 11. Update both devices together for adaptive LE Coded requests, assisted switching and Classic connections initiated by A. An earlier test APK can show the same version number and still be incompatible with Auto on the new provider. [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
@@ -10,7 +10,7 @@ Share device A’s LTE or 5G connection with device B over Wi-Fi Aware, Bluetoot
 flowchart LR
     B["B · Local VPN"] <-->|"Wi-Fi Aware or Bluetooth"| A["A · WGNI"]
     A <-->|"127.0.0.1:31416"| R["A · Termux relay"]
-    R <-->|"LTE / 5G"| S["Internet"]
+    R <-->|"Termux network route"| S["Internet"]
 ```
 
 ## Requirements
@@ -19,10 +19,10 @@ Both devices need **Android 11 or later** and support for the selected [connecti
 
 | Device | What to install | What it does |
 | --- | --- | --- |
-| **A · Provider** | WGNI Aware 0.5.0 APK, [Termux](https://f-droid.org/packages/com.termux/) and the relay in `wgni-aware-0.5.0.zip` | Opens connections through the relay using A’s mobile data. Requires 64-bit ARM. Check that `uname -m` in Termux prints `aarch64`. |
+| **A · Provider** | WGNI Aware 0.5.0 APK, [Termux](https://f-droid.org/packages/com.termux/) and the relay in `wgni-aware-0.5.0.zip` | Opens connections using the network available to the Termux relay. Requires 64-bit ARM. Check that `uname -m` in Termux prints `aarch64`. |
 | **B · Receiver** | The same APK as A | Sends IPv4 TCP and UDP traffic to A through a local Android VPN. |
 
-**Share codes only with trusted devices.** B can reach private and carrier-grade NAT (CGNAT) destinations on any TCP or UDP port accessible to A’s relay. Internet traffic uses A’s mobile data.
+**Share codes only with trusted devices.** B can reach private and carrier-grade NAT (CGNAT) destinations on any TCP or UDP port accessible to A’s relay, including internal services exposed through A’s VPN.
 
 ## Language settings
 
@@ -55,7 +55,9 @@ Tap the **Settings** gear at the top of the main screen. Under **Language**, cho
 
 ## Connect the devices
 
-Keep the devices nearby. Disconnect from access points and turn off hotspots, Wi-Fi Direct and other VPNs. Check that A can open a web page over LTE or 5G. For the first test, disable B’s mobile data so you can verify the shared connection.
+Keep the devices nearby and turn off hotspots and Wi-Fi Direct. On A, WGNI’s default network must be mobile data validated by Android or a VPN that advertises internet access. Wi-Fi alone is unsupported. On B, stop other VPNs and disconnect from Wi-Fi networks. For the first test, disable B’s mobile data so you can verify the shared connection.
+
+**Sharing a VPN from A.** Include both WGNI and Termux in the VPN. Split tunneling can send relay traffic outside the VPN. If the VPN disconnects, sharing may continue over mobile data. Check the expected public IP or an authorized internal site from B before sending sensitive traffic.
 
 1. Select **A · Provider** and keep **Auto · B chooses**. Turn on the radios you want to offer and grant the relevant permissions. A lists the available methods while waiting. Denying temporary Bluetooth visibility excludes Classic for this session if another method is available.
 2. Select **B · Receiver** on B and choose **Wi-Fi Aware**, **Bluetooth Classic** or **Bluetooth LE Long Range**. Wi-Fi Aware is the initial receiver choice. Each role remembers its own selection.
@@ -74,6 +76,14 @@ For either Bluetooth method, turn Bluetooth on and keep the devices close for th
 Classic can use ordinary Bluetooth LE advertisements to help the phones find each other. Internet traffic still uses Classic RFCOMM.
 
 **Long Range** adapts automatically whether A offers only Long Range or uses Auto. B initially requests S=2 for a strong signal and S=8 for a weak or unknown signal. During use, B adjusts its preference as signal and traffic change and can ask A to do the same. The phones stay on LE Coded. Android confirms the PHY in each direction but does not reveal which coding scheme the controller actually uses. Speed and range vary by device and environment. The existing 0.5.0 Termux relay needs no change.
+
+### Apps on B report being offline over Bluetooth
+
+Keep Wi-Fi enabled on both devices and allow the Wi-Fi Aware permissions in the table above. B can stay disconnected from Wi-Fi access points. **Settings → Bluetooth · App connectivity → Automatic Wi-Fi Aware control link** is on by default on supported devices. Change it before starting a session. Both devices need the updated APK.
+
+When an older Android connection check reports no connection, B can use a small, authenticated Wi-Fi Aware link to check that A is reachable. Android can then report this real link to apps. Internet packets still cross the Bluetooth method you selected. Without Aware support, permission or range, Bluetooth continues on its own.
+
+Check **Log → Diagnostics** on B. Compare WGNI VPN status and the legacy Android connection result with **Check internet**. Reopen the affected app after the control link connects. Apps that require a particular network type, disallow VPNs or need more bandwidth may still fail. See [how the link works](docs/how-it-works.md#app-connectivity-on-b).
 
 ### Switch while connected
 
@@ -133,9 +143,9 @@ Make changes before expiry and wait for the updated status on A. Standby, screen
 
 ### DNS settings
 
-Before connecting on B, open **Settings → DNS settings** or tap **DNS settings** on the receiver screen. Choose **Default** (`8.8.8.8`), Google, Cloudflare, Quad9, AdGuard or **Custom** and tap **Save**. For custom DNS, enter one or two IPv4 addresses reachable from A. Private and CGNAT resolvers require 0.4.1 or later on both devices.
+Before connecting on B, open **Settings → DNS settings** or tap **DNS settings** on the receiver screen. Choose **Default** (`8.8.8.8`), Google, Cloudflare, Quad9, AdGuard or **Custom** and tap **Save**. For custom DNS, enter one or two IPv4 addresses reachable from Termux on A. Private and CGNAT resolvers require 0.4.1 or later on both devices.
 
-If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check A’s mobile connection and B’s DNS selection. **Log → Diagnostics** shows DNS delays and resolver errors. These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
+If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check internet access from Termux on A and B’s DNS selection. **Log → Diagnostics** shows DNS delays and resolver errors. These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
 
 ## Stop and reconnect
 
@@ -151,8 +161,8 @@ Tap **Log** on either device to open **Connection log**. Diagnostics, history an
 For Long Range, compare B’s signal strength and coding requests with the traffic counters. B’s received bytes include downloads and its sent bytes include uploads. Check [both directions separately](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads). The initial bidirectional LE Coded check confirms the radio mode only.
 
 - **History** lists the latest events first. Tap an event to see its details. After a disconnect, compare the first warning or failure before the retries on **both devices**. Match the local times and device roles. Session numbers are local to each device.
-- **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s mobile data and relay, then B’s DNS and VPN counters.
-- **Check internet** is optional while connected. Confirm each test to send one HTTPS request to Google’s `connectivitycheck.gstatic.com` through A’s mobile network or B’s WGNI VPN. Google sees the public IP address and mobile data charges may apply. If only this site fails, try another HTTPS page.
+- **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s internet access and relay, then B’s DNS and VPN counters.
+- **Check internet** is optional while connected. Confirm each test to send one HTTPS request to Google’s `connectivitycheck.gstatic.com` through WGNI’s default mobile network or VPN on A, or through B’s WGNI VPN. A’s result cannot confirm which route Termux uses. Google sees the public IP address and mobile data charges may apply. If only this site fails, try another HTTPS page.
 
 Each device keeps its last 100 events in private app storage. Diagnostic snapshots can include transfer totals, error codes and screen and power states. Logs and exports omit pairing codes, PINs, Bluetooth and IP addresses, domain names, packet contents and exception messages. **Export** saves a plain text copy to a location you choose in Android. Review the file before sharing. **Clear** deletes this device’s history after confirmation. Sharing continues and exported files and the separate fixed-code address hint remain.
 

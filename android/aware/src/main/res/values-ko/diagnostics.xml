@@ -35,7 +35,7 @@
     <string name="stage_active">연결됨</string>
     <string name="stage_waiting">재시도 대기</string>
     <string name="diag_stage">단계 · %1$s</string>
-    <string name="diag_route">기본 네트워크 · %1$s</string>
+    <string name="diag_route">WGNI 기본 네트워크 · %1$s</string>
     <string name="route_none">연결 없음</string>
     <string name="route_wifi">Wi-Fi</string>
     <string name="route_vpn">VPN</string>
@@ -63,11 +63,11 @@
     <string name="diag_probe">%1$s · %2$d ms</string>
     <string name="hint_missed">30초 이상 상대 기기에서 응답이나 데이터가 오지 않았습니다. 반대편 로그와 절전 상태, 기기 간 거리를 확인하세요.</string>
     <string name="hint_write">이 기기의 송신이 지연되고 있습니다. 양쪽 기기의 전송 상태와 Wi-Fi Aware 연결을 확인하세요.</string>
-    <string name="hint_stall">B가 15초 동안 계속 송신했지만 수신한 데이터가 없습니다. 단방향 통신일 수도 있습니다. 페이지가 열리지 않으면 A의 모바일 데이터와 릴레이를 확인하세요.</string>
+    <string name="hint_stall">B가 15초 동안 계속 송신했지만 수신한 데이터가 없습니다. 단방향 통신일 수도 있습니다. 페이지가 열리지 않으면 A의 인터넷 연결과 릴레이를 확인하세요.</string>
     <string name="hint_drop">B의 VPN 대기열이 가득 찼습니다. 동시 전송을 줄이고 폐기 횟수가 계속 늘어나는지 확인하세요.</string>
-    <string name="hint_dns">선택한 DNS 서버의 응답이 8초 이상 지연됐습니다. A의 모바일 인터넷과 B의 DNS 설정을 확인하세요.</string>
+    <string name="hint_dns">선택한 DNS 서버의 응답이 8초 이상 지연됐습니다. A의 인터넷 연결과 B의 DNS 설정을 확인하세요.</string>
     <string name="hint_dns_error">선택한 DNS 서버가 오류를 반환했습니다. B의 DNS 설정을 확인하세요. RCODE 2는 서버 오류, 5는 요청 거부입니다.</string>
-    <string name="hint_route">이 시각에 A가 사용한 기본 네트워크를 확인하세요. 인터넷에 연결된 모바일 데이터가 기본 네트워크여야 합니다.</string>
+    <string name="hint_route">A에서 WGNI가 인터넷 연결이 확인된 모바일 데이터나 인터넷을 지원하는 VPN을 사용했는지 확인하세요. VPN을 공유하려면 Termux에도 VPN을 적용하고 B에서 접속 경로를 확인하세요.</string>
     <string name="hint_unfinished">앱을 다시 열었을 때 이전 종료 기록이 없었습니다. 앱이 예기치 않게 종료됐을 수 있습니다. 표시된 시각은 이를 확인한 시점입니다.</string>
     <string name="hint_service">중지 요청 없이 서비스가 종료됐습니다. Android 배터리 설정과 상대 기기의 로그를 확인하세요.</string>
     <string name="hint_timeout">작업 시간이 초과됐습니다. 연결 단계와 같은 시각의 상대 기기 로그를 비교하세요.</string>

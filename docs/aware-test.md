@@ -1,6 +1,6 @@
 # WGNI Aware 0.5.0 · Device test checklist
 
-**A** shares its mobile connection. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same 0.5.0 build (version code 11). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, see the [Classic checks](#10-test-classic-discovery-and-switching), [LE Long Range tests](#11-compare-le-long-range-downloads-and-uploads) and [receiver selection and switching](bluetooth-test.md).
+**A** shares internet access. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same 0.5.0 build (version code 11). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, see the [Classic checks](#10-test-classic-discovery-and-switching), [LE Long Range tests](#11-compare-le-long-range-downloads-and-uploads) and [receiver selection and switching](bluetooth-test.md).
 
 ## 1. Check the Wi-Fi network list
 
@@ -19,13 +19,15 @@ On A and B, leave Wi-Fi on and turn off mobile hotspots and Wi-Fi Direct. Before
 
 ## 2. Test internet access
 
-**These tests use mobile data on A.** Record the model and Android version of both devices. Keep pairing codes and personal identifiers out of the test notes. Use **One-time code** for these checks. Section 6 covers recovery with a fixed code.
+**Start with validated mobile data on A and no VPN.** Mobile data charges may apply. Record the model and Android version of both devices. Keep pairing codes and personal identifiers out of the test notes. Use **One-time code** for these checks. Section 6 covers recovery with a fixed code.
 
 - [ ] On B, turn off mobile data and disconnect from Wi-Fi networks. Keep Wi-Fi enabled. Confirm that a fresh HTTPS request fails before connecting.
 - [ ] Enter a different code on B and verify that the connection fails. Start again with a new code.
 - [ ] Connect using the correct code. On B, verify DNS resolution and open a new HTTPS page. Download an uncached file and check its size and hash.
 - [ ] Turn off mobile data on A and verify that internet transfers stop. Restore mobile data, reconnect with a new code and repeat the test.
 - [ ] Stop the relay on A and verify that internet transfers stop. Restart the relay, reconnect with a new code and repeat the test.
+- [ ] With plain Wi-Fi as WGNI’s default network on A, verify that sharing cannot start. Repeat with an internet-capable default VPN on A that includes WGNI and Termux. Check **Log → Diagnostics** on A for **VPN** and verify the expected public IP or an authorized internal site from B.
+- [ ] If the VPN supports split tunneling, exclude Termux for a separate test with non-sensitive traffic. The route on B can change or fail even while A reports **VPN**. Restore the original VPN settings afterward.
 
 ## 3. Diagnose a disconnect after code entry
 
@@ -87,7 +89,7 @@ Install 0.5.0 on both devices and connect with a fixed code. Open a fresh HTTPS 
 
 - [ ] Leave the devices side by side for 10 minutes without downloads or streaming. In **Log → Diagnostics**, check that the peer response age resets as frames arrive. Then leave both screens off for at least 30 minutes. Wake the devices and check internet access without reconnecting manually. On B, check **Diagnostics** for automatic recoveries and **History** for warnings during the interval.
 - [ ] Take B out of range. Verify that B shows **Reconnecting** and the VPN icon. After more than two minutes, return to range and verify that B reconnects automatically with the same DNS settings. On B, turn Wi-Fi off briefly and back on to test recovery again.
-- [ ] Turn off only mobile data on A. While A shows **Waiting for mobile data**, verify that traffic does not switch to another route. Check the default network recorded in A’s log. Turn mobile data back on and confirm that the connection recovers after Android validates LTE or 5G.
+- [ ] With no VPN on A, turn off mobile data. Check **Waiting for mobile data or VPN** and the default network in A’s log. Restore mobile data and verify recovery after Android validates LTE or 5G. Repeat using a VPN over Wi-Fi on A. Disconnect the VPN, confirm that sharing pauses on plain Wi-Fi, then reconnect the VPN and check the route from B.
 - [ ] Press **Ctrl+C** in Termux on A. Leave **Allow connections** enabled. Run the installed `relay.sh` once and check that the connection recovers.
 - [ ] During recovery, tap **Disconnect** on B. The VPN icon should disappear and B should stay disconnected when back in range. Reconnect and repeat by revoking WGNI’s VPN permission in B’s Android settings.
 - [ ] While connected, tap **Stop allowing** on A and check that B disconnects when it receives the signal. Reconnect, move B out of range and stop allowing connections on A. Allow connections again with the same code. When B returns, it should detect the new session and stop recovery. Tap **Connect** on B to join the new session.
@@ -126,7 +128,7 @@ Test on Android 11 or 12 and on Android 13 or later if available. Record the scr
 - [ ] While connected, open **Log → Diagnostics** on both devices and transfer a file on B. Check that the totals increase, the age of the last data received updates and the frequency appears when Android reports it. Return to the main screen and verify that the elapsed time and any countdown remain visible without the detailed readings.
 - [ ] Compare [both logs](../README.md#connection-log) after a one-time connection, a fixed-code recovery and a timer change. Check local times, roles and code types. Within one device, retries should keep the same session number and a new session should get a new number. Compare the two devices by time.
 - [ ] Stop the regular relay during an active transfer. On A, check **Diagnostics** for the most recent issue and suggested checks. In **History**, tap the event and compare the snapshot, fault identifier and any system error with section 3. After recovery, confirm the old event still shows the original readings.
-- [ ] While connected, tap **Check internet** in **Diagnostics** and cancel. Verify that no result is recorded. If you agree to contact Google’s test site over mobile data, repeat and tap **Run check** on A and B in turn. Check the network named in each prompt and verify the outcome and duration in **History**. If the site fails, try an unrelated HTTPS page.
+- [ ] While connected, tap **Check internet** in **Diagnostics** and cancel. Verify that no result is recorded. If you agree to contact Google’s test site, repeat and tap **Run check** on A and B in turn. A checks WGNI’s own default mobile network or VPN, which may differ from the route used by Termux. Check the network named in each prompt and verify the outcome and duration in **History**. If the site fails, try an unrelated HTTPS page.
 - [ ] Force-stop WGNI during a test session after several events have been saved. Reopen it and check for a missing end record if Android stopped the process without a closing event. The time should reflect detection on reopening. A normal disconnect should leave a closing event instead.
 - [ ] Restart the app and check that history persists. Switch between English, Simplified Chinese and Korean. Verify that the log is readable in each language and the event order stays the same.
 - [ ] After more than 100 events, verify that only the newest 100 remain. Use **Export** to save a plain text file in a local folder. Check both the history and file for the expected readings. Confirm that neither contains pairing codes, PINs, Bluetooth or IP addresses, domain names, packet contents or raw exception messages.

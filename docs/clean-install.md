@@ -9,7 +9,7 @@ Stop the old relay on A with **Ctrl+C** and [extract the 0.5.0 ZIP](#3-extract-t
 - On each device, tap the gear to open **Settings**. Choose **System default**, **English**, **Simplified Chinese** or **Korean**. See [language settings](../README.md#language-settings).
 - Adjust [DNS settings](../README.md#dns-settings) on B if needed, then connect with a [fixed code](../README.md#fixed-code) or [one-time code](../README.md#one-time-code). After a successful fixed-code connection, B [tries to reconnect automatically](../README.md#stop-and-reconnect) if the link drops while A still allows connections.
 
-**Migrating from 0.1.0?** Follow the steps below. A shares its mobile connection with B. For 0.5.0, both devices need Android 11 or later and Wi-Fi Aware support. A also needs the 64-bit ARM build of Termux. Keep Termux and its data.
+**Migrating from 0.1.0?** Follow the steps below. A shares internet access with B. For 0.5.0, both devices need Android 11 or later and Wi-Fi Aware support. A also needs the 64-bit ARM build of Termux. Keep Termux and its data.
 
 | Device | Remove from 0.1.0 | Install for 0.5.0 |
 | --- | --- | --- |
@@ -84,7 +84,7 @@ python "$HOME/wgni-0.5.0/clean-0.1.0.py"
 
 1. Install the same APK on **both devices**. Open `wgni-0.5.0/` in the ZIP and use the included APK. A [source build](../README.md#build) includes `WGNI-Aware-0.5.0-debug.apk`. A local release build uses `WGNI-Aware-0.5.0-release.apk`. Allow installs from the file manager only if prompted, then revoke the permission.
 2. Check that both devices show **WGNI Aware 0.5.0**. Tap the gear on each device to [choose a language](../README.md#language-settings). Keep Wi-Fi enabled and turn off mobile hotspots and Wi-Fi Direct. The app discovers the other device automatically. Skip manual pairing in Wi-Fi settings.
-3. On A, disconnect from any Wi-Fi network and VPN, then open a web page over LTE or 5G. On B, disable mobile data and disconnect from other internet connections for the test. Keep Wi-Fi enabled on both devices.
+3. On A, use validated mobile data or an internet-capable VPN as WGNI’s default network. Wi-Fi alone is unsupported. To [share a VPN](../README.md#connect-the-devices), include both WGNI and Termux. On B, disable mobile data and disconnect from other internet connections for the test. Keep Wi-Fi enabled on both devices.
 4. If Wi-Fi Aware is temporarily unavailable, check Wi-Fi, location services, battery saver and other wireless sharing features, then reopen the app. Devices without Wi-Fi Aware support cannot connect. WGNI has no hotspot fallback.
 
 ## 6. Connect with a one-time code
@@ -99,7 +99,7 @@ bash "$HOME/wgni-0.5.0/relay.sh"
 
 1. Select **One-time code** on both devices. On A, tap **A · Provider → Start sharing**. Grant **Nearby devices** on Android 13 or later. On Android 11 and 12, grant **Precise location** and turn on location services.
 2. On B, select **B · Receiver**, enter the 16-character code shown on A and tap **Connect**. Grant the same device or location permission and approve the Android VPN request. If setup times out after two minutes, stop both sessions and retry with a new code.
-3. Open a fresh HTTPS page and download a file on B. These tests **use mobile data on A**. WGNI does not support `ping`. Version 0.5.0 works without wireless debugging, `wgni pair`, `wgni connect`, `wgni start` or a separate `gnirehtet.apk`.
+3. Open a fresh HTTPS page and download a file on B. For VPN sharing, verify the expected public IP or an authorized internal site from B. Mobile data charges may apply on A. WGNI does not support `ping`. Version 0.5.0 works without wireless debugging, `wgni pair`, `wgni connect`, `wgni start` or a separate `gnirehtet.apk`.
 4. When finished, tap **Disconnect** on both devices and press **Ctrl+C** in Termux on A. Repeat only section 6 for later one-time sessions.
 
 ## Verify the installation

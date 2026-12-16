@@ -7,6 +7,7 @@ import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.Mac
@@ -18,6 +19,7 @@ import javax.crypto.spec.SecretKeySpec
 internal object BluetoothProtocol {
     private val random = SecureRandom()
     private val codingPrefix = "WGCOD1".toByteArray()
+    private val companionMarker = "WGAWR1".toByteArray()
     private const val MAX_RECORD = 16384
     private const val TAG_BYTES = 16
     const val RECORD_OVERHEAD = 2 + TAG_BYTES
@@ -51,7 +53,8 @@ internal object BluetoothProtocol {
     }
 
     fun authenticate(
-        peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean
+        peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean,
+        companion: Boolean = false
     ): PeerStream {
         val context = domain(transport, fixed)
         val secret = code.toByteArray()
@@ -61,11 +64,13 @@ internal object BluetoothProtocol {
 
         // Sender first in each proof prevents reflection. Read exactly the
         // handshake because the first encrypted record may already be queued.
-        // Older WGB2 peers accept any 32-byte challenge. On LE only, signal
-        // coding support inside the proof-bound challenge, leaving 208 random bits.
+        // Older WGB2 peers accept any 32-byte challenge. Capabilities are
+        // covered by both proofs and leave at least 20 fresh random bytes.
         val challenge = ByteArray(32).also(random::nextBytes)
         val coded = transport == Transport.CODED
         if (coded) codingPrefix.copyInto(challenge)
+        val companionOffset = if (coded) codingPrefix.size else 0
+        if (companion) companionMarker.copyInto(challenge, companionOffset)
         val local = header(host) + challenge
         peer.output.write(local)
         peer.output.flush()
@@ -78,17 +83,22 @@ internal object BluetoothProtocol {
         if (!MessageDigest.isEqual(proof(remote, local), received)) throw IOException("Bluetooth proof")
 
         // RFC 5869 HKDF-SHA256. Extract with both fresh hellos in A,B order
-        // as salt. Each directional AES-256 key needs one expansion block.
+        // as salt. Each purpose uses one separately labeled expansion block.
         val salt = if (host) local + remote else remote + local
         val prk = hmac(salt, secret)
+        fun expand(label: String) = hmac(prk, (context + label).toByteArray() + 1.toByte())
         fun key(senderIsA: Boolean): SecretKeySpec {
             val direction = if (senderIsA) "A-to-B" else "B-to-A"
-            val info = (context + "AES-256-GCM/" + direction).toByteArray()
-            return SecretKeySpec(hmac(prk, info + 1.toByte()), "AES")
+            return SecretKeySpec(expand("AES-256-GCM/$direction"), "AES")
         }
+        fun advertised(marker: ByteArray, offset: Int) =
+            marker.indices.all { remote[expected.size + offset + it] == marker[it] }
+        val companionCode = if (companion && advertised(companionMarker, companionOffset)) {
+            Base64.getUrlEncoder().withoutPadding().encodeToString(expand("Wi-Fi-Aware/companion/v1"))
+        } else null
         val records = Records(peer)
-        val hints = coded && codingPrefix.indices.all { remote[expected.size + it] == codingPrefix[it] }
-        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)), codedHints = hints)
+        return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)),
+            codedHints = coded && advertised(codingPrefix, 0), companionCode = companionCode)
     }
 
     // Each direction has its own implicit sequence number. Only the big-endian

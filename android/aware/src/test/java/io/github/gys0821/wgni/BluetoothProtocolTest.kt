@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.nio.ByteBuffer
+import java.util.Base64
 import java.util.concurrent.FutureTask
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -31,7 +32,7 @@ class BluetoothProtocolTest {
 
     // By default fragment every read, even the proof and tag.
     // Tests can substitute, reorder, concatenate and truncate records in flight.
-    private class Channel(val tamper: Boolean = false) : OutputStream() {
+    private class Channel(val tamper: Boolean = false, val alterGreeting: Int? = null) : OutputStream() {
         val sent = ByteArrayOutputStream()
         val pending = LinkedBlockingQueue<ByteArray>()
         var writeBuffer: ByteArray? = null
@@ -47,6 +48,7 @@ class BluetoothProtocolTest {
                 throw IOException("Partial write")
             }
             val chunk = bytes.copyOfRange(offset, offset + size)
+            if (alterGreeting != null && sent.size() == 0) chunk[alterGreeting]++
             if (tamper && sent.size() == 37) chunk[0] = chunk[0].inc()
             sent.write(chunk)
             pending.add(chunk)
@@ -76,9 +78,10 @@ class BluetoothProtocolTest {
     private inner class Session(
         transport: Transport = Transport.CLASSIC, fixed: Boolean = false,
         peerTransport: Transport = transport, peerFixed: Boolean = fixed,
-        peerCode: String = code, peerHost: Boolean = false, tamper: Boolean = false
+        peerCode: String = code, peerHost: Boolean = false, tamper: Boolean = false,
+        companion: Boolean = false, peerCompanion: Boolean = companion, alterGreeting: Int? = null
     ) {
-        val toA = Channel(tamper)
+        val toA = Channel(tamper, alterGreeting)
         val toB = Channel()
         var closedB = false
         val rawA = PeerStream(Closeable {}, toA.input, toB)
@@ -90,10 +93,12 @@ class BluetoothProtocolTest {
 
         init {
             val host = FutureTask {
-                runCatching { BluetoothProtocol.authenticate(rawA, true, transport, code, fixed) }
+                runCatching { BluetoothProtocol.authenticate(rawA, true, transport, code, fixed, companion) }
             }
             thread(isDaemon = true) { host.run() }
-            resultB = runCatching { BluetoothProtocol.authenticate(rawB, peerHost, peerTransport, peerCode, peerFixed) }
+            resultB = runCatching {
+                BluetoothProtocol.authenticate(rawB, peerHost, peerTransport, peerCode, peerFixed, peerCompanion)
+            }
             resultA = host.get(3, TimeUnit.SECONDS)
         }
     }
@@ -130,6 +135,50 @@ class BluetoothProtocolTest {
             assertTrue(s.resultB.exceptionOrNull() is IOException)
         }
         assertTrue(Session(tamper = true).resultA.exceptionOrNull() is IOException)
+    }
+
+    @Test fun awareCompanionRequiresBothPeersAndPreservesLegacyRecordsAndCoding() {
+        for (method in listOf(Transport.CLASSIC, Transport.CODED)) {
+            for (a in listOf(false, true)) for (b in listOf(false, true)) {
+                val s = Session(method, companion = a, peerCompanion = b)
+                for (peer in listOf(s.a, s.b)) {
+                    assertEquals(a && b, peer.companionCode != null)
+                    assertEquals(method == Transport.CODED, peer.codedHints)
+                }
+                val key = originalKey(s, method, "A-to-B")
+                s.a.output.write(message)
+                assertArrayEquals(originalRecord(key, 0L, message), s.toB.pending.single())
+                assertArrayEquals(message, ByteArray(message.size).also(s.b.input::readFully))
+            }
+        }
+    }
+
+    @Test fun awareCompanionIsProofBoundAndDerivesOneFreshPassphrasePerSession() {
+        val passphrases = mutableSetOf<String>()
+        for (method in listOf(Transport.CLASSIC, Transport.CODED)) {
+            val start = if (method == Transport.CODED) 11 else 5
+            val altered = Session(method, companion = true, alterGreeting = start)
+            assertTrue(altered.resultA.exceptionOrNull() is IOException)
+            assertTrue(altered.resultB.exceptionOrNull() is IOException)
+            for (fixed in listOf(false, true)) repeat(2) {
+                val s = Session(method, fixed, companion = true)
+                val passphrase = requireNotNull(s.a.companionCode)
+                assertTrue(passphrase == s.b.companionCode)
+                assertTrue(passphrase.matches(Regex("[A-Za-z0-9_-]{43}")))
+                assertTrue(passphrases.add(passphrase))
+                val mode = if (fixed) "fixed" else "once"
+                val expected = expandedKey(s, method, "$mode/Wi-Fi-Aware/companion/v1")
+                assertTrue(expected.contentEquals(Base64.getUrlDecoder().decode(passphrase)))
+                for (channel in listOf(s.toA, s.toB)) {
+                    val bytes = channel.sent.toByteArray()
+                    assertEquals(37 + 32, bytes.size)
+                    assertArrayEquals("WGAWR1".toByteArray(), bytes.copyOfRange(start, start + 6))
+                    assertFalse(channel.sent.toString("ISO-8859-1").contains(passphrase))
+                }
+                assertFalse(s.a.toString().contains(passphrase))
+                assertFalse(s.b.toString().contains(passphrase))
+            }
+        }
     }
 
     @Test fun boundedRecordsSpanLargeWritesAndPreserveTheByteStream() {
@@ -186,15 +235,18 @@ class BluetoothProtocolTest {
 
     // Independently reproduce the original WGB2 bytes, including its two
     // updateAAD calls. A round trip alone would miss matching format changes.
-    private fun originalKey(s: Session, transport: Transport, direction: String): SecretKeySpec {
+    private fun expandedKey(s: Session, transport: Transport, label: String): ByteArray {
         fun hmac(key: ByteArray, data: ByteArray) = Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(key, algorithm))
             doFinal(data)
         }
         val salt = s.toB.sent.toByteArray().copyOf(37) + s.toA.sent.toByteArray().copyOf(37)
-        val info = "WGB2/${transport.name}/once/AES-256-GCM/$direction".toByteArray()
-        return SecretKeySpec(hmac(hmac(salt, code.toByteArray()), info + 1.toByte()), "AES")
+        val info = "WGB2/${transport.name}/$label".toByteArray()
+        return hmac(hmac(salt, code.toByteArray()), info + 1.toByte())
     }
+
+    private fun originalKey(s: Session, transport: Transport, direction: String) =
+        SecretKeySpec(expandedKey(s, transport, "once/AES-256-GCM/$direction"), "AES")
 
     private fun originalRecord(key: SecretKeySpec, sequence: Long, data: ByteArray): ByteArray {
         val nonce = ByteBuffer.allocate(12).putInt(0).putLong(sequence).array()

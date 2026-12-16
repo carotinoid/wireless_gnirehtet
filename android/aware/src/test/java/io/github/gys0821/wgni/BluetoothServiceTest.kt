@@ -628,6 +628,64 @@ class BluetoothServiceTest {
     }
 
     @Test fun providerAuthenticatesUnbondedRfcommBeforeTheOriginalRelayHandshake() {
+        withClassicProvider(companion = false) {
+            val live = requireNotNull(Link.inspect?.invoke())
+            assertEquals(Transport.CLASSIC, live.transport)
+            assertEquals(Route.CELLULAR, live.route)
+            assertEquals(0L, live.traffic?.sent)
+            assertEquals(0L, live.traffic?.received)
+            assertTrue(live.channels.isEmpty())
+            requireNotNull(Link.reportProbe)(ProbeResult.OK, 107)
+            main.idleFor(Duration.ofSeconds(21))
+            assertEquals(R.string.active, Link.message)
+        }
+        assertTrue(history.all { it.host && it.transport == Transport.CLASSIC })
+        assertEquals(listOf(LogEvent.START, LogEvent.SEARCH, LogEvent.CONNECTING, LogEvent.CONNECTED,
+            LogEvent.PROBE_OK, LogEvent.STOPPED), history.map { it.event })
+        assertEquals(107L, history.single { it.event == LogEvent.PROBE_OK }.snapshot?.probeMs)
+    }
+
+    @Test @Config(shadows = [Routes::class, AwareTest.Messages::class])
+    fun providerOpensCompanionOnlyOnEncryptedRequestAndStopsItWithClassic() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        shadowOf(app).grantPermissions(NEARBY_WIFI_DEVICES)
+        val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))
+        shadowOf(manager).apply {
+            setAvailable(true)
+            setSessionDetached(true)
+            setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, Binder(), 1))
+            setDiscoverySessionToPublish(ShadowWifiAwareManager.newPublishDiscoverySession(manager, 1, 2))
+        }
+        val service = controller.get()
+        val routes = Shadow.extract<Routes>(service)
+        lateinit var channel: BluetoothCompanion
+        withClassicProvider(companion = true) { peer ->
+            val key = requireNotNull(peer.companionCode)
+            val transfer = getField<Transfer>(service, "transfer")
+            assertNull(getField<BluetoothCompanion?>(service, "controlLink"))
+            peer.output.writeByte(9)
+            await { getField<BluetoothCompanion?>(service, "controlLink") != null }
+            channel = getField(service, "controlLink")
+            val aware = getField<AwareLink>(channel, "aware")
+            assertTrue(getField<Boolean>(aware, "host"))
+            assertEquals(key, getField<String>(aware, "code"))
+            // Simulate the companion's successful peer check, leaving the
+            // authenticated Bluetooth stream open for both PING and STOP.
+            val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+            getField<(Network) -> Unit>(channel, "ready")(requireNotNull(cm.activeNetwork))
+            assertEquals(CompanionState.ACTIVE, getField<CompanionState>(service, "controlState"))
+            assertSame(transfer, getField<Transfer>(service, "transfer"))
+            assertEquals(Transport.CLASSIC, Link.transport)
+            peer.output.writeByte(1)
+            await { shadowOf(peer.socket as BluetoothSocket).outputStreamSink.available() > 0 }
+            assertEquals(2, peer.input.readUnsignedByte())
+        }
+        assertTrue(getField<Boolean>(channel, "closed"))
+        assertNull(getField<BluetoothCompanion?>(service, "controlLink"))
+        assertTrue(routes.updates.isEmpty())
+    }
+
+    private fun withClassicProvider(companion: Boolean, connected: (PeerStream) -> Unit) {
         val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
         val caps = ShadowNetworkCapabilities.newInstance()
         shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
@@ -648,7 +706,7 @@ class BluetoothServiceTest {
             await { Link.message == R.string.connecting }
             val raw = shadowOf(socket)
             val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-                false, Transport.CLASSIC, code, false)
+                false, Transport.CLASSIC, code, false, companion = companion)
             val fromA = peer.input
             val toA = peer.output
             assertEquals(0x57473031, fromA.readInt())
@@ -659,25 +717,13 @@ class BluetoothServiceTest {
                 DataOutputStream(client.getOutputStream()).writeInt(42)
                 await { Link.message == R.string.active }
                 assertEquals(42, fromA.readInt())
-                val live = requireNotNull(Link.inspect?.invoke())
-                assertEquals(Transport.CLASSIC, live.transport)
-                assertEquals(Route.CELLULAR, live.route)
-                assertEquals(0L, live.traffic?.sent)
-                assertEquals(0L, live.traffic?.received)
-                assertTrue(live.channels.isEmpty())
-                requireNotNull(Link.reportProbe)(ProbeResult.OK, 107)
-                main.idleFor(Duration.ofSeconds(21))
-                assertEquals(R.string.active, Link.message)
+                connected(peer)
                 controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
                 await { raw.outputStreamSink.available() > 0 }
                 assertEquals(3, fromA.read())
                 main.idleFor(Duration.ofMillis(301))
                 assertNull(Link.provider)
                 assertNull(Link.code)
-                assertTrue(history.all { it.host && it.transport == Transport.CLASSIC })
-                assertEquals(listOf(LogEvent.START, LogEvent.SEARCH, LogEvent.CONNECTING, LogEvent.CONNECTED,
-                    LogEvent.PROBE_OK, LogEvent.STOPPED), history.map { it.event })
-                assertEquals(107L, history.single { it.event == LogEvent.PROBE_OK }.snapshot?.probeMs)
             }
         }
     }

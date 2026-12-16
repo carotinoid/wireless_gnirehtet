@@ -92,6 +92,8 @@ internal class Transfer(
     private val onStandby: (StandbySession) -> Unit = {},
     private val beforeAttach: (() -> Boolean)? = null,
     private val onBoost: () -> Unit = {},
+    private val allowCompanion: Boolean = false,
+    private val onCompanion: () -> Unit = {},
     private val probeTarget: Transport? = null,
     private val onProbe: ((Transport) -> Unit)? = null,
     private val onProbeReady: (() -> Unit)? = null
@@ -107,6 +109,8 @@ internal class Transfer(
     // short-lived helper never reaches activateCoded or sends a coding hint.
     private var coded: CodedLink? = null
     @Volatile private var codingHints = false
+    @Volatile var companionCode: String? = null
+        private set
     @Volatile private var splitPackets = 0L
     val codedStats get() = coded?.stats?.copy(split = splitPackets)
 
@@ -145,6 +149,8 @@ internal class Transfer(
     fun lastResponseMs(): Long? = wire?.lastResponseMs()
 
     fun boost(): Boolean = !ended && wire?.boost() == true
+
+    fun requestCompanion(): Boolean = !ended && wire?.requestCompanion() == true
 
     fun requestSwitch(target: Transport) = !ended && wire?.requestSwitch(target) == true
 
@@ -217,6 +223,7 @@ internal class Transfer(
             onLate = checkQuality, host = host, offers = methods,
             onSwitch = { if (!ended) onSwitch(it) }, onRejected = { if (!ended) onRejected(it) },
             onBoost = if (wg03) onBoost else null,
+            onCompanion = if (host && stream.companionCode != null) onCompanion else null,
             onCoding = if (host && stream.codedHints) { value -> coded?.peerCoding(value) } else null)
         codingHints = stream.codedHints
         wire = peer
@@ -338,7 +345,9 @@ internal class Transfer(
         coded = radio
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
-            val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed)
+            val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed,
+                companion = allowCompanion && probeTarget == null)
+            companionCode = encrypted.companionCode
             if (host) serve(encrypted, relayPort, transport) else receive(encrypted)
         }
     }
