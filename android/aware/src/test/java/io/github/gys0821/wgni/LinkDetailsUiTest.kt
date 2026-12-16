@@ -25,13 +25,13 @@ class LinkDetailsUiTest {
     private val main get() = shadowOf(Looper.getMainLooper())
     private var samples = 0
 
-    private fun openLog() = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup().apply {
+    private fun openLog() = Robolectric.buildActivity(DiagnosticsActivity::class.java).setup().apply {
         Link.inspect = {
             samples++
             Snapshot(stage = Stage.ACTIVE, elapsedMs = Link.activeSince?.let { SystemClock.elapsedRealtime() - it },
                 channels = Link.frequencies, traffic = TrafficSample(peerAgeMs = 3500))
         }
-        get().findViewById<View>(R.id.diagnostics_tab).performClick()
+        main.idleFor(Duration.ofSeconds(1))
     }
 
     @After fun reset() {
@@ -121,11 +121,11 @@ class LinkDetailsUiTest {
         main.idleFor(Duration.ofSeconds(2))
         assertNotEquals(original, timing.text.toString())
         assertTrue(samples >= 2)
-        log.get().findViewById<View>(R.id.history_tab).performClick()
+        log.pause().stop()
         val paused = samples
         main.idleFor(Duration.ofSeconds(5))
         assertEquals(paused, samples)
-        log.get().findViewById<View>(R.id.diagnostics_tab).performClick()
+        log.start().resume()
         assertTrue(samples > paused)
         log.pause().stop().destroy()
         val waiting = samples

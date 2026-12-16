@@ -13,16 +13,11 @@ class ConnectionLogActivity : WgniActivity() {
     private val history by lazy { ConnectionLog(this) }
     private val format by lazy { LogText(this) }
     private val list by lazy { findViewById<ListView>(R.id.log_entries) }
-    private val tabs by lazy { findViewById<RadioGroup>(R.id.log_tabs) }
     private val clear by lazy { findViewById<Button>(R.id.clear_log) }
     private val export by lazy { findViewById<Button>(R.id.export_log) }
-    private val check by lazy { findViewById<Button>(R.id.check_internet) }
     private val rows by lazy { LogAdapter() }
     private var subscription: AutoCloseable? = null
     private var dialog: AlertDialog? = null
-    private var report: ((ProbeResult, Long) -> Unit)? = null
-    private val internet by lazy { InternetCheck(this, check) { result, ms -> report?.invoke(result, ms) } }
-    private val live = Runnable { renderLive() }
     private fun text(id: Int) = findViewById<TextView>(id)
 
     override fun onCreate(state: Bundle?) {
@@ -37,8 +32,6 @@ class ConnectionLogActivity : WgniActivity() {
         list.emptyView = findViewById(R.id.log_empty)
         list.adapter = rows
         list.setOnItemClickListener { _, _, position, _ -> showDetails(rows.getItem(position)) }
-        tabs.setOnCheckedChangeListener { _, _ -> selectTab() }
-        check.setOnClickListener { Link.provider?.let { internet.start(it) } }
         export.setOnClickListener { exportLog() }
         clear.setOnClickListener {
             dialog = AlertDialog.Builder(this)
@@ -97,8 +90,6 @@ class ConnectionLogActivity : WgniActivity() {
     override fun onStop() {
         subscription?.close()
         subscription = null
-        tabs.removeCallbacks(live)
-        internet.cancel()
         dialog?.dismiss()
         dialog = null
         super.onStop()
@@ -112,61 +103,6 @@ class ConnectionLogActivity : WgniActivity() {
         clear.isEnabled = rows.count > 0
         clear.visibility = if (clear.isEnabled) View.VISIBLE else View.GONE
         export.visibility = clear.visibility
-        selectTab()
-    }
-
-    private fun selectTab() {
-        val diagnostic = tabs.checkedRadioButtonId == R.id.diagnostics_tab
-        findViewById<View>(R.id.log_history).visibility = if (diagnostic) View.GONE else View.VISIBLE
-        findViewById<View>(R.id.log_diagnostics).visibility = if (diagnostic) View.VISIBLE else View.GONE
-        tabs.removeCallbacks(live)
-        if (!diagnostic || subscription == null) {
-            internet.cancel()
-            return
-        }
-        val issue = rows.items.firstOrNull(format::isIssue)
-        text(R.id.issue_title).apply {
-            text = issue?.let(format::issueTitle) ?: getString(R.string.log_no_issue)
-            setTextColor(getColor(issue?.event?.color ?: R.color.secondary))
-        }
-        text(R.id.issue_details).showText(issue?.let {
-            listOfNotNull("${format.time(it)}  ·  ${format.metadata(it)}", format.code(it),
-                format.reason(it), format.hint(it)).joinToString("\n")
-        })
-        findViewById<Button>(R.id.show_issue).apply {
-            visibility = if (issue == null) View.GONE else View.VISIBLE
-            setOnClickListener { issue?.let(::showDetails) }
-        }
-        // A result from a previous connection does not describe the current one.
-        val probe = rows.items.asSequence().takeWhile {
-            !it.event.terminal && it.event != LogEvent.CONNECTED && it.event != LogEvent.RECOVERED &&
-                it.event != LogEvent.SWITCHING && it.event != LogEvent.SWITCHED
-        }.firstOrNull { it.snapshot?.probe != null }
-        text(R.id.probe_result).showText(probe?.let { "${format.time(it)}  ·  ${format.reason(it)}" })
-        renderLive()
-    }
-
-    private fun renderLive() {
-        val host = Link.provider
-        if (report !== Link.reportProbe) internet.cancel()
-        report = Link.reportProbe
-        check.visibility = if (report != null && host != null) View.VISIBLE else View.GONE
-        text(R.id.live_state).setText(if (host == null) R.string.log_inactive else Link.message)
-        val snapshot = if (host != null) Link.inspect?.invoke() else null
-        text(R.id.live_summary).showText(snapshot?.let(format::overview)?.ifEmpty { null })
-        val info = buildList {
-            if (host != null) {
-                snapshot?.let { add(format.readings(it, host, live = true)) }
-                Link.diagnostic?.let { add(it) }
-                if (Link.recoveries > 0) {
-                    add(getString(R.string.link_recoveries, Link.recoveries))
-                    Link.recoveryReason?.let { add(getString(R.string.link_last_issue, it)) }
-                }
-            }
-        }
-        findViewById<View>(R.id.live_details).visibility = if (info.isEmpty()) View.GONE else View.VISIBLE
-        text(R.id.live_readings).showText(info.joinToString("\n").ifEmpty { null })
-        if (host != null) tabs.postDelayed(live, 1000)
     }
 
     private inner class LogAdapter : BaseAdapter() {

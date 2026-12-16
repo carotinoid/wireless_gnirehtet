@@ -156,6 +156,9 @@ class MainActivity : WgniActivity() {
         findViewById<View>(R.id.open_log).setOnClickListener {
             startActivity(Intent(this, ConnectionLogActivity::class.java))
         }
+        findViewById<View>(R.id.open_diagnostics).setOnClickListener {
+            startActivity(Intent(this, DiagnosticsActivity::class.java))
+        }
         codes = FixedCodes(this)
         timer = TimerControls(this, { codes }, ::render)
         picker.setOnClickListener { if (Link.provider == null) chooseTransport() }
@@ -166,7 +169,9 @@ class MainActivity : WgniActivity() {
         if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
             findViewById<View>(R.id.brand).visibility = View.GONE
         }
-        if (config.screenWidthDp < 385 || config.fontScale > 1.05f) hideIcons(R.id.open_log, R.id.settings)
+        if (config.screenWidthDp < 420 || config.fontScale > 1.05f) {
+            hideIcons(R.id.open_log, R.id.open_diagnostics, R.id.settings)
+        }
         if (config.screenWidthDp < 360 || config.fontScale > 1.15f) hideIcons(R.id.once, R.id.fixed)
         roles.check(if (options.getBoolean("host", true)) R.id.provider else R.id.receiver)
         modes.check(if (options.getBoolean("fixed", false)) R.id.fixed else R.id.once)
