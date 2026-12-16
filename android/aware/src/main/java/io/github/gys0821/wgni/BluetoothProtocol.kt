@@ -1,5 +1,7 @@
 package io.github.gys0821.wgni
 
+import java.io.BufferedInputStream
+import java.io.DataInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -110,6 +112,7 @@ internal object BluetoothProtocol {
 
         fun input(key: SecretKeySpec) = object : InputStream() {
             private val receive = Direction(key, Cipher.DECRYPT_MODE)
+            private val wire = DataInputStream(BufferedInputStream(raw.input, MAX_RECORD + TAG_BYTES + 2))
             private val encrypted = ByteArray(MAX_RECORD + TAG_BYTES)
             private val packet = ByteArray(MAX_RECORD)
             private var offset = 0
@@ -117,9 +120,9 @@ internal object BluetoothProtocol {
 
             private fun fill() {
                 if (offset < limit) return
-                val size = raw.input.readUnsignedShort()
+                val size = wire.readUnsignedShort()
                 if (size !in 1..MAX_RECORD) throw IOException("Bluetooth record length")
-                raw.input.readFully(encrypted, 0, size + TAG_BYTES)
+                wire.readFully(encrypted, 0, size + TAG_BYTES)
                 // Release nothing until the whole record passes authentication.
                 limit = receive.next(size).doFinal(encrypted, 0, size + TAG_BYTES, packet, 0)
                 offset = 0

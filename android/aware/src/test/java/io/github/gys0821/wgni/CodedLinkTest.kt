@@ -34,9 +34,14 @@ class CodedLinkTest {
     @Implements(BluetoothGatt::class)
     class Radio : ShadowBluetoothGatt() {
         var requested: List<Int>? = null
+        var priority: Int? = null
         var reads = 0
         @Implementation fun setPreferredPhy(tx: Int, rx: Int, option: Int) {
             requested = listOf(tx, rx, option)
+        }
+        @Implementation override fun requestConnectionPriority(connectionPriority: Int): Boolean {
+            priority = connectionPriority
+            return super.requestConnectionPriority(connectionPriority)
         }
         @Implementation fun readPhy() { reads++ }
     }
@@ -139,6 +144,7 @@ class CodedLinkTest {
             }
             loop.idleFor(Duration.ofSeconds(11))
             assertEquals(1, radio.reads)
+            assertEquals(BluetoothGatt.CONNECTION_PRIORITY_HIGH, radio.priority)
             assertTrue(channels.single().isConnected)
             assertTrue(failures.isEmpty())
             radio.gattCallback.onPhyUpdate(gatt, PHY_LE_1M, PHY_LE_CODED, 0)

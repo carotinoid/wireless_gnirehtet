@@ -122,14 +122,16 @@ internal class TunnelSession(private val failure: (Fault, Exception?) -> Unit) :
     private fun readPackets(device: TunDevice) {
         val packet = ByteArray(65535)
         var dropped = 0
+        var drain = false
         try {
             while (true) {
-                val readable = dropped > 0 || device.poll()
+                val readable = drain || dropped > 0 || device.poll()
                 val size: Int
                 val send = synchronized(state) {
                     if (closed) return
                     val ready = flush
                     size = if (readable || ready != null) device.read(packet) else 0
+                    drain = size > 0
                     if (ready == null) {
                         dropped = 0
                         output
@@ -139,6 +141,7 @@ internal class TunnelSession(private val failure: (Fault, Exception?) -> Unit) :
                         if (size == 0 || ++dropped >= 1024) {
                             flush = null
                             dropped = 0
+                            drain = false
                             ready.countDown()
                         }
                         null

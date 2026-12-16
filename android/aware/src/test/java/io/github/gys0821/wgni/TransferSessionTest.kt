@@ -360,7 +360,7 @@ class TransferSessionTest {
                                 relay.getOutputStream().write(acks.fold(byteArrayOf()) { acc, pkt -> acc + pkt })
                                 for (expected in acks) assertArrayEquals(expected, tun.incoming.next())
                                 assertTrue(hostRecords.size < acks.size)
-                                val maxWire = (if (transport == Transport.CODED) 972 else 3942) + 18
+                                val maxWire = (if (transport == Transport.CODED) 972 else 4932) + 18
                                 assertTrue(hostRecords.all { it <= maxWire })
 
                                 acks.forEach(tun::send)

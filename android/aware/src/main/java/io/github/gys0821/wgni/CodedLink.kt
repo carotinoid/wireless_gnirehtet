@@ -199,6 +199,7 @@ internal class CodedLink(
                 return
             }
             confirmed = true
+            link.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
             connector.connect { link.device.createInsecureL2capChannel(psm) }
         }
     }

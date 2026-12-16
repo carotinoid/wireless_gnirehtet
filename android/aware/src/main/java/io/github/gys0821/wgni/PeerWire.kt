@@ -73,7 +73,7 @@ internal class PeerWire(
     private enum class State { OPEN, STOPPING, REMOTE_STOP, CLOSED }
     private enum class Phase { QUEUED, WRITING, SENT, REQUESTED, ACCEPTED }
     private class Switch(val target: Transport, var phase: Phase)
-    private val input = if (peer.buffered) peer.input else DataInputStream(peer.input.buffered())
+    private val input = if (peer.buffered) peer.input else DataInputStream(peer.input.buffered(32 * 1024))
     private val output = peer.output
     private val writeLock = Any()
     private val switchWrite = Any()

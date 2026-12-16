@@ -72,10 +72,12 @@ private const val WINDOW_OFFERS = 0x57473032
 private const val WINDOW_ACK = 1
 private const val RELAY_PORT = 31416
 // Coalesce queued Bluetooth IPv4 frames into one AES-GCM record (+18B overhead).
-// Classic aligns with four 990B RFCOMM frames; Coded stays near 1KB for low S=8 latency.
-private const val CLASSIC_BATCH = 3942
+// Classic aligns with five 990B RFCOMM frames (3 full 1500B packets + ACKs);
+// Coded stays near 1KB for low S=8 latency. Only small idle packets wait briefly.
+private const val CLASSIC_BATCH = 4932
 private const val CODED_BATCH = 972
-private const val COALESCE_NS = 1_500_000L
+private const val SMALL_PACKET = 512
+private const val COALESCE_NS = 1_000_000L
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
 // peer stream, excluding handshakes, record overhead and control signals.
@@ -213,6 +215,10 @@ internal class Transfer(
     private fun tcp(socket: Socket): PeerStream {
         socket.keepAlive = true
         socket.tcpNoDelay = true
+        runCatching {
+            socket.sendBufferSize = 262144
+            socket.receiveBufferSize = 262144
+        }
         return PeerStream(socket)
     }
 
@@ -236,6 +242,9 @@ internal class Transfer(
         }
     }
 
+    // Bound staging to one batch (maxBatch) so backpressure propagates to TUN
+    // and the local relay without user-space bufferbloat, while keeping one
+    // batch pipelined during an in-flight Bluetooth write.
     private inner class PacketBatcher(private val peer: PeerStream, private val maxBatch: Int) : Closeable {
         private val lock = Object()
         private var staging = ByteArray(65535)
@@ -251,16 +260,16 @@ internal class Transfer(
         fun enqueue(packet: ByteArray, size: Int) {
             if (Frames.frameSize(packet, 0, size) != size) throw IOException("Invalid IPv4 frame")
             synchronized(lock) {
-                if (!closed && staged > 0 && staged + size > staging.size) {
+                if (!closed && staged > 0 && staged + size > maxBatch) {
                     flushNow = true
                     lock.notifyAll()
-                    while (!closed && staged > 0 && staged + size > staging.size) lock.wait()
+                    while (!closed && staged > 0 && staged + size > maxBatch) lock.wait()
                 }
                 if (closed) return
                 val wasEmpty = staged == 0
                 packet.copyInto(staging, staged, 0, size)
                 staged += size
-                if (wasEmpty || staged >= maxBatch) lock.notifyAll()
+                if (wasEmpty || staged >= SMALL_PACKET || staged >= maxBatch) lock.notifyAll()
             }
         }
 
@@ -274,9 +283,9 @@ internal class Transfer(
                             fromIdle = true
                             lock.wait()
                         }
-                        if (fromIdle && !closed && !flushNow && staged < maxBatch) {
+                        if (fromIdle && !closed && !flushNow && staged < SMALL_PACKET && staged < maxBatch) {
                             val deadline = System.nanoTime() + COALESCE_NS
-                            while (!closed && !flushNow && staged < maxBatch) {
+                            while (!closed && !flushNow && staged < SMALL_PACKET && staged < maxBatch) {
                                 val remain = deadline - System.nanoTime()
                                 if (remain <= 0L) break
                                 lock.wait(remain / 1_000_000L, (remain % 1_000_000L).toInt())
@@ -292,17 +301,7 @@ internal class Transfer(
                         fromIdle = false
                         lock.notifyAll()
                     }
-                    var pos = 0
-                    while (pos < total && !ended) {
-                        var end = pos
-                        while (end < total) {
-                            val pktLen = Frames.frameSize(sending, end, total)
-                            if (end > pos && end + pktLen - pos > maxBatch) break
-                            end += pktLen
-                        }
-                        peer.writeChunk(sending, pos, end - pos, batch = true)
-                        pos = end
-                    }
+                    if (!ended) peer.writeChunk(sending, 0, total, batch = true)
                 }
             } catch (_: InterruptedException) {
             } catch (e: Exception) {
@@ -442,7 +441,7 @@ internal class Transfer(
         relay.tcpNoDelay = true
         step = Fault.RELAY_ID
         relay.soTimeout = 5000
-        val incoming = DataInputStream(relay.getInputStream().buffered())
+        val incoming = DataInputStream(relay.getInputStream().buffered(32 * 1024))
         val id = incoming.readInt()
         relay.soTimeout = 0
         step = Fault.SEND_ID
