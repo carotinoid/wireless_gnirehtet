@@ -43,6 +43,11 @@ class CodedLinkTest {
             priority = connectionPriority
             return super.requestConnectionPriority(connectionPriority)
         }
+        var rssiReads = 0
+        @Implementation fun readRemoteRssi(): Boolean {
+            rssiReads++
+            return true
+        }
         @Implementation fun readPhy() { reads++ }
     }
 
@@ -119,7 +124,7 @@ class CodedLinkTest {
             val radio = shadowOf(gatt) as Radio
             val callback = radio.gattCallback
             callback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
-            assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8), radio.requested)
+            assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S2), radio.requested)
             block(gatt, radio)
             link.close()
             assertTrue(radio.isClosed)
@@ -144,13 +149,54 @@ class CodedLinkTest {
             }
             loop.idleFor(Duration.ofSeconds(11))
             assertEquals(1, radio.reads)
+            assertTrue(radio.rssiReads > 0)
             assertEquals(BluetoothGatt.CONNECTION_PRIORITY_HIGH, radio.priority)
             assertTrue(channels.single().isConnected)
             assertTrue(failures.isEmpty())
+            // Transient PHY update error re-verifies instead of dropping a healthy Coded link.
+            radio.gattCallback.onPhyUpdate(gatt, PHY_LE_1M, PHY_LE_1M, BluetoothGatt.GATT_FAILURE)
+            assertEquals(2, radio.reads)
+            assertTrue(failures.isEmpty())
+            radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+            assertTrue(failures.isEmpty())
+            // Weak RSSI switches to S8; strong RSSI returns to S2.
+            radio.gattCallback.onReadRemoteRssi(gatt, -85, BluetoothGatt.GATT_SUCCESS)
+            assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8), radio.requested)
+            radio.gattCallback.onReadRemoteRssi(gatt, -70, BluetoothGatt.GATT_SUCCESS)
+            assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S2), radio.requested)
             radio.gattCallback.onPhyUpdate(gatt, PHY_LE_1M, PHY_LE_CODED, 0)
             channels.single().close()
         }
         assertEquals(listOf(Fault.BT_PHY), failures)
+    }
+
+    @Test fun transientGattErrorRetriesUpToTwiceBeforeFailing() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        val scanner = shadowOf(requireNotNull(adapter.bluetoothLeScanner))
+        val link = CodedLink(app, main, false, service.uuid, {}, { channels.add(it) },
+            { fault, _ -> failures.add(fault) })
+        link.use {
+            link.start()
+            val scans = ReflectionHelpers.getField<ExecutorService>(link, "scans")
+            scans.submit {}.get(3, TimeUnit.SECONDS)
+            val scan = scanner.activeScans.single()
+            checkNotNull(scan.scanCallback()).onScanResult(1, result(byteArrayOf(-1)))
+            scans.submit {}.get(3, TimeUnit.SECONDS)
+            repeat(2) { attempt ->
+                val gatt = shadowOf(device).bluetoothGatts.last()
+                val radio = shadowOf(gatt) as Radio
+                radio.gattCallback.onConnectionStateChange(gatt, 133, BluetoothProfile.STATE_DISCONNECTED)
+                assertTrue(radio.isClosed)
+                assertTrue(failures.isEmpty())
+                loop.idleFor(Duration.ofMillis(650))
+                assertEquals(attempt + 2, shadowOf(device).bluetoothGatts.size)
+            }
+            val finalGatt = shadowOf(device).bluetoothGatts.last()
+            val finalRadio = shadowOf(finalGatt) as Radio
+            finalRadio.gattCallback.onConnectionStateChange(finalGatt, 133, BluetoothProfile.STATE_DISCONNECTED)
+            assertEquals(listOf(Fault.BT_CONNECT), failures)
+        }
     }
 
     @Test fun fallbackReadRejectsOneSidedCodedPhy() {

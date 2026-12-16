@@ -64,6 +64,17 @@ internal object Frames {
     fun allowedDestination(a: Int, b: Int, c: Int, d: Int) =
         a in 1..223 && a != 127 && !(a == 169 && b == 254) &&
             !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
+
+    // Prioritize pure TCP ACKs/SYNs (zero payload, not FIN/RST) and UDP/53 DNS
+    // ahead of bulk data without reordering payload segments of a TCP flow.
+    fun isUrgent(buf: ByteArray, size: Int): Boolean {
+        if (size < 28 || size > SMALL_PACKET || byte(buf[0]) != 0x45) return false
+        return when (byte(buf[9])) {
+            6 -> size >= 40 && size == 20 + (byte(buf[32]) shr 4) * 4 && (byte(buf[33]) and 0x05) == 0
+            17 -> (byte(buf[20]) == 0 && byte(buf[21]) == 53) || (byte(buf[22]) == 0 && byte(buf[23]) == 53)
+            else -> false
+        }
+    }
 }
 
 // Enhanced links use WG01 unless the provider offers transport switching.
@@ -243,12 +254,14 @@ internal class Transfer(
     }
 
     // Bound staging to one batch (maxBatch) so backpressure propagates to TUN
-    // and the local relay without user-space bufferbloat, while keeping one
-    // batch pipelined during an in-flight Bluetooth write.
+    // and the local relay without user-space bufferbloat, while prioritizing
+    // pure TCP ACKs/SYNs and UDP/53 DNS ahead of queued bulk data.
     private inner class PacketBatcher(private val peer: PeerStream, private val maxBatch: Int) : Closeable {
         private val lock = Object()
+        private var urgent = ByteArray(65535)
         private var staging = ByteArray(65535)
         private var sending = ByteArray(65535)
+        private var urgentLen = 0
         private var staged = 0
         private var flushNow = false
         private var closed = false
@@ -259,17 +272,31 @@ internal class Transfer(
 
         fun enqueue(packet: ByteArray, size: Int) {
             if (Frames.frameSize(packet, 0, size) != size) throw IOException("Invalid IPv4 frame")
+            val priority = Frames.isUrgent(packet, size)
             synchronized(lock) {
-                if (!closed && staged > 0 && staged + size > maxBatch) {
-                    flushNow = true
-                    lock.notifyAll()
-                    while (!closed && staged > 0 && staged + size > maxBatch) lock.wait()
+                if (priority) {
+                    if (!closed && urgentLen > 0 && urgentLen + size > maxBatch) {
+                        flushNow = true
+                        lock.notifyAll()
+                        while (!closed && urgentLen > 0 && urgentLen + size > maxBatch) lock.wait()
+                    }
+                    if (closed) return
+                    val wasEmpty = urgentLen == 0 && staged == 0
+                    packet.copyInto(urgent, urgentLen, 0, size)
+                    urgentLen += size
+                    if (wasEmpty || urgentLen >= SMALL_PACKET || urgentLen >= maxBatch) lock.notifyAll()
+                } else {
+                    if (!closed && staged > 0 && staged + size > maxBatch) {
+                        flushNow = true
+                        lock.notifyAll()
+                        while (!closed && staged > 0 && staged + size > maxBatch) lock.wait()
+                    }
+                    if (closed) return
+                    val wasEmpty = urgentLen == 0 && staged == 0
+                    packet.copyInto(staging, staged, 0, size)
+                    staged += size
+                    if (wasEmpty || staged >= SMALL_PACKET || staged >= maxBatch) lock.notifyAll()
                 }
-                if (closed) return
-                val wasEmpty = staged == 0
-                packet.copyInto(staging, staged, 0, size)
-                staged += size
-                if (wasEmpty || staged >= SMALL_PACKET || staged >= maxBatch) lock.notifyAll()
             }
         }
 
@@ -279,25 +306,35 @@ internal class Transfer(
                 while (true) {
                     val total: Int
                     synchronized(lock) {
-                        while (!closed && staged == 0) {
+                        while (!closed && urgentLen == 0 && staged == 0) {
                             fromIdle = true
                             lock.wait()
                         }
-                        if (fromIdle && !closed && !flushNow && staged < SMALL_PACKET && staged < maxBatch) {
+                        if (fromIdle && !closed && !flushNow &&
+                            urgentLen + staged < SMALL_PACKET && urgentLen < maxBatch && staged < maxBatch) {
                             val deadline = System.nanoTime() + COALESCE_NS
-                            while (!closed && !flushNow && staged < SMALL_PACKET && staged < maxBatch) {
+                            while (!closed && !flushNow &&
+                                urgentLen + staged < SMALL_PACKET && urgentLen < maxBatch && staged < maxBatch) {
                                 val remain = deadline - System.nanoTime()
                                 if (remain <= 0L) break
                                 lock.wait(remain / 1_000_000L, (remain % 1_000_000L).toInt())
                             }
                         }
-                        if (closed || staged == 0) return
-                        total = staged
-                        staged = 0
+                        if (closed || (urgentLen == 0 && staged == 0)) return
+                        if (urgentLen > 0) {
+                            total = urgentLen
+                            urgentLen = 0
+                            val swap = urgent
+                            urgent = sending
+                            sending = swap
+                        } else {
+                            total = staged
+                            staged = 0
+                            val swap = staging
+                            staging = sending
+                            sending = swap
+                        }
                         flushNow = false
-                        val swap = staging
-                        staging = sending
-                        sending = swap
                         fromIdle = false
                         lock.notifyAll()
                     }

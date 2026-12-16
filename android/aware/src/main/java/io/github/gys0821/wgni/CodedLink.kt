@@ -18,7 +18,7 @@ internal object CodedDiscovery {
         .setLegacyMode(false).setConnectable(true).setScannable(false)
         .setPrimaryPhy(PHY_LE_CODED).setSecondaryPhy(PHY_LE_CODED)
         .setTxPowerLevel(AdvertisingSetParameters.TX_POWER_HIGH)
-        .setInterval(AdvertisingSetParameters.INTERVAL_MEDIUM).build()
+        .setInterval(AdvertisingSetParameters.INTERVAL_LOW).build()
 
     fun data(service: ParcelUuid, psm: Int): AdvertiseData {
         require(psm in 0x80..0xff)
@@ -59,8 +59,11 @@ internal class CodedLink(
     private var scanner: BluetoothLeScanner? = null
     private val scans = Executors.newSingleThreadExecutor()
     private var gatt: BluetoothGatt? = null
+    private var remote: BluetoothDevice? = null
     private var psm = 0
+    private var gattRetries = 0
     private var confirmed = false
+    private var coding = PHY_OPTION_S2
     private val connector = BluetoothConnector(main, { socket ->
         if (host) {
             stopAdvertising()
@@ -148,13 +151,21 @@ internal class CodedLink(
         override fun onScanResult(callbackType: Int, result: ScanResult) {
             if (scanner == null) return
             psm = CodedDiscovery.channel(service, result) ?: return
+            remote = result.device
             stopScan()
             progress()
-            guarded(Fault.BT_CONNECT) {
-                gatt = checkNotNull(result.device.connectGatt(context, false, observer,
-                    TRANSPORT_LE, PHY_LE_CODED_MASK, main))
-            }
+            connectGatt(result.device)
         }
+    }
+
+    private fun connectGatt(device: BluetoothDevice): Unit = guarded(Fault.BT_CONNECT) {
+        gatt = checkNotNull(device.connectGatt(context, false, observer,
+            TRANSPORT_LE, PHY_LE_CODED_MASK, main))
+    }
+
+    private val retryGatt = Runnable {
+        val device = remote ?: return@Runnable
+        if (!closed && !confirmed) connectGatt(device)
     }
 
     private fun stopScan() {
@@ -165,24 +176,45 @@ internal class CodedLink(
 
     private val readPhy = Runnable { guarded(Fault.BT_PHY) { gatt?.readPhy() } }
     private val phyTimeout = Runnable { fail(Fault.BT_PHY, null) }
+    private val pollRssi = object : Runnable {
+        override fun run() {
+            if (closed || !confirmed) return
+            runCatching { gatt?.readRemoteRssi() }
+            main.postDelayed(this, 5_000)
+        }
+    }
     private val observer = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(link: BluetoothGatt, status: Int, newState: Int) {
             if (link !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                fail(if (confirmed) Fault.BT_LOST else Fault.BT_CONNECT, null)
+                if (!confirmed && gattRetries < 2 && remote != null) {
+                    gattRetries++
+                    gatt = null
+                    main.removeCallbacks(readPhy)
+                    main.removeCallbacks(phyTimeout)
+                    runCatching { link.close() }
+                    main.postDelayed(retryGatt, 600)
+                } else {
+                    fail(if (confirmed) Fault.BT_LOST else Fault.BT_CONNECT, null)
+                }
             } else if (newState == BluetoothProfile.STATE_CONNECTED && !confirmed &&
                 !main.hasCallbacks(phyTimeout)) guarded(Fault.BT_PHY) {
                 // Read back the actual PHY even if the controller never
                 // reports an update when already using LE Coded.
                 main.postDelayed(phyTimeout, 10_000)
-                main.postDelayed(readPhy, 2000)
-                link.setPreferredPhy(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8)
+                main.postDelayed(readPhy, 500)
+                coding = PHY_OPTION_S2
+                link.setPreferredPhy(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, coding)
             }
         }
 
         override fun onPhyUpdate(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
             if (link !== gatt) return
-            val coded = status == BluetoothGatt.GATT_SUCCESS && txPhy == PHY_LE_CODED && rxPhy == PHY_LE_CODED
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                if (confirmed) guarded(Fault.BT_PHY) { link.readPhy() }
+                return
+            }
+            val coded = txPhy == PHY_LE_CODED && rxPhy == PHY_LE_CODED
             if (confirmed && !coded) fail(Fault.BT_PHY, null)
             else if (coded && main.hasCallbacks(readPhy)) {
                 main.removeCallbacks(readPhy)
@@ -191,16 +223,39 @@ internal class CodedLink(
         }
 
         override fun onPhyRead(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
-            if (link !== gatt || !main.hasCallbacks(phyTimeout)) return
-            main.removeCallbacks(phyTimeout)
+            if (link !== gatt) return
+            if (confirmed) {
+                if (status == BluetoothGatt.GATT_SUCCESS && (txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED)) {
+                    fail(Fault.BT_PHY, null)
+                }
+                return
+            }
+            if (!main.hasCallbacks(phyTimeout)) return
             main.removeCallbacks(readPhy)
-            if (status != BluetoothGatt.GATT_SUCCESS || txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED) {
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                main.postDelayed(readPhy, 500)
+                return
+            }
+            main.removeCallbacks(phyTimeout)
+            if (txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED) {
                 fail(Fault.BT_PHY, null)
                 return
             }
             confirmed = true
             link.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+            main.postDelayed(pollRssi, 5_000)
             connector.connect { link.device.createInsecureL2capChannel(psm) }
+        }
+
+        override fun onReadRemoteRssi(link: BluetoothGatt, rssi: Int, status: Int) {
+            if (link !== gatt || !confirmed || status != BluetoothGatt.GATT_SUCCESS) return
+            val next = when {
+                coding == PHY_OPTION_S2 && rssi <= -82 -> PHY_OPTION_S8
+                coding == PHY_OPTION_S8 && rssi >= -74 -> PHY_OPTION_S2
+                else -> return
+            }
+            coding = next
+            runCatching { link.setPreferredPhy(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, next) }
         }
     }
 
@@ -211,8 +266,10 @@ internal class CodedLink(
         stopAdvertising()
         stopScan()
         scans.shutdown()
+        main.removeCallbacks(retryGatt)
         main.removeCallbacks(readPhy)
         main.removeCallbacks(phyTimeout)
+        main.removeCallbacks(pollRssi)
         val link = gatt ?: return
         gatt = null
         runCatching { link.disconnect() }

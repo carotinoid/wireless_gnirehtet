@@ -106,6 +106,17 @@ class ProtocolTest {
         tcp[9] = 6
         tcp[32] = 0x50
         assertTrue(Frames.allowed(tcp, 40))
+        tcp[33] = 0x10 // Pure ACK
+        assertTrue(Frames.isUrgent(tcp, 40))
+        tcp[33] = 0x02 // SYN
+        assertTrue(Frames.isUrgent(tcp, 40))
+        tcp[33] = 0x11 // FIN+ACK must not overtake payload
+        assertFalse(Frames.isUrgent(tcp, 40))
+        val payload = tcp.copyOf(44).apply { this[3] = 44; this[33] = 0x18 }
+        assertFalse(Frames.isUrgent(payload, 44))
+        val dns = frame("8.8.8.8", 53, false)
+        assertTrue(Frames.isUrgent(dns, dns.size))
+        assertFalse(Frames.isUrgent(frame("8.8.8.8", 443, false), 40))
         tcp[32] = 0x60
         assertFalse(Frames.allowed(tcp, 40))
         tcp[32] = 0x50
