@@ -1,0 +1,187 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.6.0). Defaults to v<versionName> from build.gradle.'
+        required: false
+        type: string
+      prerelease:
+        description: 'Mark release as a pre-release'
+        required: false
+        default: false
+        type: boolean
+      draft:
+        description: 'Create release as a draft'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Set up Android SDK and NDK
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+
+      - name: Set up Rust 1.85.1 (aarch64-linux-android)
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal --target aarch64-linux-android
+          echo "RUSTUP_TOOLCHAIN=1.85.1" >> "$GITHUB_ENV"
+
+      - name: Cache Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-gnirehtet-v2.5.1
+          restore-keys: |
+            cargo-${{ runner.os }}-
+
+      - name: Run Android unit tests and lint
+        run: ./gradlew :aware:testDebugUnitTest :aware:lintDebug
+
+      - name: Run host relay tests
+        run: bash tests/host/run.sh
+
+      - name: Build and verify release package
+        id: package
+        run: |
+          bash scripts/package.sh
+          VERSION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["elements"][0]["versionName"])' android/aware/build/outputs/apk/debug/output-metadata.json)
+          (cd dist && sha256sum -c "SHA256SUMS-$VERSION")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "apk=dist/WGNI-Aware-${VERSION}-debug.apk" >> "$GITHUB_OUTPUT"
+          echo "zip=dist/wgni-aware-${VERSION}.zip" >> "$GITHUB_OUTPUT"
+          echo "sums=dist/SHA256SUMS-${VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wgni-aware-release-${{ steps.package.outputs.version }}
+          path: |
+            ${{ steps.package.outputs.apk }}
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.package.outputs.sums }}
+          if-no-files-found: error
+
+      - name: Determine release metadata
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            if [[ "$TAG" == *-* ]]; then
+              PRERELEASE=true
+            else
+              PRERELEASE=false
+            fi
+            DRAFT=false
+          else
+            TAG="${INPUT_TAG:-v${VERSION}}"
+            PRERELEASE="${INPUT_PRERELEASE:-false}"
+            DRAFT="${INPUT_DRAFT:-false}"
+          fi
+
+          if [[ "$TAG" == "v${VERSION}" ]]; then
+            TITLE="WGNI Aware ${VERSION}"
+          else
+            TITLE="WGNI Aware ${VERSION} (${TAG})"
+          fi
+
+          {
+            echo "tag=$TAG"
+            echo "title=$TITLE"
+            echo "prerelease=$PRERELEASE"
+            echo "draft=$DRAFT"
+          } >> "$GITHUB_OUTPUT"
+
+          cat <<EOF > release-notes.md
+          ## Release Assets
+
+          - \`WGNI-Aware-${VERSION}-debug.apk\` — Android APK to install on both Provider (A) and Receiver (B)
+          - \`wgni-aware-${VERSION}.zip\` — Full bundle including ARM64 Termux relay (\`gnirehtet\`), APK, scripts, docs, and licenses
+          - \`SHA256SUMS-${VERSION}\` — SHA-256 checksums for verifying the APK and ZIP
+
+          ### Verify checksums
+
+          \`\`\`sh
+          sha256sum -c SHA256SUMS-${VERSION}
+          \`\`\`
+
+          \`\`\`
+          $(cat "dist/SHA256SUMS-${VERSION}")
+          \`\`\`
+          EOF
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          TITLE: ${{ steps.meta.outputs.title }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+          DRAFT: ${{ steps.meta.outputs.draft }}
+          APK: ${{ steps.package.outputs.apk }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          SUMS: ${{ steps.package.outputs.sums }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$ZIP" "$SUMS" --clobber
+            EDIT_ARGS=(--title "$TITLE" --notes-file release-notes.md)
+            if [[ "$PRERELEASE" == "true" ]]; then
+              EDIT_ARGS+=(--prerelease)
+            else
+              EDIT_ARGS+=(--prerelease=false)
+            fi
+            if [[ "$DRAFT" == "true" ]]; then
+              EDIT_ARGS+=(--draft)
+            else
+              EDIT_ARGS+=(--draft=false)
+            fi
+            gh release edit "$TAG" "${EDIT_ARGS[@]}"
+          else
+            CREATE_ARGS=(
+              --target "$GITHUB_SHA"
+              --title "$TITLE"
+              --notes-file release-notes.md
+              --generate-notes
+            )
+            if [[ "$PRERELEASE" == "true" ]]; then
+              CREATE_ARGS+=(--prerelease)
+            fi
+            if [[ "$DRAFT" == "true" ]]; then
+              CREATE_ARGS+=(--draft)
+            fi
+            gh release create "$TAG" "$APK" "$ZIP" "$SUMS" "${CREATE_ARGS[@]}"
+          fi
