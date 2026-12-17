@@ -174,6 +174,7 @@ internal class CodedLink(
     private var readingRssi = false
     private var nextRssi = 0L
     private var rssiFailures = 0
+    private var phyReadRetries = 0
     private var waitingMtu = false
     var stats = CodedStats()
         private set
@@ -447,9 +448,20 @@ internal class CodedLink(
                 return
             }
             if (!main.hasCallbacks(phyTimeout)) return
+            if (status != BluetoothGatt.GATT_SUCCESS) {
+                if (phyReadRetries++ == 0) {
+                    main.removeCallbacks(readPhy)
+                    main.postDelayed(readPhy, 1_500)
+                    return
+                }
+                main.removeCallbacks(phyTimeout)
+                main.removeCallbacks(readPhy)
+                fail(Fault.BT_PHY, null)
+                return
+            }
             main.removeCallbacks(phyTimeout)
             main.removeCallbacks(readPhy)
-            if (status != BluetoothGatt.GATT_SUCCESS || txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED) {
+            if (txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED) {
                 fail(Fault.BT_PHY, null)
                 return
             }

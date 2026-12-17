@@ -1124,7 +1124,7 @@ class LinkService : VpnService() {
                     }
                     if (it == Stage.TRANSFER) {
                         main.removeCallbacks(deadline)
-                        main.postDelayed(deadline, BLUETOOTH_HANDSHAKE_MS)
+                        main.postDelayed(deadline, handshakeTimeoutMs(method))
                     }
                 }
             },
@@ -1149,6 +1149,7 @@ class LinkService : VpnService() {
             main.postDelayed(deadline, when {
                 usingKnown -> 12_000L
                 method == Transport.CLASSIC -> 42_000L
+                method == Transport.CODED -> 45_000L
                 else -> 35_000L
             })
             radio.start()
@@ -1227,6 +1228,7 @@ class LinkService : VpnService() {
                 standby = session, beforeAttach = { takeTunnel(network) },
                 allowCompanion = method.isBluetooth && companionAvailable(host = false),
                 onOffers = { offers = it }, dnsMonitor = monitor,
+                dnsCache = if (method == Transport.CODED) DnsCache(servers) else null,
                 checkQuality = { main.post { if (live()) checkQuality() } },
                 failure = { issue, error -> main.post { fail(issue.message, issue, error) } },
                 active = { main.post {
@@ -1380,7 +1382,7 @@ class LinkService : VpnService() {
             stage = Stage.TRANSFER
             // BluetoothSocket lacks SO_TIMEOUT. Bound the mutual proof and
             // relay handshake without extending the original discovery deadline.
-            main.postDelayed(timeout, BLUETOOTH_HANDSHAKE_MS)
+            main.postDelayed(timeout, handshakeTimeoutMs(transport))
             try {
                 val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
                 val task = newTransfer(attempt, null, enhanced = true)
@@ -1442,6 +1444,7 @@ class LinkService : VpnService() {
                 if (current(attempt) && active && pendingSwitch == target) declined(target)
             } },
             dnsMonitor = dnsMonitor,
+            dnsCache = if (!host && transport == Transport.CODED) DnsCache(servers) else null,
             checkQuality = { main.post { if (current(attempt) && active) checkQuality() } },
             active = { main.post {
                 if (current(attempt)) {
@@ -1864,6 +1867,10 @@ class LinkService : VpnService() {
         internal const val STOP = "io.github.gys0821.wgni.STOP"
         private val RETRY_SECONDS = intArrayOf(1, 2, 4, 8, 15, 30)
         private const val BLUETOOTH_HANDSHAKE_MS = 20_000L
+        private const val CODED_HANDSHAKE_MS = 35_000L
         private const val SETUP_TIMEOUT = 120000L
+
+        private fun handshakeTimeoutMs(method: Transport) =
+            if (method == Transport.CODED) CODED_HANDSHAKE_MS else BLUETOOTH_HANDSHAKE_MS
     }
 }

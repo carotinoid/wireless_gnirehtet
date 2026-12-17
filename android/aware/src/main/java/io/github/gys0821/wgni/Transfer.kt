@@ -98,6 +98,7 @@ internal class Transfer(
     private val active: () -> Unit,
     private val failure: (Fault, Exception?) -> Unit,
     private val dnsMonitor: DnsMonitor? = null,
+    private val dnsCache: DnsCache? = null,
     private val enhanced: Boolean = false,
     private val window: Long? = null,
     private val accepted: (Long) -> Unit = {},
@@ -126,6 +127,7 @@ internal class Transfer(
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
     private var classic = false
+    private var codedTransport = false
     @Volatile private var batcher: ClassicBatcher? = null
     // The radio owner keeps lifetime control, including on a handover. A
     // short-lived helper never reaches activateCoded or sends a coding hint.
@@ -232,6 +234,7 @@ internal class Transfer(
         ended = true
         batcher?.close()
         dnsMonitor?.close()
+        dnsCache?.close()
         attempt?.close()
         wire?.close()
         resources.forEach { runCatching { it.close() } }
@@ -249,7 +252,8 @@ internal class Transfer(
             onSwitch = { if (!ended) onSwitch(it) }, onRejected = { if (!ended) onRejected(it) },
             onBoost = if (wg03) onBoost else null,
             onCompanion = if (host && stream.companionCode != null) onCompanion else null,
-            onCoding = if (host && stream.codedHints) { value -> coded?.peerCoding(value) } else null)
+            onCoding = if (host && stream.codedHints) { value -> coded?.peerCoding(value) } else null,
+            coded = codedTransport)
         codingHints = stream.codedHints
         // Publish the queue before the wire. A WG03 TUN reader can begin
         // producing as soon as it sees a non-null wire after READY.
@@ -385,6 +389,7 @@ internal class Transfer(
         check(enhanced && transport.isBluetooth)
         check(radio == null || transport == Transport.CODED)
         classic = transport == Transport.CLASSIC
+        codedTransport = transport == Transport.CODED
         coded = radio
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
@@ -451,7 +456,9 @@ internal class Transfer(
         val id = DataInputStream(source).readInt()
         relay.soTimeout = 0
         step = Fault.SEND_ID
-        peer.output.writeInt(id)
+        peer.output.write(byteArrayOf(
+            (id ushr 24).toByte(), (id ushr 16).toByte(), (id ushr 8).toByte(), id.toByte()
+        ))
         if (standby != null) {
             // Keep the old transfer alive until B has actually attached its VPN.
             step = Fault.PEER_READ
@@ -562,8 +569,16 @@ internal class Transfer(
                 if (ended) return@attach
                 if (Frames.allowed(packet, size)) {
                     try {
-                        dnsMonitor?.observe(packet, size, reply = false)
-                        peer.write(packet, size)
+                        when (val action = dnsCache?.onQuery(packet, size)) {
+                            is DnsCache.QueryAction.Cached -> {
+                                if (!ended) runCatching { attempt.write(action.packet, action.packet.size) }
+                            }
+                            DnsCache.QueryAction.Coalesced -> Unit
+                            else -> {
+                                dnsMonitor?.observe(packet, size, reply = false)
+                                peer.write(packet, size)
+                            }
+                        }
                     } catch (e: Exception) {
                         fail(Fault.PEER_WRITE, e)
                     }
@@ -584,6 +599,7 @@ internal class Transfer(
             step = Fault.PEER_READ
             val n = peer.read(buf)
             if (ended) return
+            val extras = dnsCache?.onReply(buf, n).orEmpty()
             step = Fault.VPN_WRITE
             if (attempt.write(buf, n)) {
                 dnsMonitor?.observe(buf, n, reply = true)
@@ -593,6 +609,12 @@ internal class Transfer(
                 if (now >= nextDropNotice) {
                     nextDropNotice = now + 5_000
                     checkQuality()
+                }
+            }
+            for (extra in extras) {
+                if (ended) return
+                if (attempt.write(extra, extra.size)) {
+                    dnsMonitor?.observe(extra, extra.size, reply = true)
                 }
             }
         }

@@ -338,6 +338,31 @@ class CodedLinkTest {
         assertTrue(channels.isEmpty())
     }
 
+    @Test fun transientPhyReadErrorRetriesOnceBeforeFailing() {
+        withGatt(-92) { gatt, radio ->
+            loop.idleFor(Duration.ofSeconds(2))
+            assertEquals(1, radio.reads)
+            radio.gattCallback.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+            assertTrue(failures.isEmpty())
+            loop.idleFor(Duration.ofMillis(1500))
+            assertEquals(2, radio.reads)
+            radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_SUCCESS)
+            waitForChannel()
+            assertTrue(channels.single().isConnected)
+            channels.single().close()
+        }
+        assertTrue(failures.isEmpty())
+        channels.clear()
+        withGatt(-92) { gatt, radio ->
+            loop.idleFor(Duration.ofSeconds(2))
+            radio.gattCallback.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+            loop.idleFor(Duration.ofMillis(1500))
+            radio.gattCallback.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+        }
+        assertEquals(listOf(Fault.BT_PHY), failures)
+        assertTrue(channels.isEmpty())
+    }
+
     @Test fun closingBeforeMainDeliveryAbortsCompletedSocket() {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT)
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
