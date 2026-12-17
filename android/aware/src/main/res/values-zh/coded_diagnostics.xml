@@ -11,6 +11,7 @@
     <string name="coding_stall">传输停滞</string>
     <string name="coding_recovery">持续稳定传输</string>
     <string name="coding_peer">对端请求</string>
+    <string name="coding_range">远距离优先</string>
     <string name="diag_coded_hints">设备间编码提示%1$s · 初始设置后更改 %2$d 次</string>
     <string name="diag_coded_limited">部分低功耗蓝牙设置无法调整。</string>
     <string name="diag_coded_rssi">信号强度 · RSSI %1$d dBm</string>

@@ -1,5 +1,6 @@
 package io.github.gys0821.wgni
 
+import android.Manifest.permission.BLUETOOTH_ADVERTISE
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_SCAN
 import android.bluetooth.BluetoothAdapter
@@ -12,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
 import android.os.SystemClock
+import java.io.IOException
 import java.time.Duration
 import java.util.UUID
 import org.junit.After
@@ -23,6 +25,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter.from
 
@@ -80,12 +83,17 @@ class ClassicLinkTest {
         .putExtra(BluetoothDevice.EXTRA_DEVICE, device)
         .putExtra(BluetoothDevice.EXTRA_UUID, arrayOf(ParcelUuid(uuid))))
 
-    private fun awaitSocket() {
+    private fun await(done: () -> Boolean) {
         for (attempt in 1..200) {
             loop.idle()
-            if (delivered > 0 || failures.isNotEmpty()) break
+            if (done()) return
             Thread.sleep(10)
         }
+        fail("Missing Classic callback. Stats ${link.stats}, failures $failures")
+    }
+
+    private fun awaitSocket() {
+        await { delivered > 0 || failures.isNotEmpty() }
         assertTrue(failures.toString(), failures.isEmpty())
         assertEquals(1, delivered)
         assertEquals(1, progress)
@@ -424,6 +432,35 @@ class ClassicLinkTest {
         }
     }
 
+    @Test fun failedForwardDuringReverseKeepsOtherMatchesAndUnqueriedCandidates() {
+        val third = adapter.getRemoteDevice("33:44:55:66:77:88")
+        shadowOf(third).setFetchUuidsWithSdpResult(true)
+        inquiry().use { engine ->
+            engine.start()
+            found(provider, -55)
+            found(other, -75)
+            found(third, -85)
+            finishInquiry()
+            loop.idleFor(Duration.ofMillis(1_500))
+            engine.pauseForReverse()
+            uuids(provider, service)
+            uuids(provider, service)
+            uuids(other, service)
+            assertEquals(listOf(provider), selections)
+            engine.forwardDialFailed()
+            loop.idle()
+            assertEquals(listOf(provider, other), selections)
+            engine.forwardDialFailed()
+            loop.idleFor(Duration.ofSeconds(12))
+            assertEquals(0, shadowOf(third).fetchUuidsWithSdpCount)
+            assertTrue(engine.pausedForReverse)
+            engine.resumeAfterReverse()
+            assertEquals(1, shadowOf(third).fetchUuidsWithSdpCount)
+            uuids(third, service)
+            assertEquals(listOf(provider, other, third), selections)
+        }
+    }
+
     @Test fun previousServiceFallbackWaitsUntilForwardSearchResumes() {
         val old = UUID.randomUUID()
         inquiry(previous = old).use { engine ->
@@ -441,6 +478,37 @@ class ClassicLinkTest {
             assertEquals(listOf(provider), selections)
             assertTrue(engine.stats.reused)
         }
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, ClassicQueueTest.PendingSocket::class])
+    fun refusedForwardPreservesOriginalReverseDeadlineAndResumesInquiry() {
+        shadowOf(app).grantPermissions(BLUETOOTH_ADVERTISE)
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true)
+        ReflectionHelpers.setField(shadowOf(adapter), "scanMode", BluetoothAdapter.SCAN_MODE_CONNECTABLE_DISCOVERABLE)
+        val radio = Shadow.extract<ClassicBeaconTest.Radio>(requireNotNull(adapter.bluetoothLeAdvertiser))
+        link.assist(code, false)
+        link.start(null)
+        found(provider)
+        loop.idleFor(Duration.ofSeconds(19))
+        await { radio.starts == 1 }
+        radio.callback.onStartSuccess(radio.settings)
+        loop.idleFor(Duration.ofSeconds(1))
+        ClassicQueueTest.PendingSocket.beforeReturn = { throw IOException("Connection refused") }
+        try {
+            uuids(provider, service)
+            await { link.stats.dials == 1 && link.provider == null }
+        } finally {
+            ClassicQueueTest.PendingSocket.beforeReturn = null
+        }
+        loop.idleFor(Duration.ofMillis(22_999))
+        assertFalse(adapter.isDiscovering)
+        assertEquals(0, radio.stops)
+        loop.idleFor(Duration.ofMillis(1))
+        assertTrue(adapter.isDiscovering)
+        assertEquals(1, radio.stops)
+        assertEquals(1, radio.starts)
+        assertTrue(failures.isEmpty())
+        assertEquals(0, delivered)
     }
 
     @Test fun refusedDispatchCanStillReceiveAnExactSystemResultButNeverTriggersBlindFallback() {

@@ -19,6 +19,8 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"HotspotService;",
         b"createBond",
         b"removeBond",
+        b"requestMtu",
+        b"requestConnectionPriority",
         b"setPairingConfirmation",
     ):
         if symbol in code:
@@ -61,8 +63,6 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"CodedPolicy;",
         b"CodedProviderPhy;",
         b"CodedTcp;",
-        b"requestMtu",
-        b"requestConnectionPriority",
         b"readRemoteRssi",
         b"WGCOD1",
         b"WGAWR1",
@@ -76,7 +76,7 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         if symbol not in code:
             sys.exit(f"Missing transport component · {symbol!r}")
 print(
-    "Aware, saved Classic devices, RFCOMM, adaptive LE Coded, WGB2, automatic switching, "
+    "Aware, saved Classic devices, RFCOMM, range-first LE Coded, WGB2, automatic switching, "
     "diagnostics, logs and Shizuku controls present. "
     "No known hotspot, Wi-Fi Direct, tethering or explicit bonding entry points."
 )

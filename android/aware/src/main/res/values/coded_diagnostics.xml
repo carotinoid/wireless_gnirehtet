@@ -11,6 +11,7 @@
     <string name="coding_stall">Transfer stalled</string>
     <string name="coding_recovery">Sustained data transfer</string>
     <string name="coding_peer">Peer request</string>
+    <string name="coding_range">Long range</string>
     <string name="diag_coded_hints">Peer coding hints %1$s · Changes after setup %2$d</string>
     <string name="diag_coded_limited">Some optional LE adjustments are unavailable.</string>
     <string name="diag_coded_rssi">Signal strength · RSSI %1$d dBm</string>

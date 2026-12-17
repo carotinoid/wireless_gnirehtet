@@ -52,6 +52,8 @@ internal class ClassicInquiry(
     private val deferred = linkedMapOf<BluetoothDevice, Candidate>()
     private val pending = mutableMapOf<BluetoothDevice, Probe>()
     private val late = linkedSetOf<BluetoothDevice>()
+    private val reverseMatches = linkedSetOf<BluetoothDevice>()
+    private var dialPending = false
     private val excluded = mutableSetOf<BluetoothDevice>()
     private var fallback: Candidate? = null
     private var chosen: BluetoothDevice? = null
@@ -94,8 +96,8 @@ internal class ClassicInquiry(
         }
     }
 
-    // Stop initiating radio work while B advertises its reverse socket. Keep the
-    // receiver, queued candidates and outstanding/late SDP lookups for this attempt.
+    // Stop new inquiries and SDP requests while B advertises its reverse socket.
+    // Previously requested services can still supply exact matches, one dial at a time.
     fun pauseForReverse() = guarded {
         if (chosen != null || pausedForReverse) return@guarded
         pausedForReverse = true
@@ -107,8 +109,16 @@ internal class ClassicInquiry(
     fun resumeAfterReverse() = guarded {
         if (!pausedForReverse) return@guarded
         pausedForReverse = false
+        dialPending = false
+        reverseMatches.firstOrNull()?.let { return@guarded choose(it) }
         if (fallback != null) main.postDelayed(useFallback, FALLBACK_MS)
         advance()
+    }
+
+    fun forwardDialFailed() {
+        if (closed || !dialPending) return
+        dialPending = false
+        schedule()
     }
 
     fun exclude(device: BluetoothDevice) {
@@ -116,6 +126,7 @@ internal class ClassicInquiry(
         nearby.remove(device)
         deferred.remove(device)
         late.remove(device)
+        reverseMatches.remove(device)
         pending.remove(device)?.let { main.removeCallbacks(it.timeout) }
         if (fallback?.device == device) {
             fallback = null
@@ -169,10 +180,11 @@ internal class ClassicInquiry(
     private val inquiryTimeout = Runnable { guarded { if (ownInquiry) finishInquiry(cancel = true) } }
 
     private fun schedule() {
-        if (closed || ownInquiry || pausedForReverse) return
+        if (closed || ownInquiry || dialPending) return
         main.removeCallbacks(step)
         val now = SystemClock.uptimeMillis()
         val at = when {
+            pausedForReverse -> if (reverseMatches.isEmpty()) return else now
             chosen != null -> now
             nearby.isNotEmpty() && pending.size < MAX_PENDING -> maxOf(now, nextQueryAt)
             pending.isEmpty() && nearby.isEmpty() && fallback == null -> now + 1_000
@@ -182,7 +194,7 @@ internal class ClassicInquiry(
     }
 
     private fun advance() {
-        if (ownInquiry) return
+        if (ownInquiry || dialPending) return
         // STARTED / FINISHED are global. FOUND may be directed only to the
         // packages that called startDiscovery. Wait to run our own inquiry.
         if (adapter.isDiscovering) {
@@ -192,6 +204,13 @@ internal class ClassicInquiry(
             return
         }
         waiting = false
+        if (pausedForReverse) {
+            val device = reverseMatches.firstOrNull() ?: return
+            reverseMatches.remove(device)
+            dialPending = true
+            selected(device)
+            return
+        }
         chosen?.let {
             close()
             selected(it)
@@ -359,7 +378,15 @@ internal class ClassicInquiry(
         val services = intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID).orEmpty()
         if (services.any { it == target }) {
             current = current.copy(matched = true, late = probe == null)
-            choose(device)
+            if (pausedForReverse) {
+                // Consume this device's lookup only. Keep all other replies and
+                // candidates in case the socket fails before the reverse window ends.
+                late.remove(device)
+                nearby.remove(device)
+                if (fallback?.device == device) fallback = null
+                reverseMatches.add(device)
+                schedule()
+            } else choose(device)
         } else if (probe != null) {
             // Android can deliver a stale or empty cache while real SDP is
             // still queued. Accept only an exact later match for this device.
@@ -386,8 +413,6 @@ internal class ClassicInquiry(
     }
 
     private fun choose(device: BluetoothDevice) {
-        // Only an exact current service match can interrupt reverse listening.
-        pausedForReverse = false
         chosen = device
         stopSearch()
         schedule()
@@ -426,6 +451,7 @@ internal class ClassicInquiry(
         pending.values.forEach { main.removeCallbacks(it.timeout) }
         pending.clear()
         late.clear()
+        reverseMatches.clear()
         deferred.clear()
         nearby.clear()
         fallback = null

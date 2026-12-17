@@ -247,6 +247,7 @@ internal class LogText(private val context: Context) {
                 CodingReason.STALL -> R.string.coding_stall
                 CodingReason.RECOVERY -> R.string.coding_recovery
                 CodingReason.PEER -> R.string.coding_peer
+                CodingReason.RANGE -> R.string.coding_range
             }
             add(text(R.string.diag_coded_reason, text(label)))
         }

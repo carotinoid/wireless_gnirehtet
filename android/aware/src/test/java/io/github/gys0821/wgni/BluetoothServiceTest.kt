@@ -369,6 +369,37 @@ class BluetoothServiceTest {
         assertEquals(123L, history.single { it.event == LogEvent.PROBE_OK }.snapshot?.probeMs)
     }
 
+    @Test @Config(shadows = [Routes::class])
+    fun fixedCodedRetriesWaitForAScanSlotWithoutRestartingTheTimeout() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        val service = controller.get()
+        ReflectionHelpers.setField(service, "codes", codes)
+        intent.putExtra("transport", "CODED").putExtra("fixed", true)
+        start()
+        ReflectionHelpers.callInstanceMethod<Unit>(service, "connected",
+            from(Network::class.java, null), from(Boolean::class.java, true),
+            from(Long::class.javaObjectType, 17L))
+
+        // Initial scan and retries at 1, 3, 7 and 15 seconds fill the LE window.
+        for (delay in listOf(1L, 2L, 4L, 8L, 15L)) {
+            val link = getField<CodedLink>(service, "link")
+            getField<(Fault, Exception?) -> Unit>(link, "fail")(Fault.BT_LOST, null)
+            main.idleFor(Duration.ofSeconds(delay))
+        }
+        main.idleFor(Duration.ofMillis(499))
+        assertNull(getField<CodedLink?>(service, "link"))
+        main.idleFor(Duration.ofMillis(1))
+        assertNotNull(getField<CodedLink?>(service, "link"))
+        assertEquals(5, history.count { it.event == LogEvent.RECONNECTING })
+        // The 500 ms wait is part of this attempt's 120 second budget.
+        main.idleFor(Duration.ofMillis(119_500))
+        assertNull(getField<CodedLink?>(service, "link"))
+        assertEquals(LogEvent.RETRY, history.last().event)
+    }
+
     @Test fun codedReceiverRecordsLiveDnsTrafficProbeAndRemoteStop() {
         shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
         intent.putExtra("transport", "CODED")

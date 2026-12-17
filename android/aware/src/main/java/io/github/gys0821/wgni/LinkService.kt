@@ -534,15 +534,22 @@ class LinkService : VpnService() {
                 if (accepting) pauseUntil(R.string.mobile_wait, previousWait) else finish(R.string.mobile)
                 return
             }
+            // A deferred registration still consumes this retry's setup budget.
+            if (move == null && resumable && !main.hasCallbacks(timeout)) main.postDelayed(timeout, SETUP_TIMEOUT)
+            if (!host && transport == Transport.CODED) {
+                val wait = leScans.delay(SystemClock.elapsedRealtime(), helper = false)
+                if (wait > 0) {
+                    if (!resumable) Link.show(R.string.waiting, false, fixed = fixed)
+                    main.postDelayed(retry, wait)
+                    return
+                }
+            }
             stage = Stage.DISCOVERY
             if (!rediscovery) replyTimeouts = 0
             if (move != null) {
                 if (!host && transport == move.to && !cancelledLegacy) allowCancel { cancelLegacy(move.to) }
                 Link.show(R.string.switching, host, fixed = fixed)
             } else if (resumable) {
-                // Each new scan has its own deadline. A silent publisher cannot
-                // leave discovery stuck forever, even if Android sends no error.
-                main.postDelayed(timeout, SETUP_TIMEOUT)
                 record(LogEvent.RECONNECTING, value = retries.coerceAtLeast(1).toLong())
                 Link.show(R.string.recovering, false, diagnostic = labels.getString(
                     R.string.recovery_attempt, retries.coerceAtLeast(1), lastIssue.orEmpty()), fixed = true)
@@ -971,9 +978,12 @@ class LinkService : VpnService() {
             if (!running || stopping || active || host || direct == null ||
                 requested != null || alternates.isEmpty()) return
             val target = alternates.firstOrNull { it in receivedOffers && usable(it) }
-            // Leave an in-progress authenticated recovery alone. Its handshake
-            // timeout and the overall deadline still apply.
-            if (target == null || receiverMove?.claiming == true || (receiverMove != null && stage == Stage.TRANSFER)) {
+            // Allow a Coded peer found just before the cutoff to confirm its
+            // PHY and open CoC. A silent scan gets no extra time.
+            val move = receiverMove
+            val busy = move != null && (move.claiming || stage == Stage.TRANSFER ||
+                (move.awaitingCodedPath && usable(Transport.CODED)))
+            if (target == null || busy) {
                 main.postDelayed(this, if (target == null) 5_000L else 1_000L)
                 return
             }
@@ -1104,8 +1114,11 @@ class LinkService : VpnService() {
         private var task: Transfer? = null
         var claiming = false
             private set
-        var negotiating = false
-            private set
+        private var negotiationStarted: Long? = null
+        val negotiating get() = negotiationStarted != null
+        // Ten seconds for PHY readback plus a small allowance for socket setup.
+        val awaitingCodedPath get() = method == Transport.CODED &&
+            negotiationStarted?.let { SystemClock.uptimeMillis() - it < 12_000L } == true
         val classicStats: ClassicStats? get() = radio.classicStats
         private val usingKnown = method == Transport.CLASSIC && classicProvider != null
         private var monitor: DnsMonitor? = null
@@ -1118,7 +1131,7 @@ class LinkService : VpnService() {
                 if (pending()) {
                     if (!active) stage = it
                     if (method.isBluetooth && (it == Stage.PATH || it == Stage.TRANSFER)) {
-                        negotiating = true
+                        if (!negotiating) negotiationStarted = SystemClock.uptimeMillis()
                         main.removeCallbacks(startBluetoothAssist)
                         assistance?.stopBluetooth()
                     }

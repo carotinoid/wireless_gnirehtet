@@ -300,7 +300,7 @@ class StandbyProviderTest {
         provider(false).use { primary ->
             primary.start(coded)
             primary.setStandby(true)
-            assertEquals(AdvertisingSetParameters.INTERVAL_MEDIUM, interval(primary.link(Transport.CODED)))
+            assertEquals(AdvertisingSetParameters.INTERVAL_LOW, interval(primary.link(Transport.CODED)))
         }
     }
 }

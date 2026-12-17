@@ -4,6 +4,8 @@ Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Cl
 
 [**Download WGNI Aware 0.6.0**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
+**Testing this branch?** The download above is the published v0.6.0 release. To test the Classic and Long Range changes, use the same [test build](#build) from this branch on both phones. You can keep the existing Termux relay.
+
 B can [manage saved Classic devices](#fixed-code) and [switch automatically after a disconnect](#switch-while-connected). Open **Diagnostics** directly from the main screen.
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
@@ -85,7 +87,9 @@ For either Bluetooth method, turn Bluetooth on and keep the devices close for th
 
 Classic can use ordinary Bluetooth LE advertisements to help the phones find each other. Internet traffic uses Classic RFCOMM. Both phones can group [complete packets](docs/how-it-works.md#3-one-round-trip-to-a-website) before sending them to reduce overhead during uploads and downloads.
 
-**Long Range** adapts automatically whether A offers only Long Range or uses Auto. B initially requests S=2 for a strong signal and S=8 for a weak or unknown signal. During use, B adjusts its preference as signal and traffic change and can ask A to do the same. The phones stay on LE Coded. Android confirms the PHY in each direction but does not reveal which coding scheme the controller actually uses. Speed and range vary by device and environment.
+**Classic on this branch.** If B gets an exact service match from an earlier lookup while waiting for A to connect back, B can try A without closing its own listener. Either direction can succeed. Both still require the same authentication.
+
+**Long Range.** The v0.6.0 release adjusts its S=2 or S=8 request based on signal and traffic. On this branch, both phones request **S=8** for range, even at close distances. A advertises more often during initial discovery. Android can confirm LE Coded in both directions but cannot report the actual coding scheme. Throughput may be lower and a longer working distance is not guaranteed. [Compare range and throughput on two phones](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads).
 
 ### Apps on B report being offline over Bluetooth
 
@@ -228,7 +232,11 @@ bash scripts/package.sh
 | `dist/wgni-aware-0.6.0.zip` | Includes the ARM64 relay, debug APK, guides and licenses for A. |
 | `dist/SHA256SUMS-0.6.0` | Verify the locally built debug APK and ZIP. |
 
-The package script signs the APK with a local debug key. Keep the same key for in-place updates. To build just the debug APK, run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) in GitHub Actions on a branch containing the desired version and download the `wgni-aware-apk` artifact.
+The package script signs the APK with a local debug key. Keep the same key for in-place updates.
+
+**Side-by-side testing on this branch.** Run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) and download `wgni-aware-apk`. Install the same `aware-debug.apk` from the ZIP on both phones. The app appears as **WGNI LR Test**. Each Actions run and rerun uses a separate application ID because hosted runners generate new signing keys. You can keep the installed release and its settings. Stop the other WGNI app before testing, as both use the same relay ports and Android allows only one active VPN per user. Set up permissions and codes separately in the test app.
+
+For a local test build, use `./gradlew -PwgniPreview=lrtest :aware:assembleDebug`. Reuse the same preview identifier and signing key for future updates to that local installation.
 
 ### Tests
 

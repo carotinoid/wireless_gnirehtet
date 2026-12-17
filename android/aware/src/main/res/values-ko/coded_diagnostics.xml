@@ -11,6 +11,7 @@
     <string name="coding_stall">전송 정체</string>
     <string name="coding_recovery">안정적인 전송 지속</string>
     <string name="coding_peer">상대 기기 요청</string>
+    <string name="coding_range">장거리 우선</string>
     <string name="diag_coded_hints">기기 간 코딩 요청 %1$s · 초기 설정 후 변경 %2$d회</string>
     <string name="diag_coded_limited">일부 LE 설정을 조정할 수 없습니다.</string>
     <string name="diag_coded_rssi">신호 세기 · RSSI %1$d dBm</string>

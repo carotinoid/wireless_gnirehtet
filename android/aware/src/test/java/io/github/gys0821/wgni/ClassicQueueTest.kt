@@ -10,6 +10,8 @@ import android.os.Looper
 import android.os.ParcelUuid
 import java.io.Closeable
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit.SECONDS
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -20,6 +22,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowBluetoothSocket
 import org.robolectric.shadows.ShadowVpnService
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.util.ReflectionHelpers.setField
@@ -44,6 +49,7 @@ class ClassicQueueTest {
     private val controller = Robolectric.buildService(LinkService::class.java, intent)
     private val service get() = controller.get()
     private val move get() = getField<Any>(service, "receiverMove")
+    private val classic get() = getField<ClassicLink>(getField<DirectReceiver>(move, "radio"), "link")
     private val history get() = ConnectionLog(app).entries()
 
     @Before fun selectClassicFromCoded() {
@@ -232,7 +238,7 @@ class ClassicQueueTest {
             main.idleFor(Duration.ofSeconds(14))
         }
         await { radio.starts > 0 }
-        val link = getField<ClassicLink>(getField<DirectReceiver>(move, "radio"), "link")
+        val link = classic
         val listener = getField<BluetoothConnector>(link, "reverseListener")
         val server = synchronized(listener) { getField<BluetoothServerSocket>(listener, "pending") }
         assertTrue(link.stats.reverseReady)
@@ -247,6 +253,7 @@ class ClassicQueueTest {
         radio.callback.onStartSuccess(radio.settings)
         main.idleFor(Duration.ofSeconds(1))
         reply()
+        await { getField<Transfer?>(move, "task") != null }
         assertEquals(1, radio.stops)
         reply() // A duplicate cannot open a second connection.
         finishClassic(ClassicStats(requests = 1, started = 1, raw = 1, found = 1, queried = 1,
@@ -267,6 +274,7 @@ class ClassicQueueTest {
         assertFalse(adapter.isDiscovering)
         assertNull(getField<Transfer?>(move, "task"))
         reply()
+        await { getField<Transfer?>(move, "task") != null }
         assertEquals(1, radio.stops)
         finishClassic(ClassicStats(requests = 1, started = 1, raw = 1, found = 1, queried = 1,
             missed = 1, matched = true, late = true, reverseReady = true, bleAdvertising = true, dials = 1))
@@ -278,6 +286,91 @@ class ClassicQueueTest {
 
     @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class])
     fun reverseAcceptWinsOverSubsequentSdpReply() = acceptReverse(pendingSdp = true)
+
+    @Implements(BluetoothSocket::class)
+    class PendingSocket : ShadowBluetoothSocket() {
+        companion object {
+            @Volatile var beforeReturn: (() -> Unit)? = null
+        }
+
+        @Implementation override fun connect() {
+            super.connect()
+            beforeReturn?.invoke()
+        }
+    }
+
+    // The controller can report success after close. Hold the worker until the
+    // competing accept, timeout or cancellation has already closed its socket.
+    private fun pendingForward(action: (BluetoothSocket) -> Unit) {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var worker: Thread? = null
+        PendingSocket.beforeReturn = {
+            worker = Thread.currentThread()
+            started.countDown()
+            check(release.await(10, SECONDS))
+        }
+        try {
+            reply()
+            assertTrue(started.await(3, SECONDS))
+            PendingSocket.beforeReturn = null
+            val client = getField<BluetoothConnector>(classic, "outgoing")
+            val socket = getField<BluetoothSocket>(client, "pending")
+            assertTrue(socket.isConnected)
+            action(socket)
+            assertFalse(socket.isConnected)
+        } finally {
+            PendingSocket.beforeReturn = null
+            release.countDown()
+            worker?.join(3_000)
+            main.idle()
+        }
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class, PendingSocket::class])
+    fun reverseAtTwentyTwoSecondsBeatsStalledForwardAndItsLateSuccess() = reverseDuringDial(false)
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class, PendingSocket::class])
+    fun forwardTimeoutLeavesOriginalReverseListenerAvailable() = reverseDuringDial(true)
+
+    private fun reverseDuringDial(timeout: Boolean) {
+        val (server, radio) = reverseOffer(pendingSdp = true)
+        radio.callback.onStartSuccess(radio.settings)
+        main.idleFor(Duration.ofSeconds(1))
+        val link = classic
+        lateinit var peer: BluetoothSocket
+        pendingForward { socket ->
+            main.idleFor(Duration.ofSeconds(if (timeout) 12 else 2))
+            assertEquals(!timeout, socket.isConnected)
+            assertEquals(1, radio.starts)
+            assertEquals(0, radio.stops)
+            assertFalse(adapter.isDiscovering)
+            reply()
+            assertEquals(1, link.stats.dials)
+            peer = shadowOf(server).deviceConnected(device)
+            await { getField<Transfer?>(move, "task") != null }
+        }
+        assertEquals(1, radio.stops)
+        assertEquals(Transport.CODED, Link.transport)
+        assertTrue(link.stats.reverse && link.stats.matched)
+        assertFalse(tun.closed)
+        handshake(peer, Transport.CLASSIC, key)
+        assertEquals(1, history.count { it.event == LogEvent.SWITCHED })
+        assertFalse(history.any { it.event == LogEvent.SWITCH_FAILED })
+    }
+
+    @Test @Config(shadows = [ClassicBeaconTest.Radio::class, BluetoothServiceTest.Routes::class, PendingSocket::class])
+    fun cancelDuringSimultaneousDialAndAcceptDiscardsLateSuccess() {
+        val (_, radio) = reverseOffer(pendingSdp = true)
+        radio.callback.onStartSuccess(radio.settings)
+        pendingForward { requireNotNull(Link.cancelSwitch)() }
+        main.idleFor(Duration.ofSeconds(30))
+        assertEquals(1, radio.stops)
+        assertNull(getField<Any?>(service, "receiverMove"))
+        assertFalse(adapter.isDiscovering)
+        assertEquals(Transport.CODED, Link.transport)
+        assertFalse(tun.closed)
+    }
 
     private fun acceptReverse(pendingSdp: Boolean) {
         val (server, radio) = reverseOffer(pendingSdp)

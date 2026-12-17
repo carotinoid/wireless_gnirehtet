@@ -3,6 +3,15 @@ plugins {
     id 'org.jetbrains.kotlin.android' version '2.1.20'
 }
 
+// Hosted runners generate a different debug certificate on each run.
+// Give those APKs their own install slots without changing local packaging.
+def preview = providers.gradleProperty('wgniPreview').orNull
+def runId = providers.environmentVariable('GITHUB_RUN_ID').orNull
+if (runId != null) {
+    def attempt = providers.environmentVariable('GITHUB_RUN_ATTEMPT').getOrElse('1')
+    preview = "r${runId}a${attempt}"
+}
+
 android {
     namespace 'io.github.gys0821.wgni'
     compileSdk 35
@@ -17,6 +26,16 @@ android {
         targetSdk 35
         versionCode 14
         versionName '0.6.0'
+    }
+    if (preview != null) {
+        if (!(preview ==~ /[a-z][a-z0-9]{0,31}/)) {
+            throw new GradleException('Invalid WGNI preview identifier')
+        }
+        buildTypes.debug {
+            applicationIdSuffix ".preview.${preview}"
+            debuggable false
+        }
+        sourceSets.debug.res.srcDir 'src/preview/res'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

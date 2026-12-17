@@ -136,8 +136,7 @@ class CodedLinkTest {
             radio.unsupported = unsupported
             val callback = radio.gattCallback
             callback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
-            val option = if (rssi in -75..-1) PHY_OPTION_S2 else PHY_OPTION_S8
-            if (!unsupported) assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, option), radio.requested)
+            if (!unsupported) assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8), radio.requested)
             assertEquals(0, radio.mtu)
             block(gatt, radio)
             link.close()
@@ -150,61 +149,61 @@ class CodedLinkTest {
         }
     }
 
-    @Test fun confirmedCodedConnectionTunesBothDirectionsAndRestoresPriority() {
-        val events = mutableListOf<LogEvent>()
-        val hints = mutableListOf<Int>()
-        withGatt { gatt, radio ->
-            val cb = radio.gattCallback
-            cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
-            assertEquals(247, radio.mtu)
-            cb.onMtuChanged(gatt, 517, BluetoothGatt.GATT_SUCCESS)
-            assertEquals(517, current.stats.mtu)
-            val start = android.os.SystemClock.elapsedRealtime()
-            current.tune(start, TrafficSample())
-            assertEquals(0, radio.rssiReads)
-            current.activate(true, { hints.add(it) }, { events.add(it) })
-            current.tune(start, TrafficSample())
-            fun sample(seconds: Long, signal: Int) {
-                cb.onReadRemoteRssi(gatt, signal, 0)
-                loop.idleFor(Duration.ofSeconds(5))
-                current.tune(start + seconds * 1000, TrafficSample(received = seconds * 2_000))
+    @Test fun activeTrafficAndChangingOrMissingSignalNeverSelectShortRange() {
+        for (initial in listOf(-45, -75, -101, 127)) {
+            val hints = mutableListOf<Int>()
+            val events = mutableListOf<LogEvent>()
+            withGatt(initial) { gatt, radio ->
+                val cb = radio.gattCallback
+                cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+                waitForChannel()
+                assertEquals(0, radio.mtu)
+                current.tune(android.os.SystemClock.elapsedRealtime(), TrafficSample())
+                assertEquals(0, radio.rssiReads)
+                current.activate(true, { hints.add(it) }, { events.add(it) })
+                repeat(22) { i ->
+                    current.tune(android.os.SystemClock.elapsedRealtime(),
+                        TrafficSample(received = i * 10_000L, sent = i * 3_000L))
+                    when (i) {
+                        in 0..3 -> cb.onReadRemoteRssi(gatt, -95, 0)
+                        in 4..10 -> cb.onReadRemoteRssi(gatt, -45, 0)
+                        else -> cb.onReadRemoteRssi(gatt, 127, BluetoothGatt.GATT_FAILURE)
+                    }
+                    loop.idleFor(Duration.ofSeconds(5))
+                }
+                assertEquals(listOf(PHY_OPTION_S8), radio.options)
+                assertEquals(listOf(8), hints)
+                assertEquals(CodingReason.RANGE, current.stats.reason)
+                assertEquals(0, current.stats.changes)
+                assertNull(current.stats.rssi)
+                assertTrue(events.isEmpty())
+                assertTrue(radio.priorities.isEmpty())
+                assertTrue(channels.single().isConnected)
+                current.close()
+                assertTrue(radio.priorities.isEmpty())
+                channels.single().close()
             }
-            sample(5, -90)
-            assertEquals(true, current.stats.high)
-            sample(10, -88)
-            assertEquals(8, current.stats.coding)
-            assertEquals(false, current.stats.high)
-            assertEquals(PHY_OPTION_S8, radio.requested?.last())
-            for (seconds in 15L..30L step 5L) sample(seconds, -58)
-            assertEquals(PHY_OPTION_S2, radio.requested?.last())
-            assertEquals(listOf(2, 8, 2), hints)
-            assertEquals(2, current.stats.changes)
-            assertEquals(listOf(LogEvent.CODED_TUNING, LogEvent.CODED_TUNING), events)
-            assertEquals(listOf(1, 0, 1), radio.priorities)
-            current.close()
-            assertEquals(BluetoothGatt.CONNECTION_PRIORITY_BALANCED, radio.priorities.last())
-            cb.onReadRemoteRssi(gatt, -99, 0)
-            cb.onMtuChanged(gatt, 23, 0)
-            assertEquals(-58, current.stats.rssi)
-            assertEquals(517, current.stats.mtu)
+            channels.clear()
         }
         assertTrue(failures.isEmpty())
     }
 
-    @Test fun optionalMtuAndPhyRejectionsDoNotCloseAnExistingCodedChannel() {
+    @Test fun unsolicitedMtuAndOptionalPhyRejectionsDoNotCloseACodedChannel() {
         withGatt(-92) { gatt, radio ->
             val cb = radio.gattCallback
-            radio.reject = true
             cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
             assertEquals(8, current.stats.coding)
-            assertTrue(current.stats.failed)
+            assertEquals(0, radio.mtu)
             assertNull(current.stats.mtu)
+            cb.onMtuChanged(gatt, 517, BluetoothGatt.GATT_SUCCESS)
+            assertEquals(517, current.stats.mtu)
             val hints = mutableListOf<Int>()
             current.activate(false, { hints.add(it) }, {})
             current.tune(0, TrafficSample())
             assertEquals(1, radio.rssiReads)
             assertTrue(hints.isEmpty())
             cb.onPhyUpdate(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+            assertTrue(current.stats.failed)
             cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
             assertTrue(failures.isEmpty())
             cb.onPhyRead(gatt, PHY_LE_1M, PHY_LE_CODED, 0)
@@ -221,19 +220,17 @@ class CodedLinkTest {
         fail("No CoC callback")
     }
 
-    @Test fun unansweredMtuExchangeAndSignalReadsTimeOutWithoutAffectingData() {
+    @Test fun unansweredSignalReadsDoNotDelayOrStopTheChannel() {
         withGatt(-92) { gatt, radio ->
             radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
             waitForChannel()
             current.activate(false, { fail(); false }, {})
-            current.tune(0, TrafficSample())
-            assertEquals(0, radio.rssiReads)
-            repeat(2) {
+            repeat(3) {
+                current.tune(android.os.SystemClock.elapsedRealtime(), TrafficSample())
                 loop.idleFor(Duration.ofSeconds(5))
-                current.tune(5_000L * (it + 1), TrafficSample())
             }
             assertEquals(2, radio.rssiReads)
-            assertTrue(current.stats.failed)
+            assertFalse(current.stats.failed)
             assertTrue(channels.single().isConnected)
             channels.single().close()
         }
@@ -242,7 +239,7 @@ class CodedLinkTest {
 
     @Test fun unsupportedPreferenceStillRequiresCodedReadbackAndCanAdviseTheProvider() {
         withGatt(unsupported = true) { gatt, radio ->
-            assertEquals(listOf(PHY_OPTION_S2, PHY_OPTION_S8), radio.options)
+            assertEquals(listOf(PHY_OPTION_S8), radio.options)
             assertTrue(failures.isEmpty())
             assertTrue(channels.isEmpty())
             loop.idleFor(Duration.ofSeconds(2))
@@ -268,7 +265,7 @@ class CodedLinkTest {
         }
     }
 
-    @Test fun repeatedRssiFailuresBackOffButTrafficPriorityStillResponds() {
+    @Test fun repeatedRssiFailuresBackOffWithoutChangingConnectionPriority() {
         withGatt { gatt, radio ->
             val cb = radio.gattCallback
             cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
@@ -285,13 +282,13 @@ class CodedLinkTest {
             radio.skipRssi = false
             tick(5, 5000)
             assertEquals(2, radio.rssiReads)
-            assertEquals(true, current.stats.high)
+            assertTrue(radio.priorities.isEmpty())
             tick(5, 5000)
             assertEquals(3, radio.rssiReads)
             cb.onReadRemoteRssi(gatt, 127, BluetoothGatt.GATT_FAILURE)
             repeat(3) { tick(5, 5000) }
             assertEquals(3, radio.rssiReads)
-            assertEquals(false, current.stats.high)
+            assertTrue(radio.priorities.isEmpty())
             tick(5, 5000)
             cb.onReadRemoteRssi(gatt, -68, 0)
             tick(5, 5000)
@@ -300,6 +297,90 @@ class CodedLinkTest {
             channels.single().close()
         }
         assertTrue(failures.isEmpty())
+    }
+
+    @Test fun transientConnectFailureRetriesOnceWithoutRescanningAndIgnoresStaleGatt() {
+        withGatt(-100) { gatt, radio ->
+            val cb = radio.gattCallback
+            cb.onConnectionStateChange(gatt, 133, BluetoothProfile.STATE_DISCONNECTED)
+            assertTrue(radio.isClosed)
+            loop.idleFor(Duration.ofMillis(799))
+            assertSame(gatt, shadowOf(device).bluetoothGatts.last())
+            loop.idleFor(Duration.ofMillis(1))
+            val retry = shadowOf(device).bluetoothGatts.last()
+            assertNotSame(gatt, retry)
+            cb.onConnectionStateChange(retry, 0, BluetoothProfile.STATE_CONNECTED)
+            cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+            cb.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
+            assertTrue(channels.isEmpty())
+            assertEquals(listOf(PHY_OPTION_S8), (shadowOf(retry) as Radio).options)
+            cb.onPhyRead(retry, PHY_LE_CODED, PHY_LE_CODED, 0)
+            waitForChannel()
+            assertTrue(channels.single().isConnected)
+            assertTrue(failures.isEmpty())
+            cb.onConnectionStateChange(retry, 8, BluetoothProfile.STATE_DISCONNECTED)
+            assertEquals(listOf(Fault.BT_LOST), failures)
+            channels.single().close()
+        }
+    }
+
+    @Test fun cancellingDuringConnectBackoffDoesNotReopenGatt() {
+        withGatt { gatt, radio ->
+            radio.gattCallback.onConnectionStateChange(gatt, 62, BluetoothProfile.STATE_DISCONNECTED)
+            current.close()
+            loop.idleFor(Duration.ofSeconds(12))
+            assertEquals(1, shadowOf(device).bluetoothGatts.size)
+        }
+        assertTrue(channels.isEmpty())
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun repeatedConnectionFailureIsBounded() {
+        withGatt { gatt, radio ->
+            val cb = radio.gattCallback
+            cb.onConnectionStateChange(gatt, 133, BluetoothProfile.STATE_DISCONNECTED)
+            loop.idleFor(Duration.ofSeconds(1))
+            val retry = shadowOf(device).bluetoothGatts.last()
+            cb.onConnectionStateChange(retry, 133, BluetoothProfile.STATE_DISCONNECTED)
+            loop.idleFor(Duration.ofSeconds(15))
+            assertEquals(2, shadowOf(device).bluetoothGatts.size)
+        }
+        assertEquals(listOf(Fault.BT_CONNECT), failures)
+    }
+
+    @Test fun transientPhyReadFailureAndLostCallbackAllowOneMoreReadBeforeOpening() {
+        for (missing in listOf(false, true)) {
+            withGatt(-98) { gatt, radio ->
+                val cb = radio.gattCallback
+                loop.idleFor(Duration.ofSeconds(2))
+                assertEquals(1, radio.reads)
+                if (!missing) cb.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+                loop.idleFor(Duration.ofSeconds(3))
+                assertEquals(2, radio.reads)
+                assertTrue(channels.isEmpty())
+                repeat(2) { cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0) }
+                waitForChannel()
+                loop.idleFor(Duration.ofSeconds(10))
+                assertEquals(2, radio.reads)
+                channels.single().close()
+            }
+            channels.clear()
+        }
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun failedPhyReadsCannotBypassVerificationOrStartRepeatedChecks() {
+        withGatt { gatt, radio ->
+            repeat(2) {
+                loop.idleFor(Duration.ofSeconds(2))
+                radio.gattCallback.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+            }
+            loop.idleFor(Duration.ofSeconds(10))
+            assertEquals(2, radio.reads)
+            radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+            assertTrue(channels.isEmpty())
+        }
+        assertEquals(listOf(Fault.BT_PHY), failures)
     }
 
     @Test fun onlyOpensChannelAfterCodedReadbackAndRejectsLaterDowngrade() {

@@ -78,7 +78,7 @@ internal data class ErrorInfo(val type: Type, val errno: Errno?) {
 
 internal data class TransferRate(val sent: Long, val received: Long)
 
-internal enum class CodingReason { START, STRONG, WEAK, STALL, RECOVERY, PEER }
+internal enum class CodingReason { START, STRONG, WEAK, STALL, RECOVERY, PEER, RANGE }
 
 // Android accepts a local TX preference but does not report the actual S value.
 internal data class CodedStats(
