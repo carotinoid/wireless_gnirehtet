@@ -12,12 +12,25 @@
 
 ## B 앱의 오프라인 표시 확인
 
-1. 두 기기에 같은 새 APK를 설치합니다. 두 기기 모두 Wi-Fi를 켜고 **설정 → 블루투스 · 앱 연결 상태 → Wi-Fi Aware 제어 연결 자동 사용**을 선택합니다. 지원 기기에서는 기본으로 켜져 있습니다. Android 13 이상은 근처 기기 권한, Android 11·12는 정확한 위치 권한과 위치 기능이 필요합니다. B의 모바일 데이터와 Wi-Fi 공유기 연결은 계속 꺼 둡니다.
+1. 두 기기에 같은 새 APK를 설치합니다. 두 기기 모두 Wi-Fi를 켜고 **설정 → 블루투스 · 앱 연결 상태**에서 A는 **Wi-Fi Aware 제어 연결 허용**을 켜고 B는 **Wi-Fi Aware 제어 연결**을 선택합니다. 지원 기기에서는 기존에 끈 경우를 제외하고 이 방식이 기본값입니다. Android 13 이상은 근처 기기 권한, Android 11·12는 정확한 위치 권한과 위치 기능이 필요합니다. B의 모바일 데이터와 Wi-Fi 공유기 연결은 계속 꺼 둡니다.
 2. A의 VPN을 유지하고 B에서 **블루투스 클래식**으로 연결합니다. B의 **로그 → 진단**에서 WGNI VPN, Android 검증 여부와 **기존 Android API에서 연결로 표시**를 확인합니다. 기존 API에 연결이 없으면 보조 경로를 시도합니다. 두 기기가 가까이 있을 때 최대 25초 정도 기다렸다가 **앱 호환용 Wi-Fi Aware 제어 연결 사용 중**과 기존 API의 **예** 표시를 확인합니다.
 3. B에서 **인터넷 검사**를 승인하거나 새 HTTPS 페이지를 엽니다. YouTube와 Netflix를 각각 완전히 종료한 뒤 다시 열어 온라인 표시와 실제 재생을 따로 확인합니다. 선택한 전송 방식과 송수신량이 블루투스로 표시되는지 확인합니다. **장거리 블루투스 LE**로 전환해 같은 시험을 반복합니다.
 4. B의 Wi-Fi를 끕니다. 제어 연결이 사라져도 블루투스 전송과 VPN은 유지되어야 합니다. 인터넷 검사는 성공하지만 기존 API 결과가 **아니요**라면 일부 앱에서 오프라인으로 표시될 수 있습니다. 두 기기에서 Wi-Fi를 다시 켜고 연결을 새로 시작해 비교합니다. Wi-Fi Aware로 전환하다 취소할 때도 블루투스 연결을 확인합니다.
 
 제어 연결은 두 기기 사이의 인증과 응답 확인에만 사용합니다. 앱 트래픽은 선택한 블루투스 방식으로 전달됩니다. Wi-Fi Aware 미지원, 권한 부족, 거리 또는 VPN의 로컬 통신 제한으로 제어 연결이 실패할 수 있습니다. 앱별 네트워크 정책이나 전송 속도에 따른 재생 문제는 별도로 확인해야 합니다.
+
+## Shizuku 설치와 확인
+
+이 실험 기능은 B에만 임시 테스트 네트워크를 만듭니다. B가 블루투스 인터넷을 사용 중인데도 일부 앱이 오프라인으로 표시될 때 시험합니다. A에는 Shizuku가 필요 없습니다. 기존 0.5.0 Termux 릴레이를 그대로 사용합니다.
+
+1. 두 기기에서 연결과 공유를 종료하고 같은 테스트 APK를 설치합니다. B에 [공식 Shizuku](https://shizuku.rikka.app/download/)를 설치합니다. Shizuku API 13 이상이 필요합니다.
+2. B를 신뢰하는 Wi-Fi에 연결하고 **휴대전화 정보 → 빌드 번호**를 7회 눌러 개발자 옵션을 활성화합니다. **개발자 옵션 → 무선 디버깅**을 켭니다. 메뉴 경로는 기기에 따라 다릅니다.
+3. Shizuku에서 알림을 허용하고 **페어링**을 누릅니다. 무선 디버깅 설정에서 **페어링 코드로 기기 페어링**을 선택하고 표시된 코드를 Shizuku 알림에 입력합니다. Shizuku로 돌아와 **시작**을 누르고 실행 중인지 확인합니다. [공식 시작 안내](https://shizuku.rikka.app/guide/setup/)에서 PC를 이용한 USB 디버깅 방법도 볼 수 있습니다. ADB로 시작하면 재부팅 후 다시 시작해야 합니다.
+4. B의 WGNI에서 **설정 → 블루투스 · 앱 연결 상태 → B · 수신 기기 → Shizuku (실험 기능)**을 선택합니다. **Shizuku 권한 요청**을 누르고 허용한 다음 **Shizuku 권한 허용됨**을 확인합니다. 셸 권한을 위임하므로 신뢰할 수 있는 빌드에만 허용하세요.
+5. B의 모바일 데이터와 다른 VPN을 끄고 Wi-Fi 공유기 연결을 해제합니다. Shizuku가 계속 실행 중인지 확인합니다. 기존 Android API에서 이미 연결로 표시되면 WGNI가 가상 네트워크 생성을 건너뜁니다. 이 옵션은 앱 호환용 Wi-Fi Aware 연결을 요청하지 않습니다. 자동 대기 및 전환 시 보조 탐색은 기존대로 동작합니다.
+6. A에서 **자동 · B가 선택**으로 공유합니다. B에서 **블루투스 클래식**으로 연결하고 VPN을 허용합니다. **로그 → 진단**에서 **Shizuku 가상 네트워크 사용 중**, **기존 Android API에서 연결로 표시 · 예**, **인터넷 검사** 결과를 각각 확인합니다. YouTube와 Netflix를 다시 열어 재생을 확인하고 **장거리 블루투스 LE**로 전환해 반복합니다. **로그 → 기록**에서 각 방식의 상태와 실패 사유를 확인합니다.
+7. 가상망 시작에 실패하면 Shizuku 실행 여부, 권한과 기기의 데이터 절약 모드 및 WGNI의 백그라운드 데이터 제한을 확인합니다. 기기에서 테스트 네트워크 생성을 제한할 수 있습니다. Shizuku를 중지해도 블루투스와 VPN은 계속 동작해야 합니다. 가상망 자체의 패킷 왕복 성공은 Android 인터넷 검증이나 앱별 온라인 인식을 보장하지 않습니다.
+8. 속도 비교는 A의 인터넷 경로, VPN, 거리와 블루투스 방식을 고정한 채 B에서 **사용 안 함**, **Wi-Fi Aware 제어 연결**, **Shizuku (실험 기능)**을 연결 전마다 바꿔 진행합니다. 실제 사용 중인 제어 방식을 확인하고 같은 사이트에서 각 3회 이상 측정해 중앙값을 비교합니다. 실험 후 기존 설정으로 돌아가려면 연결을 종료한 뒤 원하는 방식을 선택하고 Shizuku의 승인 앱 목록에서 WGNI 권한을 해제합니다.
 
 ## B에서 통신 방식 선택과 전환
 
@@ -102,4 +115,5 @@
 7. Cancel a switch during discovery and authentication. Verify that the original VPN, DNS and timer survive. Repeat after losing the original link and check that recovery resumes on the original method. Review Classic visibility, SDP counts and helper outcomes on both devices.
 8. [Compare Long Range downloads and uploads](aware-test.md#11-compare-le-long-range-downloads-and-uploads) with A offering only Long Range and again with Auto. Change the distance and compare signal strength, traffic and S=2 or S=8 requests. Android cannot report the actual coding scheme.
 9. During a TCP upload, check the ACK savings on A. A value of zero is normal when ACKs arrive individually. Open a small HTTPS page during a large transfer, cancel a method change and then complete a second change. Compare first-response times and verify file contents in separate uninterrupted runs.
-10. With A’s VPN on, try both Bluetooth methods with **Automatic Wi-Fi Aware control link** enabled on both devices. Check the control link, legacy Android connection status and HTTPS access separately on B. Reopen affected apps and compare playback. Disable Wi-Fi on B and verify that the Bluetooth tunnel and HTTPS access survive. Repeat with the option off.
+10. With A’s VPN on, try both Bluetooth methods with **Allow Wi-Fi Aware control links** enabled on A and **Wi-Fi Aware control link** selected on B. Check the control link, legacy Android connection status and HTTPS access separately on B. Reopen affected apps and compare playback. Disable Wi-Fi on B and verify that the Bluetooth tunnel and HTTPS access survive. Repeat with the option off.
+11. Start Shizuku on B, choose **Shizuku (experimental)** and grant WGNI permission. Disconnect B from other internet connections. Check the virtual network, legacy connectivity, HTTPS and app playback separately for both Bluetooth methods. Stop Shizuku and verify that the VPN and Bluetooth stream survive. Check the reason in history. Compare throughput with each option under the same conditions.

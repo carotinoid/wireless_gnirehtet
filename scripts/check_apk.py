@@ -1,10 +1,12 @@
-"""Check packaged DEX files for Wi-Fi Aware, unbonded Bluetooth and WGB2."""
+"""Check packaged transport components and the optional Shizuku helper."""
 
 from pathlib import Path
 import sys
 import zipfile
 
 with zipfile.ZipFile(Path(sys.argv[1])) as apk:
+    if "assets/licenses/Shizuku-API.txt" not in apk.namelist():
+        sys.exit("Missing Shizuku API license")
     code = b"".join(apk.read(name) for name in apk.namelist() if name.endswith(".dex"))
     for symbol in (
         b"startLocalOnlyHotspot",
@@ -54,11 +56,15 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"WGCOD1",
         b"WGAWR1",
         b"BluetoothCompanion;",
+        b"ShizukuClient;",
+        b"TestLinkService;",
+        b"TestNetworkRequest;",
+        b"VirtualProbe;",
         b"setUnderlyingNetworks",
     ):
         if symbol not in code:
             sys.exit(f"Missing transport component · {symbol!r}")
 print(
-    "Aware, Bluetooth discovery, RFCOMM, adaptive LE CoC, WGB2 and Aware control symbols present. "
+    "Aware, Bluetooth discovery, RFCOMM, adaptive LE CoC, WGB2, Aware and Shizuku controls present. "
     "No known hotspot, Wi-Fi Direct, tethering or explicit bonding entry points."
 )

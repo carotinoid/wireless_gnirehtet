@@ -28,7 +28,7 @@ internal class BluetoothCompanion(
     private val protect: (Socket) -> Boolean,
     private val ready: (Network) -> Unit,
     private val lost: () -> Unit
-) : Closeable {
+) : ControlLink {
     private companion object {
         const val PORT = 31419
         const val PERIOD_MS = 20_000L
@@ -44,7 +44,7 @@ internal class BluetoothCompanion(
     private val pulse = Runnable { runIo { checkPeer() } }
     private lateinit var channel: Heartbeat
 
-    fun start() {
+    override fun start() {
         if (closed || aware != null) return
         main.postDelayed(timeout, 25_000)
         try {

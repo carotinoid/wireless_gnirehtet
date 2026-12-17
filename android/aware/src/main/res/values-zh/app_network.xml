@@ -1,9 +1,24 @@
 <resources>
     <string name="log_app_network">B 的应用联网状态</string>
+    <string name="app_network_disabled">应用兼容功能已关闭</string>
     <string name="app_network_off">未使用 Wi-Fi Aware 控制连接</string>
     <string name="app_network_starting">正在建立 Wi-Fi Aware 控制连接</string>
     <string name="app_network_active">已建立 Wi-Fi Aware 控制连接</string>
     <string name="app_network_unavailable">Wi-Fi Aware 控制连接不可用</string>
+    <string name="app_virtual_off">未使用 Shizuku 虚拟网络</string>
+    <string name="app_virtual_starting">正在启动 Shizuku 虚拟网络</string>
+    <string name="app_virtual_active">正在使用 Shizuku 虚拟网络</string>
+    <string name="app_virtual_unavailable">Shizuku 虚拟网络不可用</string>
+    <string name="app_virtual_missing">请确认 Shizuku 已安装并正在运行。</string>
+    <string name="app_virtual_incompatible">兼容性检查失败。请确认 Shizuku 支持 API 13 或更高版本。</string>
+    <string name="app_virtual_denied">请授予 WGNI 使用 Shizuku 的权限。</string>
+    <string name="app_virtual_setup">无法创建虚拟网络。</string>
+    <string name="app_virtual_timeout">等待虚拟网络响应超时。</string>
+    <string name="app_virtual_probe">B 上的本地虚拟网络检查失败。</string>
+    <string name="app_virtual_route">无法将虚拟网络设为 VPN 的底层网络。</string>
+    <string name="app_virtual_lost">虚拟网络连接已断开。</string>
+    <string name="hint_app_virtual_active">互联网流量仍通过蓝牙传输。网络可能无法通过 Android 验证，部分应用仍可能显示离线。</string>
+    <string name="hint_app_virtual_failed">即使虚拟网络不可用，互联网流量仍通过蓝牙传输。</string>
     <string name="app_network_yes">是</string>
     <string name="app_network_no">否</string>
     <string name="app_network_unknown">未知</string>

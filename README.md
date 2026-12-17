@@ -15,7 +15,7 @@ flowchart LR
 
 ## Requirements
 
-Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). You can use WGNI without root access, wireless debugging or a separate Gnirehtet APK.
+Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). Standard sharing requires no root access, wireless debugging or separate Gnirehtet APK. The optional Shizuku experiment on B requires a running Shizuku service.
 
 | Device | What to install | What it does |
 | --- | --- | --- |
@@ -79,11 +79,13 @@ Classic can use ordinary Bluetooth LE advertisements to help the phones find eac
 
 ### Apps on B report being offline over Bluetooth
 
-Keep Wi-Fi enabled on both devices and allow the Wi-Fi Aware permissions in the table above. B can stay disconnected from Wi-Fi access points. **Settings → Bluetooth · App connectivity → Automatic Wi-Fi Aware control link** is on by default on supported devices. Change it before starting a session. Both devices need the updated APK.
+On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support these options. WGNI starts a control network only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
 
-When an older Android connection check reports no connection, B can use a small, authenticated Wi-Fi Aware link to check that A is reachable. Android can then report this real link to apps. Internet packets still cross the Bluetooth method you selected. Without Aware support, permission or range, Bluetooth continues on its own.
+* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A. This is the default on supported devices unless previously disabled.
+* **Shizuku (experimental)** creates a temporary test network on B only. [Install and start Shizuku](https://shizuku.rikka.app/guide/setup/) with API 13 or later on B, then tap **Request Shizuku permission** in WGNI. Grant this powerful shell permission only to trusted builds. No Aware control link is requested. Restart Shizuku after reboot if using ADB.
+* **Off** skips both controls. To revoke Shizuku access, remove WGNI in Shizuku’s authorized apps.
 
-Check **Log → Diagnostics** on B. Compare WGNI VPN status and the legacy Android connection result with **Check internet**. Reopen the affected app after the control link connects. Apps that require a particular network type, disallow VPNs or need more bandwidth may still fail. See [how the link works](docs/how-it-works.md#app-connectivity-on-b).
+Check **Log → Diagnostics** on B. Compare control status, the legacy Android connection result and **Check internet**. Reopen the affected app after the control connects. Android validation, app playback and speed depend on the device and the app. See [how the controls work](docs/how-it-works.md#app-connectivity-on-b) and [device tests](docs/bluetooth-test.md#shizuku-설치와-확인).
 
 ### Switch while connected
 

@@ -97,12 +97,78 @@ class AppConnectivityTest {
         for (state in CompanionState.entries) {
             val snapshot = active.copy(apps = AppConnectivity(state, true, true, null, false))
             assertEquals(snapshot, Snapshot.read(JSONObject(snapshot.json().toString())))
+            val old = snapshot.json()
+            old.getJSONObject("apps").remove("mode")
+            assertEquals(snapshot, Snapshot.read(old))
         }
         val raw = active.json().put("apps", JSONObject().put("state", "private name")
+            .put("mode", "private name").put("issue", "private name")
             .put("vpn", "true").put("legacyConnected", 0).put("network", "private name"))
         val safe = Snapshot.read(raw)
         assertEquals(AppConnectivity(), safe.apps)
         assertFalse(safe.json().toString().contains("private name"))
+    }
+
+    @Test fun virtualNetworkIssuesSurviveFailedAndroidReadsAndRemainAdvisoryInHistory() {
+        networks.denyCaps = true
+        networks.denyLegacy = true
+        val history = ConnectionLog(app)
+        for (issue in VirtualIssue.entries) {
+            val sample = AppConnectivity.read(cm, CompanionState.UNAVAILABLE, AppNetworkMode.SHIZUKU, issue)
+            assertEquals(AppConnectivity(CompanionState.UNAVAILABLE, mode = AppNetworkMode.SHIZUKU, issue = issue), sample)
+            history.record(false, true, LogEvent.APP_NETWORK, snapshot = active.copy(apps = sample))
+        }
+        val entries = ConnectionLog(app).entries().asReversed()
+        assertEquals(VirtualIssue.entries, entries.map { it.snapshot?.apps?.issue })
+        for (language in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(language))
+            })
+            val text = LogText(context)
+            val title = context.getString(R.string.app_virtual_unavailable)
+            val hint = context.getString(R.string.hint_app_virtual_failed)
+            val export = text.export(entries)
+            val reasons = mutableSetOf<String>()
+            for (entry in entries) {
+                val s = requireNotNull(entry.snapshot)
+                assertEquals(AppNetworkMode.SHIZUKU, s.apps?.mode)
+                assertEquals(title, text.title(entry))
+                assertFalse(text.isIssue(entry))
+                val reason = requireNotNull(text.reason(entry))
+                assertTrue(reasons.add(reason))
+                assertEquals(1, text.details(entry).lines().count { it == reason })
+                val live = text.readings(s, false, live = true)
+                val host = text.readings(s, true)
+                val aware = text.readings(s.copy(transport = Transport.AWARE), false)
+                for (line in listOf(title, reason, hint)) {
+                    assertTrue(live.contains(line))
+                    assertTrue(export.contains(line))
+                    assertFalse(host.contains(line))
+                    assertFalse(aware.contains(line))
+                }
+            }
+        }
+    }
+
+    @Test fun disabledAndIdleModesDifferAndVirtualActivationDoesNotClaimValidation() {
+        val text = LogText(app)
+        fun status(mode: AppNetworkMode, state: CompanionState = CompanionState.OFF): String {
+            val apps = AppConnectivity(state, vpn = true, validated = false, mode = mode)
+            val snapshot = active.copy(transport = Transport.CLASSIC, apps = apps)
+            assertEquals(snapshot, Snapshot.read(snapshot.json()))
+            return text.readings(snapshot, false, live = true)
+        }
+        assertTrue(status(AppNetworkMode.OFF).contains(app.getString(R.string.app_network_disabled)))
+        assertTrue(status(AppNetworkMode.AWARE).contains(app.getString(R.string.app_network_off)))
+        assertTrue(status(AppNetworkMode.SHIZUKU).contains(app.getString(R.string.app_virtual_off)))
+        val starting = status(AppNetworkMode.SHIZUKU, CompanionState.STARTING)
+        assertTrue(starting.contains(app.getString(R.string.app_virtual_starting)))
+        val ready = status(AppNetworkMode.SHIZUKU, CompanionState.ACTIVE)
+        assertTrue(ready.contains(app.getString(R.string.app_virtual_active)))
+        assertTrue(ready.contains(app.getString(R.string.hint_app_virtual_active)))
+        assertFalse(ready.contains(app.getString(R.string.hint_app_network_active)))
+        assertTrue(ready.contains(app.getString(R.string.diag_app_caps,
+            app.getString(R.string.app_network_unknown), app.getString(R.string.app_network_no))))
     }
 
     @Test fun localizedControlLinkAndSuccessfulProbeExplainOfflineWithoutClaimingAnAppIsOnline() {

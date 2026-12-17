@@ -6,7 +6,10 @@ plugins {
 android {
     namespace 'io.github.gys0821.wgni'
     compileSdk 35
-    buildFeatures { buildConfig true }
+    buildFeatures {
+        buildConfig true
+        aidl true
+    }
     bundle { language { enableSplit = false } }
     defaultConfig {
         applicationId 'io.github.gys0821.wgni'
@@ -24,6 +27,8 @@ android {
     }
 }
 dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.14.1'
 }

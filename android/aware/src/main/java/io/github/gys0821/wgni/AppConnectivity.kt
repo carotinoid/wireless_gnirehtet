@@ -13,11 +13,14 @@ internal data class AppConnectivity(
     val vpn: Boolean? = null,
     val internet: Boolean? = null,
     val validated: Boolean? = null,
-    val legacyConnected: Boolean? = null
+    val legacyConnected: Boolean? = null,
+    val mode: AppNetworkMode = AppNetworkMode.AWARE,
+    val issue: VirtualIssue? = null
 ) {
     fun json(): JSONObject = JSONObject()
         .put("state", state.name).put("vpn", vpn).put("internet", internet)
         .put("validated", validated).put("legacyConnected", legacyConnected)
+        .put("mode", mode.name).put("issue", issue?.name)
 
     companion object {
         // This legacy call reports an underlying network even when the modern
@@ -29,8 +32,9 @@ internal data class AppConnectivity(
             null
         }
 
-        fun read(cm: ConnectivityManager, state: CompanionState): AppConnectivity {
-            val sample = AppConnectivity(state, legacyConnected = legacyConnected(cm))
+        fun read(cm: ConnectivityManager, state: CompanionState,
+                 mode: AppNetworkMode = AppNetworkMode.AWARE, issue: VirtualIssue? = null): AppConnectivity {
+            val sample = AppConnectivity(state, legacyConnected = legacyConnected(cm), mode = mode, issue = issue)
             return try {
                 val network = cm.activeNetwork ?: return sample.copy(vpn = false)
                 val caps = cm.getNetworkCapabilities(network) ?: return sample
@@ -49,7 +53,10 @@ internal data class AppConnectivity(
                 vpn = opt("vpn") as? Boolean,
                 internet = opt("internet") as? Boolean,
                 validated = opt("validated") as? Boolean,
-                legacyConnected = opt("legacyConnected") as? Boolean
+                legacyConnected = opt("legacyConnected") as? Boolean,
+                // Earlier versions supported only the Wi-Fi Aware control link.
+                mode = AppNetworkMode.entries.firstOrNull { it.name == optString("mode") } ?: AppNetworkMode.AWARE,
+                issue = VirtualIssue.entries.firstOrNull { it.name == optString("issue") }
             )
         }
     }

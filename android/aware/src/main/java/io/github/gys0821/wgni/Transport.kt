@@ -39,10 +39,26 @@ internal fun Context.companionEnabled() =
     packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) &&
         getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean("bt_app_network", true)
 
+internal enum class AppNetworkMode { OFF, AWARE, SHIZUKU }
+internal enum class VirtualIssue { MISSING, INCOMPATIBLE, DENIED, SETUP, TIMEOUT, PROBE, ROUTE, LOST }
+
+// Before the selector existed both roles shared one checkbox. Preserve that
+// choice until the user selects a receiver mode. Never opt into shell access.
+internal fun Context.appNetworkMode(): AppNetworkMode {
+    val value = getSharedPreferences("choices", Context.MODE_PRIVATE).getString("bt_receiver_network", null)
+    if (value == null) return if (companionEnabled()) AppNetworkMode.AWARE else AppNetworkMode.OFF
+    val mode = AppNetworkMode.entries.firstOrNull { it.name == value } ?: return AppNetworkMode.OFF
+    if (mode == AppNetworkMode.AWARE && !packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE)) {
+        return AppNetworkMode.OFF
+    }
+    return mode
+}
+
 // Extra permissions are requested only at explicit setup. Neither optional
 // discovery nor the app compatibility link is required for a Bluetooth session.
 internal fun Context.companionAvailable(host: Boolean, requireGrants: Boolean = true): Boolean = try {
-    companionEnabled() && (!requireGrants || hasTransportPermissions(Transport.AWARE, host)) &&
+    (if (host) companionEnabled() else appNetworkMode() == AppNetworkMode.AWARE) &&
+        (!requireGrants || hasTransportPermissions(Transport.AWARE, host)) &&
         awareLocationEnabled() && awareError() == null
 } catch (_: RuntimeException) {
     false

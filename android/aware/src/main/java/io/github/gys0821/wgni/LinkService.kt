@@ -80,8 +80,11 @@ class LinkService : VpnService() {
     private var link: Closeable? = null
     private val enhanced get() = if (auto) autoEnhanced else direct != null || bluetooth || (link as? AwareLink)?.enhanced == true
     private var transfer: Transfer? = null
-    private var controlLink: BluetoothCompanion? = null
+    private var controlLink: ControlLink? = null
     private var controlState = CompanionState.OFF
+    private var virtualIssue: VirtualIssue? = null
+    internal var virtualFactory: (ready: (Network) -> Unit, failed: (VirtualIssue) -> Unit) -> ControlLink =
+        { ready, failed -> VirtualControl(this, main, { protect(it) }, ready, failed) }
     private var retriedControl = false
     // Android applies setUnderlyingNetworks asynchronously. Sample the legacy
     // result after the update, provided this is still the same live transfer.
@@ -146,7 +149,8 @@ class LinkService : VpnService() {
             replyTimeouts = replyTimeouts, error = ErrorInfo.from(error) ?: timer?.failureInfo,
             classic = classicStats(), classicVisible = if (host) Link.classicVisible else null,
             coded = transfer?.codedStats,
-            apps = if (!host && active) AppConnectivity.read(cm, controlState) else null,
+            apps = if (!host && active) AppConnectivity.read(cm, controlState,
+                if (bluetooth) appNetworkMode() else AppNetworkMode.OFF, virtualIssue) else null,
             switchTarget = requested ?: pendingSwitch ?: switching?.to,
             assisting = assistance?.methods.orEmpty() +
                 (if (active && requested != null) setOf(transport) else emptySet()),
@@ -1495,10 +1499,15 @@ class LinkService : VpnService() {
 
     // Bluetooth sockets have no Android Network. Apps that ask for the VPN's
     // first underlying NetworkInfo can therefore see "offline" with a working
-    // tunnel. Advertise only an authenticated, live control path to this peer.
+    // tunnel. Both optional controls are independent of the packet stream.
     private fun scheduleControlLink(delayMs: Long = 1_500) {
-        if (host || !bluetooth || transfer?.companionCode == null || requested != null ||
+        if (host || !bluetooth || transfer == null || requested != null ||
             controlLink != null || !running || stopping || !active) return
+        when (appNetworkMode()) {
+            AppNetworkMode.OFF -> return
+            AppNetworkMode.AWARE -> if (transfer?.companionCode == null) return
+            AppNetworkMode.SHIZUKU -> Unit // B only, works with previous Bluetooth providers too.
+        }
         main.removeCallbacks(checkAppNetwork)
         // Allow Android to apply a new VPN/route and release any previous NDP.
         main.postDelayed(checkAppNetwork, delayMs)
@@ -1519,20 +1528,22 @@ class LinkService : VpnService() {
 
     private fun startControlLink() {
         val task = transfer ?: return
-        val key = task.companionCode ?: return
         if (!running || stopping || !bluetooth || !active || requested != null) return
-        if (!companionAvailable(host)) return
+        val virtual = !host && appNetworkMode() == AppNetworkMode.SHIZUKU
+        val key = task.companionCode
+        if (!virtual && (key == null || !companionAvailable(host))) return
         // B requests this only after admission. A new request after a cancelled
         // handover may reach A before Android reports the old path lost.
         if (host) stopControlLink(clearUnderlying = false)
-        else if (controlLink != null || !task.requestCompanion()) return
-        lateinit var channel: BluetoothCompanion
+        else if (controlLink != null || (!virtual && !task.requestCompanion())) return
+        lateinit var channel: ControlLink
         fun live() = controlLink === channel && transfer === task && active && !stopping
-        fun lost() {
+        fun lost(issue: VirtualIssue? = null) {
             if (!live()) return
             val established = controlState == CompanionState.ACTIVE
             stopControlLink(clearUnderlying = true)
             controlState = CompanionState.UNAVAILABLE
+            if (virtual) virtualIssue = issue
             if (!host) {
                 main.postDelayed(reportControl, 750)
                 if (established && !retriedControl) {
@@ -1541,14 +1552,16 @@ class LinkService : VpnService() {
                 }
             }
         }
-        channel = BluetoothCompanion(this, main, host, key, { protect(it) }, ready = { network ->
-            if (live()) {
-                if (host || runCatching { setUnderlyingNetworks(arrayOf(network)) }.getOrDefault(false)) {
-                    controlState = CompanionState.ACTIVE
-                    if (!host) main.postDelayed(reportControl, 750)
-                } else lost()
-            }
-        }, lost = ::lost)
+        fun ready(network: Network) {
+            if (!live() || controlState != CompanionState.STARTING) return
+            if (host || runCatching { setUnderlyingNetworks(arrayOf(network)) }.getOrDefault(false)) {
+                controlState = CompanionState.ACTIVE
+                if (!host) main.postDelayed(reportControl, 750)
+            } else lost(VirtualIssue.ROUTE)
+        }
+        virtualIssue = null
+        channel = if (virtual) virtualFactory(::ready, ::lost)
+            else BluetoothCompanion(this, main, host, requireNotNull(key), { protect(it) }, ::ready, { lost() })
         controlState = CompanionState.STARTING
         controlLink = channel
         channel.start()
@@ -1565,6 +1578,7 @@ class LinkService : VpnService() {
             runCatching { setUnderlyingNetworks(null) }
         }
         controlState = CompanionState.OFF
+        virtualIssue = null
         previous?.close()
     }
 
