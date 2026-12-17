@@ -40,7 +40,6 @@ internal class ClassicLink(
     private var knownOnly = false
     private var fallbackScan = false
     private var firstWindow = true
-    private var reverseWindow = false
     private var nextReverse = 0L
     private var connector = newConnector()
 
@@ -114,10 +113,9 @@ internal class ClassicLink(
             "advertising" -> {
                 signals = signals.copy(bleAdvertising = true)
                 if (!host && reverseListener != null && outgoing == null) {
-                    // Do not simultaneously dial each other. B keeps just
-                    // the reverse socket open while A searches for it.
-                    stopSearch()
-                    reverseWindow = true
+                    // Keep listening for exact SDP replies from the forward search.
+                    // dial() closes this listener before opening a forward socket.
+                    inquiry?.pauseForReverse()
                     main.postDelayed(endReverse, REVERSE_MS)
                 }
             }
@@ -177,13 +175,13 @@ internal class ClassicLink(
         reverseListener?.close()
         reverseListener = null
         helper?.stopReverse()
-        if (!closed && provider == null && outgoing == null && (reverseWindow || inquiry == null)) {
-            reverseWindow = false
-            main.removeCallbacks(endReverse)
-            main.removeCallbacks(offerReverse)
-            search()
-            main.postDelayed(offerReverse, FORWARD_MS)
-        }
+        main.removeCallbacks(endReverse)
+        if (closed || provider != null || outgoing != null) return
+        val engine = inquiry
+        if (engine != null && !engine.pausedForReverse) return
+        main.removeCallbacks(offerReverse)
+        if (engine == null) search() else engine.resumeAfterReverse()
+        if (!closed) main.postDelayed(offerReverse, FORWARD_MS)
     }
 
     private val endReverse = Runnable {

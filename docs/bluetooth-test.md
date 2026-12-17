@@ -66,6 +66,8 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 4. **자동 · B가 선택**에서도 새 코드로 Wi-Fi Aware에 먼저 연결한 뒤 위 시험을 반복합니다. 역방향 대기 중 **전환 취소**를 누르는 경우도 확인합니다.
 5. 연결이 안 되면 **진단** 또는 **로그**에서 양쪽의 검색 요청·시작·종료, Android 감지 알림 수, 후보 수, SDP 조회, BLE 광고 감지, 역방향 검색 수를 비교합니다. B의 후보와 SDP가 0회여도 역방향 연결이나 저장한 기기 직접 연결이 성공할 수 있습니다.
 
+역방향 대기 중에 B가 이미 조회한 기기에서 현재 서비스 UUID와 정확히 일치하는 SDP 응답이 오면 B는 역방향 광고와 수신 소켓을 닫고 정방향으로 연결합니다. 이때도 인증 후에만 전환이 완료되는지 확인합니다.
+
 ## 보조 검색과 전환 취소
 
 1. 양쪽에서 지원하는 무선 기능과 앱 권한을 모두 켭니다. Wi-Fi Aware로 연결한 뒤 B에서 블루투스 클래식으로 전환합니다. **진단**에서 선택한 방식과 보조 검색 방식을 확인합니다. 기존 연결로 A에 대기 강화를 요청하고, 다른 사용 가능한 방식으로도 같은 세션의 A를 찾습니다. 보조 검색이 성공해도 데이터는 선택한 방식으로만 전환됩니다.
@@ -96,11 +98,11 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 
 ## 블루투스 두 방식의 전송 효율과 응답성 비교
 
-클래식에서는 양쪽 기기가 RFCOMM으로 패킷을 보내는 동안 다음 패킷을 최대 65,535바이트까지 대기시킬 수 있습니다. 전송을 새로 시작할 때 최대 1.5ms 동안 패킷을 모아 순서대로 최대 3,942바이트씩 묶습니다. 더 큰 패킷은 단독으로 보냅니다. A의 TCP ACK 묶음에는 이 대기 시간을 적용하지 않습니다.
+클래식에서는 양쪽 기기가 RFCOMM으로 패킷을 보내는 동안 다음 패킷을 최대 65,535바이트까지 대기시킬 수 있습니다. 전송을 새로 시작할 때 최대 1.5ms 동안 패킷을 모아 순서대로 최대 3,942바이트씩 묶습니다. 더 큰 패킷은 단독으로 보냅니다. A에서 순수 TCP ACK가 도착하면 대기를 즉시 끝내고, 이미 대기 중인 일반 패킷과 ACK를 순서대로 한 레코드에 담을 수 있습니다. 한 레코드에서 연속된 순수 ACK는 최대 8개까지 묶습니다.
 
 1. 같은 위치에서 같은 서버와 파일을 사용해 클래식과 장거리 LE를 각각 시험합니다. 이전 빌드와 비교할 때는 양쪽 APK를 함께 바꾸고, 방식마다 다운로드와 업로드를 각각 3회 이상 측정합니다. 전송 시간의 중앙값, 파일 해시, 연결이 끊긴 횟수를 기록합니다.
-2. B에서 TCP로 파일을 올리는 동안 A의 **진단**에서 **TCP ACK 묶음 전송**으로 절약한 바이트 수를 확인합니다. 연결이 끝나면 **로그**의 해당 연결 상세 정보에서도 확인할 수 있습니다. A가 이미 받은 확인 패킷 여러 개를 묶었을 때만 값이 증가합니다. 클래식에서 일반 IPv4 패킷을 묶어 보낸 절약량은 이 값에 포함되지 않습니다. 장거리 LE에서는 새로 읽은 데이터의 첫 패킷이 ACK인 경우 이를 먼저 따로 보냅니다. 0바이트도 정상이며 이전 빌드의 기록에는 이 항목이 없습니다.
-3. 큰 파일을 전송하면서 B에서 작은 HTTPS 페이지를 열어 첫 응답 시간과 DNS 지연을 비교합니다. 이어서 **통신 방식 전환**을 누르고 변경이 끝나기 전에 취소해 기존 연결을 확인합니다. 다시 전환한 뒤에도 VPN과 타이머가 유지되고 새 요청이 성공하는지 봅니다.
+2. B에서 TCP로 파일을 올리는 동안 A의 **진단**에서 **TCP ACK 묶음 전송**으로 절약한 바이트 수를 확인합니다. 연결이 끝나면 **로그**의 해당 연결 상세 정보에서도 확인할 수 있습니다. A가 이미 받은 확인 패킷 여러 개를 묶었을 때만 값이 증가합니다. 클래식에서는 같은 레코드 안에서 순수 ACK가 연속으로 나올 때 두 번째부터 각각 18바이트를 집계합니다. ACK와 일반 패킷을 섞어 보내면서 절약한 바이트는 이 값에 포함되지 않습니다. 장거리 LE에서는 새로 읽은 데이터의 첫 패킷이 ACK인 경우 이를 먼저 따로 보냅니다. 0바이트도 정상이며 이전 빌드의 기록에는 이 항목이 없습니다.
+3. B에서 큰 파일을 업로드하면서 작은 HTTPS 페이지를 여러 번 열어 첫 응답 시간과 DNS 지연을 비교합니다. 양방향 전송 중에도 업로드한 파일의 해시가 원본과 같은지 확인합니다. 이어서 **통신 방식 전환**을 누르고 변경이 끝나기 전에 취소해 기존 연결을 확인합니다. 다시 전환한 뒤에도 VPN과 타이머가 유지되고 새 요청이 성공하는지 봅니다.
 4. 클래식과 장거리 LE 사이의 전환을 짧은 간격으로 반복합니다. Android의 스캔 제한이 걸리면 B는 제한이 풀릴 때 BLE 보조 검색을 다시 시도합니다. 대기 중 연결이나 취소가 완료되면 예약된 검색이 시작되지 않아야 합니다.
 
 절약량은 블루투스 암호화에 쓰는 길이 정보와 인증 태그의 감소분입니다. 모든 TCP 확인 패킷은 순서대로 전달됩니다. 앱의 송수신량은 기존과 같이 IP 패킷 전체를 집계합니다.
@@ -135,7 +137,7 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 6. With Auto on A, disable only the active radio. Keep A’s internet connection available, using mobile data if you turn off Wi-Fi. During the 90-second recovery period, use B to select a working alternate. Repeat while disabling the original path during discovery. Check the standby state, new traffic and unchanged VPN on B. A failed 45-second search should leave a healthy primary link available.
 7. Cancel a switch during discovery and authentication. Verify that the original VPN, DNS and timer survive. Repeat after losing the original link and check that recovery resumes on the original method. Review Classic visibility, SDP counts and helper outcomes on both devices.
 8. [Compare Long Range downloads and uploads](aware-test.md#11-compare-le-long-range-downloads-and-uploads) with A offering only Long Range and again with Auto. Change the distance and compare signal strength, traffic and S=2 or S=8 requests. Android cannot report the actual coding scheme.
-9. During a TCP upload, check the ACK savings on A. A value of zero is normal when ACKs arrive individually. Open a small HTTPS page during a large transfer, cancel a method change and then complete a second change. Compare first-response times and verify file contents in separate uninterrupted runs.
+9. During a TCP upload, check the ACK savings on A. A value of zero is normal when ACKs arrive individually. On Classic, queued data and ACKs can share a record. Only consecutive pure ACKs count toward ACK savings. Open small HTTPS pages during a large upload, cancel a method change and then complete a second change. Compare first-response times and verify file contents in separate uninterrupted runs.
 10. With A’s VPN on, try both Bluetooth methods with **Allow Wi-Fi Aware control links** enabled on A and **Wi-Fi Aware control link** selected on B. Check the control link, legacy Android connection status and HTTPS access separately on B. Reopen affected apps and compare playback. Disable Wi-Fi on B and verify that the Bluetooth tunnel and HTTPS access survive. Repeat with the option off.
 11. Start Shizuku on B, choose **Shizuku (experimental)** and grant WGNI permission. Disconnect B from other internet connections. Check the virtual network, legacy connectivity, HTTPS and app playback separately for both Bluetooth methods. Stop Shizuku and verify that the VPN and Bluetooth stream survive. Check the reason in history. Compare throughput with each option under the same conditions.
 12. Follow the [saved device and automatic switching tests](aware-test.md#10-test-classic-discovery-and-switching). Verify that B can move between Wi-Fi Aware and Classic after a disconnect and that a manual cancellation takes priority.

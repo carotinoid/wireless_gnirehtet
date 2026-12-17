@@ -404,6 +404,45 @@ class ClassicLinkTest {
         }
     }
 
+    @Test fun reversePauseKeepsQueuedCandidatesAndTimedOutQueries() {
+        inquiry().use { engine ->
+            engine.start()
+            found(provider, -55)
+            found(other, -75)
+            finishInquiry()
+            assertEquals(1, shadowOf(provider).fetchUuidsWithSdpCount)
+            engine.pauseForReverse()
+            loop.idleFor(Duration.ofSeconds(8))
+            assertEquals(1, engine.stats.timedOut)
+            assertEquals(0, shadowOf(other).fetchUuidsWithSdpCount)
+            assertFalse(adapter.isDiscovering)
+            engine.resumeAfterReverse()
+            assertEquals(1, shadowOf(other).fetchUuidsWithSdpCount)
+            uuids(provider, service)
+            assertEquals(listOf(provider), selections)
+            assertTrue(engine.stats.late)
+        }
+    }
+
+    @Test fun previousServiceFallbackWaitsUntilForwardSearchResumes() {
+        val old = UUID.randomUUID()
+        inquiry(previous = old).use { engine ->
+            engine.start()
+            found(provider)
+            finishInquiry()
+            uuids(provider, old)
+            engine.pauseForReverse()
+            loop.idleFor(Duration.ofSeconds(24))
+            assertTrue(selections.isEmpty())
+            engine.resumeAfterReverse()
+            loop.idleFor(Duration.ofMillis(1_999))
+            assertTrue(selections.isEmpty())
+            loop.idleFor(Duration.ofMillis(1))
+            assertEquals(listOf(provider), selections)
+            assertTrue(engine.stats.reused)
+        }
+    }
+
     @Test fun refusedDispatchCanStillReceiveAnExactSystemResultButNeverTriggersBlindFallback() {
         shadowOf(provider).setFetchUuidsWithSdpResult(false)
         inquiry().use { engine ->
