@@ -9,6 +9,8 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         sys.exit("Missing Shizuku API license")
     code = b"".join(apk.read(name) for name in apk.namelist() if name.endswith(".dex"))
     for symbol in (
+        b"StandardLink;",
+        b"StandardDiscovery;",
         b"startLocalOnlyHotspot",
         b"startTethering",
         b"startSoftAp",
@@ -32,6 +34,15 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"startAdvertising",
         b"ClassicBeacon;",
         b"ClassicInquiry;",
+        b"ClassicMemory;",
+        b"ClassicBatcher;",
+        b"savedClassic",
+        b"ClassicDeviceDialogs;",
+        b"StandbySession;",
+        b"receiver_auto_switch",
+        b"AUTO_SWITCH",
+        b"DiagnosticsActivity;",
+        b"ConnectionLogActivity;",
         b"fetchUuidsWithSdp",
         b"android.bluetooth.adapter.action.REQUEST_DISCOVERABLE",
         b"listenUsingInsecureRfcommWithServiceRecord",
@@ -65,6 +76,7 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         if symbol not in code:
             sys.exit(f"Missing transport component · {symbol!r}")
 print(
-    "Aware, Bluetooth discovery, RFCOMM, adaptive LE CoC, WGB2, Aware and Shizuku controls present. "
+    "Aware, saved Classic devices, RFCOMM, adaptive LE Coded, WGB2, automatic switching, "
+    "diagnostics, logs and Shizuku controls present. "
     "No known hotspot, Wi-Fi Direct, tethering or explicit bonding entry points."
 )

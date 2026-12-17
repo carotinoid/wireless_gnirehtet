@@ -9,7 +9,7 @@ import java.io.InputStream
 internal class BluetoothRelay(input: InputStream, transport: Transport) : BufferedInputStream(input, 16_384) {
     private val coded = transport == Transport.CODED
     private val maxBytes = when (transport) {
-        Transport.CLASSIC -> 8 * ACK_SIZE
+        Transport.CLASSIC -> CLASSIC_ACK_LIMIT
         Transport.CODED -> 4 * ACK_SIZE
         else -> error("Bluetooth relay required")
     }
@@ -32,8 +32,9 @@ internal class BluetoothRelay(input: InputStream, transport: Transport) : Buffer
         return end
     }
 
-    private companion object {
+    companion object {
         const val ACK_SIZE = 40
+        const val CLASSIC_ACK_LIMIT = 8 * ACK_SIZE
 
         // Plain IPv4 + TCP ACK emitted by gnirehtet, no payload, options or
         // fragmentation. Keep every ACK, including duplicates and window updates.

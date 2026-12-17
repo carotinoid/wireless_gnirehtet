@@ -1,5 +1,4 @@
 <resources>
-    <string name="log_history">History</string>
     <string name="log_diagnostics">Diagnostics</string>
     <string name="log_view_details">View details</string>
     <string name="log_export">Export</string>
@@ -9,7 +8,7 @@
     <string name="log_recent">Most recent issue</string>
     <string name="log_no_issue">No issues in the saved history.</string>
     <string name="log_inactive">No active session</string>
-    <string name="log_hint">Tap an event for details. Compare the same time on A and B.</string>
+    <string name="log_hint">Open Log on each device to compare events at the same time. Tap an event for details.</string>
     <string name="log_limits">Counts reset on each connection. A peer reply only shows that the devices can communicate.</string>
     <string name="log_session">Session %1$d</string>
     <string name="log_unfinished">Previous session has no end record</string>

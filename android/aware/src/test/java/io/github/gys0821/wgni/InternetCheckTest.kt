@@ -125,7 +125,7 @@ class InternetCheckTest {
     }
 
     @Test fun confirmedCheckWithoutVpnReportsOnceAndRestoresButton() {
-        val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(DiagnosticsActivity::class.java).setup()
         val activity = controller.get()
         val cm = requireNotNull(activity.getSystemService(ConnectivityManager::class.java))
         shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), ShadowNetworkCapabilities.newInstance())
@@ -154,7 +154,7 @@ class InternetCheckTest {
     }
 
     @Test fun dismissAndSessionEndPreventChecks() {
-        val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(DiagnosticsActivity::class.java).setup()
         val button = Button(controller.get())
         val probe = InternetCheck(controller.get(), button) { _, _ -> fail("No result expected") }
         val main = shadowOf(Looper.getMainLooper())

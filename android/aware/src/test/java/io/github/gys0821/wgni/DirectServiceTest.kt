@@ -263,6 +263,136 @@ class DirectServiceTest {
         ping(peer)
     }
 
+    private fun startCodedWithSavedClassic(): PeerStream {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        val memory = ClassicMemory(app, codes)
+        memory.add("AA:BB:CC:DD:EE:FF", "Other")
+        memory.add(device.address, "Test provider")
+        setField(service, "codes", codes)
+        intent.putExtra("transport", "CODED").putExtra("fixed", true)
+        service.onStartCommand(intent, 0, 1)
+        getField<TunnelSession>(service, "tunnel").attempt().use { it.attach({ tun }) { _, _ -> } }
+        val link = getField<CodedLink>(service, "link")
+        val socket = device.createInsecureL2capChannel(0x81)
+        socket.connect()
+        getField<() -> Unit>(link, "progress")()
+        getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+        return handshake(socket, Transport.CODED, code, true)
+    }
+
+    @Test fun receiverAutoSwitchAuthenticatesSelectedClassicPeerAndKeepsVpnAfterCodedLoss() {
+        app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
+        val peer = startCodedWithSavedClassic()
+        val tunnel = getField<TunnelSession>(service, "tunnel")
+        main.idleFor(Duration.ofSeconds(10))
+        assertTrue(history.none { it.event == LogEvent.AUTO_SWITCH })
+        lose(peer)
+        main.idleFor(Duration.ofMillis(7999))
+        assertNull(Link.cancelSwitch)
+        main.idleFor(Duration.ofMillis(1))
+        assertEquals(Transport.CLASSIC, Link.inspect?.invoke()?.switchTarget)
+        assertEquals(Transport.CODED, Link.transport)
+        assertNotNull(Link.cancelSwitch)
+        val move = getField<Any>(service, "receiverMove")
+        val radio = getField<DirectReceiver>(move, "radio")
+        assertEquals(device, radio.provider)
+        assertTrue(requireNotNull(radio.classicStats).remembered)
+        await { getField<Transfer?>(move, "task") != null }
+        val task = getField<Transfer>(move, "task")
+        val socket = synchronized(task) {
+            getField<List<Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
+        }
+        val next = handshake(socket, Transport.CLASSIC, session.secret(Transport.CLASSIC), true)
+        assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
+        assertEquals(listOf(emptyList<Network>(), null), routes)
+        assertEquals(Transport.CLASSIC, history.single { it.event == LogEvent.AUTO_SWITCH }.transport)
+        assertEquals(LogEvent.SWITCHED, history.last().event)
+        assertNull(Link.cancelSwitch)
+        deliverPacket(next)
+        main.idleFor(Duration.ofSeconds(91))
+        assertFalse(tun.closed)
+        assertEquals(R.string.active, Link.message)
+        val export = LogText(app).export(history)
+        assertFalse(export.contains(device.address))
+        assertFalse(export.contains("Test provider"))
+    }
+
+    @Test fun receiverAutoSwitchSkipsDeniedAndUnofferedAlternatives() {
+        app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
+        enableAware() // A offers only Classic and Coded.
+        val peer = startCodedWithSavedClassic()
+        shadowOf(app).denyPermissions(BLUETOOTH_SCAN)
+        shadowOf(peer.socket as BluetoothSocket).inputStreamFeeder.close()
+        await { Link.message == R.string.direct_recovery }
+        main.idleFor(Duration.ofSeconds(11))
+        assertTrue(history.none { it.event == LogEvent.AUTO_SWITCH })
+        assertNull(getField<Any?>(service, "receiverMove"))
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(Transport.CLASSIC, Link.inspect?.invoke()?.switchTarget)
+        requireNotNull(Link.cancelSwitch)()
+        main.idleFor(Duration.ofSeconds(60))
+        assertEquals(1, history.count { it.event == LogEvent.AUTO_SWITCH })
+        assertNull(Link.cancelSwitch)
+        assertNotNull(Link.switchTransport)
+        assertEquals(Transport.CODED, Link.transport)
+    }
+
+    @Test fun manualChoiceDuringAutoRecoveryTakesPriorityAndCancelStopsAutomaticAttempts() {
+        app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
+        lose(startCodedWithSavedClassic())
+        requireNotNull(Link.switchTransport)(Transport.CLASSIC)
+        requireNotNull(Link.cancelSwitch)()
+        main.idleFor(Duration.ofSeconds(89))
+        assertTrue(history.none { it.event == LogEvent.AUTO_SWITCH })
+        assertFalse(tun.closed)
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(R.string.recovering, Link.message)
+        assertNull(Link.switchTransport)
+        assertEquals(LogEvent.RETRY, history.last().event)
+    }
+
+    @Test fun oneTimeAutoSwitchLeavesDisabledClassicImmediatelyAndStopsAtTheOriginalDeadline() {
+        app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
+        enableAware()
+        offered = 7
+        classic()
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_OFF)
+        app.sendBroadcast(Intent(BluetoothAdapter.ACTION_STATE_CHANGED))
+        main.idle()
+        assertEquals(Transport.AWARE, Link.inspect?.invoke()?.switchTarget)
+        assertEquals(Transport.AWARE, history.single { it.event == LogEvent.AUTO_SWITCH }.transport)
+        assertEquals(R.string.direct_switching, Link.message)
+        assertFalse(tun.closed)
+        main.idleFor(Duration.ofSeconds(89))
+        assertFalse(tun.closed)
+        main.idleFor(Duration.ofSeconds(1))
+        assertTrue(tun.closed)
+        assertNull(Link.provider)
+        assertEquals(1, history.count { it.event == LogEvent.AUTO_SWITCH })
+        assertEquals(LogEvent.LOST, history.last().event)
+    }
+
+    @Test fun automaticSearchFallsBackFromAwareToClassicWithoutExtendingDeadline() {
+        app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
+        enableAware()
+        offered = 7
+        lose(startCodedWithSavedClassic())
+        main.idleFor(Duration.ofSeconds(8))
+        assertEquals(Transport.AWARE, Link.inspect?.invoke()?.switchTarget)
+        main.idleFor(Duration.ofSeconds(35))
+        assertEquals(Transport.CLASSIC, Link.inspect?.invoke()?.switchTarget)
+        assertEquals(listOf(Transport.AWARE, Transport.CLASSIC),
+            history.filter { it.event == LogEvent.AUTO_SWITCH }.map { it.transport })
+        main.idleFor(Duration.ofSeconds(47))
+        assertNull(Link.switchTransport)
+        assertNull(Link.cancelSwitch)
+        assertEquals(R.string.recovering, Link.message)
+        assertFalse(tun.closed)
+    }
+
     @Test fun receiverSelectsCodedAfterClassicHasAlreadyDisconnected() {
         val peer = classic()
         val stale = requireNotNull(Link.switchTransport)

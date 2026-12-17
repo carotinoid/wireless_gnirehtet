@@ -16,6 +16,8 @@ class TunnelSessionTest {
         val consumed = LinkedBlockingQueue<Int>()
         val readers = mutableSetOf<Thread>()
         var closes = 0
+        var polls = 0
+        val polledAgain = CountDownLatch(1)
         private val outgoing = LinkedBlockingQueue<Int>()
         private val wake = Semaphore(0)
 
@@ -25,6 +27,7 @@ class TunnelSessionTest {
         }
 
         override fun poll(): Boolean {
+            if (++polls == 2) polledAgain.countDown()
             wake.tryAcquire(50, TimeUnit.MILLISECONDS)
             return outgoing.isNotEmpty()
         }
@@ -51,6 +54,17 @@ class TunnelSessionTest {
     private val send: (ByteArray, Int) -> Unit = { packet, _ -> sent.add(packet[0].toInt()) }
     private val session = TunnelSession { fault, _ -> faults.add(fault) }
     private val device = Device()
+
+    @Test fun drainsQueuedPacketsWithOnePollThenReturnsToPolling() {
+        val polls = LinkedBlockingQueue<Int>()
+        repeat(3) { device.enqueue(it) }
+        session.use {
+            it.attempt().attach({ device }) { _, _ -> polls.add(device.polls) }
+            repeat(3) { assertEquals(1, polls.poll(3, TimeUnit.SECONDS)) }
+            assertTrue(device.polledAgain.await(3, TimeUnit.SECONDS))
+        }
+        assertTrue(faults.isEmpty())
+    }
 
     @Test fun reusesOneVpnAndReaderWhileDroppingOfflineTraffic() {
         session.use {

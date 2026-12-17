@@ -47,7 +47,7 @@ internal class LogText(private val context: Context) {
             else discovery(entry.transport, entry.host))
         LogEvent.CONNECTING -> text(if (entry.transport == Transport.AWARE) entry.event.title
             else path(entry.transport, entry.host))
-        LogEvent.DIRECT_REQUEST, LogEvent.SWITCHING, LogEvent.SWITCH_CANCELLED, LogEvent.SWITCHED,
+        LogEvent.DIRECT_REQUEST, LogEvent.AUTO_SWITCH, LogEvent.SWITCHING, LogEvent.SWITCH_CANCELLED, LogEvent.SWITCHED,
         LogEvent.METHOD_FAILED, LogEvent.ASSIST_START, LogEvent.ASSIST_FOUND, LogEvent.ASSIST_FAILED ->
             text(entry.event.title, text(entry.transport.label))
         LogEvent.SWITCH_FAILED -> when {

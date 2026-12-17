@@ -25,13 +25,13 @@ class LinkDetailsUiTest {
     private val main get() = shadowOf(Looper.getMainLooper())
     private var samples = 0
 
-    private fun openLog() = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup().apply {
+    private fun openDiagnostics() = Robolectric.buildActivity(DiagnosticsActivity::class.java).apply {
         Link.inspect = {
             samples++
             Snapshot(stage = Stage.ACTIVE, elapsedMs = Link.activeSince?.let { SystemClock.elapsedRealtime() - it },
                 channels = Link.frequencies, traffic = TrafficSample(peerAgeMs = 3500))
         }
-        get().findViewById<View>(R.id.diagnostics_tab).performClick()
+        setup()
     }
 
     @After fun reset() {
@@ -47,8 +47,8 @@ class LinkDetailsUiTest {
         Link.show(R.string.active, true, fixed = true)
         assertEquals(listOf(2437, 5180), Link.frequencies)
         assertFalse(timing.text.contains("MHz"))
-        val log = openLog()
-        val details = log.get().findViewById<TextView>(R.id.live_readings)
+        val diagnostics = openDiagnostics()
+        val details = diagnostics.get().findViewById<TextView>(R.id.live_readings)
         assertTrue(details.text.contains("2.4 GHz (2437 MHz)"))
         assertTrue(details.text.contains("5 GHz (5180 MHz)"))
         Link.updateFrequencies(listOf(5955))
@@ -62,7 +62,7 @@ class LinkDetailsUiTest {
         Link.show(R.string.active, true, fixed = true)
         main.idleFor(Duration.ofSeconds(1))
         assertFalse(details.text.contains("MHz"))
-        log.pause().stop().destroy()
+        diagnostics.pause().stop().destroy()
     }
 
     @Test fun receiverCanStopDuringRecoveryAndSeesNewChannelOnSuccess() {
@@ -76,8 +76,8 @@ class LinkDetailsUiTest {
         Link.updateFrequencies(listOf(2412))
         Link.show(R.string.active, false, fixed = true)
         Link.updateRecovery(1, "B · DATA_LOST")
-        val log = openLog()
-        val details = log.get().findViewById<TextView>(R.id.live_readings)
+        val diagnostics = openDiagnostics()
+        val details = diagnostics.get().findViewById<TextView>(R.id.live_readings)
         assertTrue(details.text.contains("2412 MHz"))
         assertTrue(details.text.contains(activity.getString(R.string.link_recoveries, 1)))
         assertTrue(details.text.contains("B · DATA_LOST"))
@@ -97,7 +97,19 @@ class LinkDetailsUiTest {
         assertNull(Link.activeSince)
         assertTrue(details.text.isEmpty())
         assertTrue(timing.text.isEmpty())
-        log.pause().stop().destroy()
+        diagnostics.pause().stop().destroy()
+    }
+
+    @Test @Config(qualifiers = "ko-rKR-w320dp-h640dp")
+    fun compactHomeKeepsDiagnosticsBetweenLogAndSettings() {
+        main.idle()
+        val log = activity.findViewById<TextView>(R.id.open_log)
+        val diagnostics = activity.findViewById<TextView>(R.id.open_diagnostics)
+        val settings = activity.findViewById<TextView>(R.id.settings)
+        assertEquals("진단", diagnostics.text.toString())
+        assertTrue(log.isShown && diagnostics.isShown && settings.isShown)
+        assertTrue(log.right < diagnostics.left && diagnostics.right < settings.left)
+        assertTrue(settings.right <= (settings.parent as View).width)
     }
 
     @Test @Config(qualifiers = "zh-rCN")
@@ -107,9 +119,9 @@ class LinkDetailsUiTest {
         assertEquals("DNS 设置", activity.findViewById<TextView>(R.id.dns_edit).text)
         Link.show(R.string.active, false)
         assertEquals("断开连接", toggle.text)
-        val log = openLog()
-        assertTrue(log.get().findViewById<TextView>(R.id.live_summary).text.contains("3 秒前"))
-        log.pause().stop().destroy()
+        val diagnostics = openDiagnostics()
+        assertTrue(diagnostics.get().findViewById<TextView>(R.id.live_summary).text.contains("3 秒前"))
+        diagnostics.pause().stop().destroy()
     }
 
     @Test fun diagnosticsOnlyPollWhileVisibleAndHomeRetainsDuration() {
@@ -117,17 +129,17 @@ class LinkDetailsUiTest {
         assertEquals(View.VISIBLE, timing.visibility)
         assertEquals(activity.getString(R.string.link_duration, DateUtils.formatElapsedTime(0)), timing.text.toString())
         val original = timing.text.toString()
-        val log = openLog()
+        val diagnostics = openDiagnostics()
         main.idleFor(Duration.ofSeconds(2))
         assertNotEquals(original, timing.text.toString())
         assertTrue(samples >= 2)
-        log.get().findViewById<View>(R.id.history_tab).performClick()
+        diagnostics.pause().stop()
         val paused = samples
         main.idleFor(Duration.ofSeconds(5))
         assertEquals(paused, samples)
-        log.get().findViewById<View>(R.id.diagnostics_tab).performClick()
+        diagnostics.restart().start().resume()
         assertTrue(samples > paused)
-        log.pause().stop().destroy()
+        diagnostics.pause().stop().destroy()
         val waiting = samples
         main.idleFor(Duration.ofSeconds(5))
         assertEquals(waiting, samples)

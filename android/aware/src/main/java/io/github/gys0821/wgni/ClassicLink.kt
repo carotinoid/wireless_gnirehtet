@@ -38,10 +38,19 @@ internal class ClassicLink(
     private var reverseListener: BluetoothConnector? = null
     private var firstFailure: BluetoothDevice? = null
     private var knownOnly = false
+    private var fallbackScan = false
     private var firstWindow = true
     private var reverseWindow = false
     private var nextReverse = 0L
-    private val connector = BluetoothConnector(main, { complete(it, false) }, ::failed)
+    private var connector = newConnector()
+
+    // The forward RFCOMM connector belongs to exactly one attempt. A failed
+    // saved address must not leave a closed connector for the SDP result.
+    private fun newConnector() = BluetoothConnector(main, { complete(it, false) }, ::onConnectorFailure)
+
+    private fun onConnectorFailure(fault: Fault, error: Exception?) {
+        if (host) failed(fault, error) else dialFailed(provider, fault, error)
+    }
 
     var previousService: UUID? = null
     val usedPrevious get() = previousService != null && stats.reused && !signals.remembered
@@ -66,7 +75,9 @@ internal class ClassicLink(
         if (started && signals.listening) helper?.setFast(value)
     }
 
-    fun start(resume: BluetoothDevice?, remembered: BluetoothDevice? = null, retryResume: Boolean = false) {
+    // A stored target gets a single direct attempt followed by discovery.
+    // An authenticated WG03 peer instead has a dedicated recovery deadline.
+    fun start(resume: BluetoothDevice?, fallbackToScan: Boolean = false, retryResume: Boolean = false) {
         if (started || closed) return
         started = true
         when {
@@ -78,20 +89,17 @@ internal class ClassicLink(
                 helper?.start()
             }
             resume != null -> {
-                // LinkService gives a known WG03 peer its own short attempt.
-                knownOnly = !retryResume
-                saved = saved.copy(reused = true)
+                fallbackScan = fallbackToScan
+                knownOnly = !fallbackScan && !retryResume
+                if (fallbackScan) signals = signals.copy(remembered = true)
+                else saved = saved.copy(reused = true)
                 dial(resume)
             }
-            remembered != null && !runCatching { adapter.isDiscovering }.getOrDefault(true) -> {
-                signals = signals.copy(remembered = true)
-                dial(remembered)
-            }
-            else -> startReceiver()
+            else -> beginDiscovery()
         }
     }
 
-    private fun startReceiver() {
+    private fun beginDiscovery() {
         helper?.start()
         search()
         // Allow the forward inquiry to finish first. No prompt is launched
@@ -222,18 +230,18 @@ internal class ClassicLink(
             stopReverseListener()
             // A saved address can be stale. Keep other helpers until RFCOMM
             // really opens, and leave the UI in discovery on a failed hint.
-            if (!tryingMemory) progress()
+            if (!fallbackScan) progress()
         }
         val id = if (host) requireNotNull(reverseId) else service
-        val client = BluetoothConnector(main, { complete(it, host) }, { fault, error ->
+        // A reverse dial must not replace A's pending forward listener.
+        val client = if (host) BluetoothConnector(main, { complete(it, true) }, { fault, error ->
             dialFailed(device, fault, error)
-        })
+        }) else connector
         outgoing = client
-        if (!knownOnly) main.postDelayed(dialTimeout, if (tryingMemory) 8_000 else 12_000)
+        if (!knownOnly) main.postDelayed(dialTimeout, if (fallbackScan) 8_000 else 12_000)
         client.connect { device.createInsecureRfcommSocketToServiceRecord(id) }
     }
 
-    private val tryingMemory get() = signals.remembered && signals.dials == 1
     private val dialTimeout = Runnable { dialFailed(provider, Fault.BT_CONNECT, null) }
 
     private fun cancelDial() {
@@ -246,11 +254,16 @@ internal class ClassicLink(
         cancelDial()
         if (host || closed) return
         provider = null
-        if (knownOnly || issue == Fault.BT_PERMISSION || signals.dials >= 3) return failed(issue, error)
-        // Don't keep redialling a stale hint. A saved address that was
-        // unreachable can still be rediscovered by a fresh Classic inquiry.
-        firstFailure = if (tryingMemory || saved.matched || (saved.reused && signals.dials == 1)) null else device
-        startReceiver()
+        if (knownOnly || issue != Fault.BT_CONNECT || signals.dials >= 3) return failed(issue, error)
+        connector = newConnector()
+        if (fallbackScan) {
+            // A stored address may be stale. Search from scratch, allowing
+            // the same phone to answer a fresh service lookup.
+            fallbackScan = false
+        } else {
+            firstFailure = if (saved.matched || (saved.reused && signals.dials == 1)) null else device
+        }
+        beginDiscovery()
     }
 
     private fun complete(socket: BluetoothSocket, reverse: Boolean) {
@@ -263,7 +276,7 @@ internal class ClassicLink(
         // The winning connector has handed off its socket. Closing everything
         // else also invalidates callbacks posted by a losing connection.
         close()
-        if (host || reverse || tryingMemory) progress()
+        if (host || reverse || fallbackScan) progress()
         ready(socket)
     }
 

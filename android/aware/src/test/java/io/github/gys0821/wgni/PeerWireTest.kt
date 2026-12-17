@@ -123,6 +123,34 @@ class PeerWireTest {
         }
     }
 
+    @Test fun classicBatchChecksEveryFrameBeforeWritingAndKeepsControlsSeparate() {
+        val peer = Peer()
+        val first = packet()
+        val second = packet(1500)
+        val payload = first + second
+        val offset = 5
+        val buf = ByteArray(offset) + payload + byteArrayOf(3)
+        peer.wire().use { wire ->
+            wire.start()
+            for ((start, size) in listOf(-1 to 28, 0 to Int.MAX_VALUE, offset to payload.size - 1,
+                offset to payload.size + 1, offset to 0, Int.MAX_VALUE to 28)) {
+                assertThrows(IOException::class.java) { wire.writeBatch(buf, start, size) }
+            }
+            for (bad in listOf(first + byteArrayOf(3) + second, first + first.clone().apply { this[0] = 0x4f })) {
+                assertThrows(IOException::class.java) { wire.writeBatch(bad, 0, bad.size) }
+            }
+            assertNull(peer.sent.poll())
+            assertEquals(payload.size, wire.writeBatch(buf, offset, payload.size))
+            assertArrayEquals(payload, peer.sent.poll(3, SECONDS))
+            wire.requestStop()
+            assertEquals(0, wire.writeBatch(buf, offset, payload.size))
+            peer.expect(3)
+            peer.timer.advance(300)
+            assertTrue(peer.closed.await(3, SECONDS))
+            assertNull(peer.sent.poll())
+        }
+    }
+
     @Test fun standbyHintRequiresNegotiationAndOnlyTravelsFromBToA() {
         for (host in listOf(false, true)) {
             val peer = Peer(byteArrayOf(7) + packet())

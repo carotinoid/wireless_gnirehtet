@@ -185,6 +185,7 @@ class TransferSessionTest {
                                 assertEquals(true, quality.next())
                                 assertArrayEquals(udp, tun.incoming.next())
                                 assertEquals(2L, guest.sample().dropped)
+                                if (transport != null) assertEquals(0L, host.sample().ackSavedBytes)
                                 assertEquals(bytes + tcp.size, guest.sample().sent)
                                 assertEquals(5 * bytes + tcp.size, guest.sample().received)
                                 assertNull(quality.poll())

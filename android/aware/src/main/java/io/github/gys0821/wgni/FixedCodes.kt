@@ -32,7 +32,7 @@ internal class FixedCodes(
         require(validPin(input))
         encrypt(pin, pinContext, input)
     }
-    fun readPin() = decrypt(pin, pinContext, 8).also { check(validPin(it)) }
+    fun readPin() = decrypt(pin, pinContext, 8..8).also { check(validPin(it)) }
     fun forgetPin() {
         pin.delete()
         check(!hasPin())
@@ -47,7 +47,7 @@ internal class FixedCodes(
     }
 
     fun read(host: Boolean) =
-        requireNotNull(PairCode.parseFixed(decrypt(file(host), contextBytes(host), 16)))
+        requireNotNull(PairCode.parseFixed(decrypt(file(host), contextBytes(host), 16..16)))
 
     internal fun encrypt(target: AtomicFile, aad: ByteArray, value: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
@@ -68,9 +68,9 @@ internal class FixedCodes(
         check(target.readFully().contentEquals(encrypted))
     }
 
-    internal fun decrypt(target: AtomicFile, aad: ByteArray, size: Int): String {
+    internal fun decrypt(target: AtomicFile, aad: ByteArray, size: IntRange): String {
         val bytes = target.readFully()
-        check(bytes.size == 12 + 16 + size)
+        check(bytes.size - 12 - 16 in size)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
         cipher.updateAAD(aad)

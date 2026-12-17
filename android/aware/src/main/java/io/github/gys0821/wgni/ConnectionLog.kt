@@ -22,6 +22,7 @@ internal enum class LogEvent(val title: Int, val color: Int = R.color.secondary)
     CONNECTING(R.string.log_connecting),
     CONNECTED(R.string.active, R.color.focus),
     DIRECT_REQUEST(R.string.log_direct_request),
+    AUTO_SWITCH(R.string.auto_switch_to),
     SWITCHING(R.string.log_switching),
     SWITCH_CANCELLED(R.string.log_switch_cancelled),
     SWITCHED(R.string.log_switched, R.color.focus),

@@ -14,6 +14,10 @@ internal enum class Transport(val label: Int, val intro: Int) {
     CODED(R.string.transport_coded, R.string.coded_intro),
     AUTO(R.string.transport_auto, R.string.auto_intro);
 
+    companion object {
+        val autoOrder = listOf(AWARE, CLASSIC, CODED)
+    }
+
     val isBluetooth get() = this == CLASSIC || this == CODED
     val permissionError get() = when (this) {
         AUTO -> R.string.auto_unavailable
@@ -64,10 +68,26 @@ internal fun Context.companionAvailable(host: Boolean, requireGrants: Boolean = 
     false
 }
 
-internal fun Context.setupPermissions(method: Transport, host: Boolean): Set<String> {
+internal const val RECEIVER_AUTO_SWITCH = "receiver_auto_switch"
+
+internal fun Context.receiverAutoSwitch() =
+    getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean(RECEIVER_AUTO_SWITCH, false)
+
+internal fun Context.setupPermissions(method: Transport, host: Boolean, initial: Boolean = true): Set<String> {
     val methods = if (method == Transport.AUTO && host) autoMethods(requireGrants = false) else setOf(method)
     return buildSet {
         methods.forEach { addAll(it.permissions(host)) }
+        // An optional denial must never prevent the selected radio from starting.
+        // Background recovery cannot prompt for permissions or discoverability.
+        if (!host && initial && receiverAutoSwitch()) {
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE)) {
+                addAll(Transport.AWARE.permissions(false))
+            }
+            if (packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH) ||
+                packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) {
+                addAll(Transport.CLASSIC.permissions(false))
+            }
+        }
         if (method.isBluetooth && companionAvailable(host, requireGrants = false)) {
             addAll(Transport.AWARE.permissions(host))
         }
@@ -81,8 +101,8 @@ internal fun Context.setupPermissions(method: Transport, host: Boolean): Set<Str
 // Offer only radios that are usable now. Before prompting, check hardware and
 // settings independently of runtime permissions so one denial cannot block the others.
 internal fun Context.autoMethods(requireGrants: Boolean = true): Set<Transport> =
-    Transport.entries.filterTo(linkedSetOf()) { method ->
-        method != Transport.AUTO && (!requireGrants || hasTransportPermissions(method, true)) &&
+    Transport.autoOrder.filterTo(linkedSetOf()) { method ->
+        (!requireGrants || hasTransportPermissions(method, true)) &&
             transportError(method, true) == null && (method != Transport.AWARE || awareLocationEnabled())
     }
 

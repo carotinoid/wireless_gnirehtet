@@ -15,7 +15,7 @@
     <string name="diag_classic_reverse_ready">B 已设为可发现并打开了 RFCOMM 监听套接字，等待 A 连接</string>
     <string name="diag_classic_reverse_scans">A 应 B 的请求启动的经典蓝牙搜索 · %1$d 次</string>
     <string name="diag_classic_reverse">已选择从 A 到 B 的 RFCOMM 连接</string>
-    <string name="diag_classic_remembered">已尝试直接连接之前通过身份验证并保存的经典蓝牙设备</string>
+    <string name="diag_classic_remembered">已尝试直接连接保存的经典蓝牙设备</string>
     <string name="hint_classic_no_start">未收到 Android 的搜索开始通知。请检查 B 的蓝牙设置和附近设备权限。</string>
     <string name="hint_classic_no_results">Android 已报告搜索开始，尚未返回设备结果。</string>
     <string name="hint_classic_empty">Android 搜索结束，未返回任何设备。请让 A 再次可见并将两台设备靠近。</string>

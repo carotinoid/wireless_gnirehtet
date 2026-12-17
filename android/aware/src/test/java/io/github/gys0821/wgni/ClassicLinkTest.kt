@@ -338,6 +338,41 @@ class ClassicLinkTest {
         assertEquals(0L, budget.delay(SystemClock.elapsedRealtime(), helper = true))
     }
 
+    @Test fun savedProviderFailureFallsBackToDiscoveryWithAFreshConnector() {
+        link.start(other, fallbackToScan = true)
+        assertFalse(adapter.isDiscovering)
+        assertEquals(other, link.provider)
+        val connector = ReflectionHelpers.getField<BluetoothConnector>(link, "connector")
+        // Complete the failed direct dial before its simulated socket callback.
+        connector.close()
+        ReflectionHelpers.getField<(Fault, Exception?) -> Unit>(connector, "fail")(Fault.BT_CONNECT, null)
+        assertTrue(adapter.isDiscovering)
+        assertTrue(failures.isEmpty())
+        assertNull(link.provider)
+        assertNotSame(connector, ReflectionHelpers.getField<BluetoothConnector>(link, "connector"))
+        found(provider)
+        finishInquiry()
+        uuids(other, service)
+        assertNull(link.provider)
+        uuids(provider, service)
+        awaitSocket()
+        assertTrue(link.stats.remembered)
+        assertTrue(link.stats.matched)
+        assertEquals(2, link.stats.dials)
+    }
+
+    @Test fun savedProviderPermissionFailureCannotStartAnInquiry() {
+        link.start(provider, fallbackToScan = true)
+        val connector = ReflectionHelpers.getField<BluetoothConnector>(link, "connector")
+        connector.close()
+        ReflectionHelpers.getField<(Fault, Exception?) -> Unit>(connector, "fail")(Fault.BT_PERMISSION, SecurityException())
+        loop.idleFor(Duration.ofSeconds(10))
+        assertEquals(listOf(Fault.BT_PERMISSION), failures)
+        assertFalse(adapter.isDiscovering)
+        assertNull(link.provider)
+        assertEquals(0, delivered)
+    }
+
     @Test fun knownProviderInSameSessionDoesNotNeedToBecomeDiscoverableAgain() {
         link.start(provider)
         awaitSocket()

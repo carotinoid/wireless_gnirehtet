@@ -62,13 +62,15 @@ class ConnectionLogTest {
         assertEquals(listOf(4L, 1L), history.entries().map { it.id })
     }
 
-    @Test fun mainOpensLogAndNavigationCreatesNoEvents() {
+    @Test fun mainOpensLogAndDiagnosticsSeparatelyWithoutLoggingNavigation() {
         val mainScreen = Robolectric.buildActivity(MainActivity::class.java).setup()
         val home = mainScreen.get()
         for (id in listOf(R.id.receiver, R.id.fixed, R.id.provider, R.id.open_log)) {
             home.findViewById<View>(id).performClick()
         }
         assertEquals(ConnectionLogActivity::class.java.name, shadowOf(home).nextStartedActivity.component?.className)
+        home.findViewById<View>(R.id.open_diagnostics).performClick()
+        assertEquals(DiagnosticsActivity::class.java.name, shadowOf(home).nextStartedActivity.component?.className)
         assertTrue(history.entries().isEmpty())
         mainScreen.pause().stop().destroy()
     }
@@ -481,6 +483,24 @@ class ConnectionLogTest {
         }
     }
 
+    @Test fun automaticSwitchHistoryAndExportIdentifyTheTargetInEveryLanguage() {
+        val methods = listOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED)
+        for (method in methods) history.record(false, true, LogEvent.AUTO_SWITCH, transport = method)
+        val entries = ConnectionLog(app).entries().reversed()
+        assertEquals(methods, entries.map { it.transport })
+        assertTrue(entries.none { it.event.issue || it.event.terminal })
+        for (tag in listOf("en", "ko", "zh-CN")) {
+            val locale = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
+            val format = LogText(locale)
+            val output = format.export(entries)
+            for (entry in entries) {
+                val title = locale.getString(R.string.auto_switch_to, locale.getString(entry.transport.label))
+                assertEquals(title, format.title(entry))
+                assertTrue(output.contains("AUTO_SWITCH  $title"))
+            }
+        }
+    }
+
     @Test fun liveDiagnosticsReportCodedPhyOnlyAfterConnectionOnB() {
         val coded = Snapshot(stage = Stage.ACTIVE, transport = Transport.CODED, channels = listOf(5180),
             traffic = TrafficSample(tcpAttempts = 3, peerAgeMs = 500, pings = 2, pongs = 1),
@@ -490,9 +510,8 @@ class ConnectionLogTest {
         assertFalse(format.readings(coded, true, live = true).contains(confirmed))
         Link.show(R.string.active, false)
         Link.inspect = { coded }
-        val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(DiagnosticsActivity::class.java).setup()
         val screen = controller.get()
-        screen.findViewById<View>(R.id.diagnostics_tab).performClick()
         val details = screen.findViewById<TextView>(R.id.live_readings)
         assertTrue(details.text.contains(screen.getString(Transport.CODED.label)))
         assertTrue(details.text.contains("LE L2CAP CoC"))
@@ -504,6 +523,12 @@ class ConnectionLogTest {
         Link.inspect = { Snapshot(stage = Stage.DISCOVERY, transport = Transport.CODED) }
         main.idleFor(java.time.Duration.ofSeconds(1))
         assertTrue(details.text.contains(screen.getString(R.string.stage_coded_scan)))
+        assertFalse(details.text.contains(confirmed))
+        Link.inspect = { coded.copy(transport = Transport.CLASSIC) }
+        main.idleFor(java.time.Duration.ofSeconds(1))
+        assertTrue(details.text.contains(screen.getString(Transport.CLASSIC.label)))
+        assertTrue(details.text.contains("RFCOMM"))
+        assertFalse(details.text.contains("LE L2CAP CoC"))
         assertFalse(details.text.contains(confirmed))
         controller.pause().stop().destroy()
     }
@@ -527,14 +552,22 @@ class ConnectionLogTest {
         assertTrue(content.contains("RCODE 5"))
         assertTrue(content.contains(screen.getString(R.string.hint_drop)))
         first.dismiss()
-        screen.findViewById<View>(R.id.diagnostics_tab).performClick()
-        assertEquals(View.GONE, screen.findViewById<View>(R.id.log_history).visibility)
-        assertEquals(View.GONE, screen.findViewById<View>(R.id.check_internet).visibility)
-        assertEquals(screen.getString(R.string.log_drop), screen.findViewById<TextView>(R.id.issue_title).text)
-        screen.findViewById<View>(R.id.show_issue).performClick()
+
+        val diagController = Robolectric.buildActivity(DiagnosticsActivity::class.java).setup()
+        val diagScreen = diagController.get()
+        assertNull(screen.findViewById<View>(R.id.log_diagnostics))
+        assertNull(diagScreen.findViewById<View>(R.id.log_entries))
+        assertNull(diagScreen.findViewById<View>(R.id.export_log))
+        assertEquals(View.GONE, diagScreen.findViewById<View>(R.id.check_internet).visibility)
+        assertEquals(diagScreen.getString(R.string.log_drop), diagScreen.findViewById<TextView>(R.id.issue_title).text)
+        diagScreen.findViewById<View>(R.id.show_issue).performClick()
         val recent = ShadowAlertDialog.getLatestAlertDialog()
         assertEquals(content, shadowOf(recent).message.toString())
         recent.dismiss()
+        diagScreen.findViewById<View>(R.id.back).performClick()
+        assertTrue(diagScreen.isFinishing)
+        diagController.pause().stop().destroy()
+
         screen.findViewById<View>(R.id.export_log).performClick()
         val intent = shadowOf(screen).nextStartedActivity
         assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
@@ -558,9 +591,8 @@ class ConnectionLogTest {
         Link.show(R.string.active, false)
         Link.inspect = { Snapshot(stage = Stage.ACTIVE) }
         Link.reportProbe = { _, _ -> fail("Unexpected network check") }
-        val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
+        val controller = Robolectric.buildActivity(DiagnosticsActivity::class.java).setup()
         val screen = controller.get()
-        screen.findViewById<View>(R.id.diagnostics_tab).performClick()
         val action = screen.findViewById<Button>(R.id.check_internet)
         assertEquals(View.VISIBLE, action.visibility)
         history.record(false, true, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 270))

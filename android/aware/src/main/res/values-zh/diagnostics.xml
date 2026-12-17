@@ -1,5 +1,4 @@
 <resources>
-    <string name="log_history">记录</string>
     <string name="log_diagnostics">诊断</string>
     <string name="log_view_details">查看详情</string>
     <string name="log_export">导出</string>
@@ -9,7 +8,7 @@
     <string name="log_recent">最近的问题</string>
     <string name="log_no_issue">已保存的记录中没有异常。</string>
     <string name="log_inactive">当前没有连接会话</string>
-    <string name="log_hint">点按记录查看详情。请对比 A 和 B 同一时间的记录。</string>
+    <string name="log_hint">打开 A 和 B 的日志，对比同一时间的记录。点按记录可查看详情。</string>
     <string name="log_limits">每次连接后重新计数。设备间有响应仅表示两台设备可以通信。</string>
     <string name="log_session">会话 %1$d</string>
     <string name="log_unfinished">上次会话缺少结束记录</string>

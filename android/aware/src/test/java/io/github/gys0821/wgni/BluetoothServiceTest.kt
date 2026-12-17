@@ -770,6 +770,23 @@ class BluetoothServiceTest {
         assertFalse(tun.closed)
     }
 
+    @Test fun disablingSavedClassicOnTheLaunchRequestForcesAFreshInquiry() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(false, code)
+        val memory = ClassicMemory(app, codes)
+        memory.save(code, device)
+        assertTrue(memory.useSaved)
+        ReflectionHelpers.setField(controller.get(), "codes", codes)
+        intent.putExtra("fixed", true).putExtra("savedClassic", false)
+        start()
+        main.idle()
+        assertTrue(adapter.isDiscovering)
+        assertNull(getField<ClassicLink>(controller.get(), "link").provider)
+        assertEquals(device, memory.load(code))
+    }
+
     @Test fun fixedReceiverTriesStoredAuthenticatedAddressThenProvesTheCodeAgain() {
         shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
         val key = KeyGenerator.getInstance("AES").generateKey()

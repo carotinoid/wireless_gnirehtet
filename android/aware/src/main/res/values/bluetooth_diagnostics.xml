@@ -15,7 +15,7 @@
     <string name="diag_classic_reverse_ready">B became discoverable and opened an RFCOMM listener for A</string>
     <string name="diag_classic_reverse_scans">Classic searches started by A at the request of B · %1$d</string>
     <string name="diag_classic_reverse">Selected the RFCOMM connection from A to B</string>
-    <string name="diag_classic_remembered">Tried connecting directly to a saved, previously authenticated Classic device</string>
+    <string name="diag_classic_remembered">Tried connecting directly to a saved Classic device</string>
     <string name="hint_classic_no_start">Android did not report a search start. Check Bluetooth and nearby device permissions on B.</string>
     <string name="hint_classic_no_results">Android reported a search start but no device results yet.</string>
     <string name="hint_classic_empty">Android finished searching without reporting any devices. Make A discoverable again and move the devices closer.</string>

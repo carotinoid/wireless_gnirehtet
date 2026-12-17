@@ -185,6 +185,7 @@ class MainActivity : WgniActivity() {
     private lateinit var codes: FixedCodes
     private lateinit var timer: TimerControls
     private val dialogs by lazy { CodeDialogs(this, codes) }
+    private val classicDialogs by lazy { ClassicDeviceDialogs(this, { codes }, ::render) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
     private val input by lazy { findViewById<EditText>(R.id.code) }
     private val picker by lazy { findViewById<Button>(R.id.transport_picker) }
@@ -214,9 +215,18 @@ class MainActivity : WgniActivity() {
         findViewById<View>(R.id.open_log).setOnClickListener {
             startActivity(Intent(this, ConnectionLogActivity::class.java))
         }
+        findViewById<View>(R.id.open_diagnostics).setOnClickListener {
+            startActivity(Intent(this, DiagnosticsActivity::class.java))
+        }
         codes = FixedCodes(this)
         timer = TimerControls(this, { codes }, ::render)
         picker.setOnClickListener { if (Link.provider == null) chooseTransport() }
+        findViewById<CheckBox>(R.id.receiver_auto_switch).setOnClickListener {
+            if (Link.provider == null && !host) {
+                options.edit().putBoolean(RECEIVER_AUTO_SWITCH, (it as CheckBox).isChecked).apply()
+            }
+            renderSelectors(Link.provider != null)
+        }
         text(R.id.switch_transport).setOnClickListener {
             if (canSwitch()) Link.switchTransport?.let { chooseTransport(it) }
         }
@@ -224,10 +234,20 @@ class MainActivity : WgniActivity() {
             if (Link.provider == false) Link.cancelSwitch?.invoke()
         }
         val config = resources.configuration
-        if (config.screenWidthDp < 340 || config.fontScale > 1.3f) {
-            findViewById<View>(R.id.brand).visibility = View.GONE
+        if (config.screenWidthDp < 340 || config.fontScale > 1.3f) hideIcons(R.id.home_title)
+        // Keep Log, Diagnostics and Settings in one row even with a large font.
+        val toolbar = findViewById<LinearLayout>(R.id.home_toolbar)
+        val available = (config.screenWidthDp.coerceAtMost(600) - 40) * resources.displayMetrics.density
+        toolbar.measure(0, 0)
+        if (config.screenWidthDp < 420 || config.fontScale > 1.05f || toolbar.measuredWidth > available) {
+            hideIcons(R.id.open_log, R.id.open_diagnostics, R.id.settings)
+            toolbar.measure(0, 0)
+            if (toolbar.measuredWidth > available) {
+                toolbar.orientation = LinearLayout.VERTICAL
+                val wrap = LinearLayout.LayoutParams.WRAP_CONTENT
+                text(R.id.home_title).layoutParams = LinearLayout.LayoutParams(wrap, wrap)
+            }
         }
-        if (config.screenWidthDp < 385 || config.fontScale > 1.05f) hideIcons(R.id.open_log, R.id.settings)
         if (config.screenWidthDp < 360 || config.fontScale > 1.15f) hideIcons(R.id.once, R.id.fixed)
         roles.check(if (options.getBoolean("host", true)) R.id.provider else R.id.receiver)
         modes.check(if (options.getBoolean("fixed", false)) R.id.fixed else R.id.once)
@@ -263,7 +283,7 @@ class MainActivity : WgniActivity() {
     }
 
     private fun requestAccess(method: Transport, requestCode: Int, switch: SwitchRequest? = null): Boolean {
-        val missing = setupPermissions(method, host).filterTo(mutableListOf()) {
+        val missing = setupPermissions(method, host, initial = switch == null).filterTo(mutableListOf()) {
             checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED
         }
         if (missing.isEmpty()) return false
@@ -437,6 +457,8 @@ class MainActivity : WgniActivity() {
         .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
 
     private fun requestReceiverVisibility(switch: SwitchRequest? = null): Boolean {
+        // Fixed receivers switching to a known device can dial it directly.
+        if (switch != null && fixed && classicDialogs.useSavedClassic) return false
         if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
@@ -470,17 +492,21 @@ class MainActivity : WgniActivity() {
 
     private fun launch(offerVisibility: Boolean = true) {
         if (pendingClassic != null) return
+        val intent = Intent(this, LinkService::class.java)
+            .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
         if (!host && transport == Transport.CLASSIC) {
             if (!hasTransportPermissions(transport, false)) return rejected(transport.permissionError)
             transportError(transport, false)?.let { return rejected(it) }
-            if (offerVisibility && requestReceiverVisibility()) return
+            val useSaved = fixed && classicDialogs.useSavedClassic
+            if (offerVisibility && !useSaved && requestReceiverVisibility()) return
+            // Only the choice crosses the service boundary. Read the encrypted
+            // address locally and still authenticate the code on every socket.
+            if (fixed) intent.putExtra("savedClassic", useSaved)
         }
-        val intent = Intent(this, LinkService::class.java)
-            .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
         if (host && fixed && timer.selected && !timer.prepare(intent)) return
         val classic = transport == Transport.CLASSIC ||
             (transport == Transport.AUTO && Transport.CLASSIC in autoMethods())
-        if (host && classic && !discoverable()) {
+        if (host && classic && !(fixed && classicDialogs.skipVisibility) && !discoverable()) {
             // Only the role, mode, transport and optional timer duration survive recreation.
             pendingClassic = intent.extras
             requestVisibility(START_VISIBLE)
@@ -523,6 +549,7 @@ class MainActivity : WgniActivity() {
         chooser = null
         timer.dismiss()
         dialogs.dismiss()
+        classicDialogs.dismiss()
         dns.dismiss()
         super.onPause()
     }
@@ -569,6 +596,9 @@ class MainActivity : WgniActivity() {
         val unavailable = if (running) null else transportError(transport, host)
         timer.render(host && fixed, running)
         renderCodes(running, saved)
+        val classic = !running && saved && (transport == Transport.CLASSIC ||
+            (host && transport == Transport.AUTO && Transport.CLASSIC in autoMethods(requireGrants = false)))
+        classicDialogs.render(classic, host)
         renderStatus(running, unavailable)
         if (running || host) dns.dismiss()
         val summary = if (host) null else dns.summary()
@@ -606,6 +636,12 @@ class MainActivity : WgniActivity() {
         picker.isEnabled = !running
         picker.setText(transport.label)
         text(R.id.transport_intro).setText(transport.intro)
+        findViewById<CheckBox>(R.id.receiver_auto_switch).apply {
+            visibility = if (host || running) View.GONE else View.VISIBLE
+            isChecked = receiverAutoSwitch()
+            text(R.id.receiver_auto_help).visibility =
+                if (!host && !running && isChecked) View.VISIBLE else View.GONE
+        }
         for (group in listOf(roles, modes)) {
             for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = !running
         }
@@ -634,7 +670,8 @@ class MainActivity : WgniActivity() {
         val room = resources.configuration.run { fontScale <= 1.15f && screenWidthDp >= 360 }
         findViewById<View>(R.id.devices).visibility = if (brief && room) View.VISIBLE else View.GONE
         text(R.id.state).apply {
-            setText(status)
+            if (status == R.string.direct_switching && Link.diagnostic != null) text = Link.diagnostic
+            else setText(status)
             textSize = if (ready) 23f else if (brief) 20f else 17f
         }
         renderTiming()
@@ -679,7 +716,8 @@ class MainActivity : WgniActivity() {
                 status == R.string.direct_recovery -> if (renew || (change && Transport.CLASSIC in Link.switchOptions))
                     R.string.direct_recovery_classic_help else R.string.direct_recovery_help
                 status == R.string.active && Link.diagnostic == getString(R.string.switch_failed) -> R.string.switch_failed
-                change -> R.string.switch_hint
+                change && transport != Transport.CLASSIC && Transport.CLASSIC in Link.switchOptions -> R.string.switch_hint
+                change -> R.string.switch_hint_no_classic
                 renew -> R.string.bt_renew_help
                 status == R.string.active -> R.string.active_hint
                 showResult && unavailable != null -> unavailable

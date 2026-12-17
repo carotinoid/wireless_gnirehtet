@@ -15,8 +15,8 @@ android {
         applicationId 'io.github.gys0821.wgni'
         minSdk 30
         targetSdk 35
-        versionCode 11
-        versionName '0.5.0'
+        versionCode 14
+        versionName '0.6.0'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

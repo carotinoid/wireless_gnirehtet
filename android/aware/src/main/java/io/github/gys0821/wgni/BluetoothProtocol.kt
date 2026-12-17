@@ -98,7 +98,7 @@ internal object BluetoothProtocol {
         } else null
         val records = Records(peer)
         return PeerStream(peer.socket, records.input(key(!host)), records.output(key(host)),
-            codedHints = coded && advertised(codingPrefix, 0), companionCode = companionCode)
+            codedHints = coded && advertised(codingPrefix, 0), companionCode = companionCode, buffered = true)
     }
 
     // Each direction has its own implicit sequence number. Only the big-endian

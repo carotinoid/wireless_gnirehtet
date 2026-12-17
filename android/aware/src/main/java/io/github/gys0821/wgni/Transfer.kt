@@ -17,10 +17,30 @@ import java.util.concurrent.Executors
 // Validate lengths before forwarding a peer's stream to the local relay.
 internal object Frames {
     private fun byte(b: Byte) = b.toInt() and 255
-    private fun length(buf: ByteArray) = byte(buf[2]) * 256 + byte(buf[3])
+    private fun length(buf: ByteArray, offset: Int = 0) = byte(buf[offset + 2]) * 256 + byte(buf[offset + 3])
+
+    // Return zero if the buffer does not contain a complete valid IPv4 frame
+    // at this offset. The caller decides whether trailing frames are allowed.
+    fun completeSize(buf: ByteArray, offset: Int, end: Int): Int {
+        if (offset !in 0..end || end > buf.size || end - offset < 20) return 0
+        val first = byte(buf[offset])
+        val size = length(buf, offset)
+        if (first !in 0x45..0x4f || (first and 15) * 4 > size || size > end - offset) return 0
+        return size
+    }
 
     fun read(input: DataInputStream, buf: ByteArray): Int {
         input.readFully(buf, 0, 20)
+        return readPayload(input, buf)
+    }
+
+    fun read(input: DataInputStream, buf: ByteArray, first: Int): Int {
+        buf[0] = first.toByte()
+        input.readFully(buf, 1, 19)
+        return readPayload(input, buf)
+    }
+
+    private fun readPayload(input: DataInputStream, buf: ByteArray): Int {
         val size = length(buf)
         if (byte(buf[0]) shr 4 != 4 || size !in 20..buf.size) throw IOException("IPv4 length")
         input.readFully(buf, 20, size - 20)
@@ -105,6 +125,8 @@ internal class Transfer(
     private var attempt = if (beforeAttach == null && probeTarget == null && onProbe == null) vpn.attempt() else null
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
+    private var classic = false
+    @Volatile private var batcher: ClassicBatcher? = null
     // The radio owner keeps lifetime control, including on a handover. A
     // short-lived helper never reaches activateCoded or sends a coding hint.
     private var coded: CodedLink? = null
@@ -166,6 +188,7 @@ internal class Transfer(
     @Synchronized fun requestStop() {
         if (ended) return
         ended = true
+        batcher?.close()
         wire?.requestStop()
     }
 
@@ -174,6 +197,7 @@ internal class Transfer(
     @Synchronized private fun fail(fault: Fault, error: Exception? = null) {
         if (ended) return
         ended = true
+        batcher?.close()
         failure(fault, error)
     }
 
@@ -206,6 +230,7 @@ internal class Transfer(
     @Synchronized override fun close() {
         if (workers.isShutdown) return
         ended = true
+        batcher?.close()
         dnsMonitor?.close()
         attempt?.close()
         wire?.close()
@@ -226,6 +251,22 @@ internal class Transfer(
             onCompanion = if (host && stream.companionCode != null) onCompanion else null,
             onCoding = if (host && stream.codedHints) { value -> coded?.peerCoding(value) } else null)
         codingHints = stream.codedHints
+        // Publish the queue before the wire. A WG03 TUN reader can begin
+        // producing as soon as it sees a non-null wire after READY.
+        if (classic) batcher = ClassicBatcher(host, { buf, offset, size, saved ->
+            if (!ended) {
+                writingSince = nowMs()
+                try {
+                    val bytes = peer.writeBatch(buf, offset, size)
+                    if (bytes > 0) {
+                        sent += bytes
+                        if (saved > 0) ackSavedBytes += saved
+                    }
+                } finally {
+                    writingSince = Long.MIN_VALUE
+                }
+            }
+        }, { fail(Fault.PEER_WRITE, it) })
         wire = peer
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
@@ -239,6 +280,7 @@ internal class Transfer(
     }
 
     private fun PeerStream.write(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
+        batcher?.let { return it.enqueue(packet, size, relay) }
         writingSince = nowMs()
         try {
             val peer = wire
@@ -342,6 +384,7 @@ internal class Transfer(
     ) {
         check(enhanced && transport.isBluetooth)
         check(radio == null || transport == Transport.CODED)
+        classic = transport == Transport.CLASSIC
         coded = radio
         track(peer.socket)
         runIo(Fault.BT_AUTH) {

@@ -2,6 +2,7 @@ package io.github.gys0821.wgni
 
 import android.Manifest.permission.*
 import android.app.Activity
+import android.app.AlertDialog
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Intent
@@ -10,7 +11,11 @@ import android.content.pm.ServiceInfo
 import android.location.LocationManager
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Looper
+import android.view.View
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.CheckBox
+import android.widget.LinearLayout
 import android.widget.EditText
 import android.widget.TextView
 import javax.crypto.KeyGenerator
@@ -96,11 +101,18 @@ class TransportUiTest {
 
     @Test fun autoIsOnlyForProvidersAndChoicesSurviveChangingRoles() {
         assertEquals(app.getString(Transport.AUTO.label), selector.text)
+        val names = listOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED)
+            .map { app.getString(it.label) }
+        assertEquals(3, names.distinct().size)
+        selector.performClick()
+        val provider = ShadowAlertDialog.getLatestAlertDialog()
+        assertEquals(names + app.getString(Transport.AUTO.label), shadowOf(provider).items.toList())
+        provider.dismiss()
         activity.findViewById<Button>(R.id.receiver).performClick()
         assertEquals(app.getString(Transport.AWARE.label), selector.text)
         selector.performClick()
         val choices = shadowOf(ShadowAlertDialog.getLatestAlertDialog())
-        assertEquals(3, choices.items.size)
+        assertEquals(names, choices.items.toList())
         choices.clickOnItem(Transport.CLASSIC.ordinal)
         activity.findViewById<Button>(R.id.provider).performClick()
         assertEquals(app.getString(Transport.AUTO.label), selector.text)
@@ -111,9 +123,66 @@ class TransportUiTest {
         assertEquals(app.getString(Transport.CODED.label), selector.text)
     }
 
+    @Test fun removedBuild13SelectionFallsBackToTheDefaultForEachRole() {
+        enableAware()
+        val options = app.getSharedPreferences("choices", 0)
+        options.edit().putString("transport", "STANDARD").putString("provider_transport", "STANDARD").apply()
+        controller.recreate()
+        assertEquals(app.getString(Transport.AUTO.label), selector.text)
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        assertEquals(app.getString(Transport.AWARE.label), selector.text)
+        assertTrue(toggle.isEnabled)
+        select(Transport.CLASSIC)
+        assertEquals("CLASSIC", options.getString("transport", null))
+        activity.findViewById<Button>(R.id.provider).performClick()
+        assertEquals(app.getString(Transport.AUTO.label), selector.text)
+    }
+
+    @Test fun receiverAutoSwitchIsOptionalAndOnlyAsksForBackupPermissionsAtStartup() {
+        enableAware()
+        val option = activity.findViewById<CheckBox>(R.id.receiver_auto_switch)
+        val help = activity.findViewById<TextView>(R.id.receiver_auto_help)
+        assertFalse(option.isShown)
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        assertTrue(option.isShown)
+        assertFalse(option.isChecked)
+        assertFalse(help.isShown)
+        assertEquals(setOf(NEARBY_WIFI_DEVICES), app.setupPermissions(Transport.AWARE, false))
+        option.performClick()
+        assertTrue(app.receiverAutoSwitch())
+        assertTrue(help.isShown)
+        assertTrue(help.text.contains(app.getString(Transport.CLASSIC.label)))
+        assertEquals(setOf(NEARBY_WIFI_DEVICES, BLUETOOTH_CONNECT, BLUETOOTH_SCAN),
+            app.setupPermissions(Transport.AWARE, false))
+        assertEquals(setOf(NEARBY_WIFI_DEVICES),
+            app.setupPermissions(Transport.AWARE, false, initial = false))
+        activity.findViewById<Button>(R.id.provider).performClick()
+        assertFalse(option.isShown)
+        assertEquals(setOf(NEARBY_WIFI_DEVICES), app.setupPermissions(Transport.AWARE, true))
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        assertTrue(option.isChecked)
+        Link.show(R.string.active, false)
+        assertFalse(option.isShown)
+    }
+
+    @Test fun denialOfOptionalBluetoothPermissionsPreservesInitialAwareConnection() {
+        enableAware()
+        ShadowVpnService.setPrepareResult(null)
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        activity.findViewById<CheckBox>(R.id.receiver_auto_switch).performClick()
+        activity.findViewById<EditText>(R.id.code).setText(PairCode.generate())
+        toggle.performClick()
+        assertEquals(setOf(NEARBY_WIFI_DEVICES, BLUETOOTH_CONNECT, BLUETOOTH_SCAN, POST_NOTIFICATIONS),
+            shadowOf(activity).lastRequestedPermission.requestedPermissions.toSet())
+        permissionResult(NEARBY_WIFI_DEVICES)
+        assertEquals("AWARE", requireNotNull(shadowOf(app).nextStartedService).getStringExtra("transport"))
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
     @Test fun autoAsksForAvailableRadiosAndAcceptsOnlyAwareGrant() {
         enableAware()
-        assertEquals(setOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED), app.autoMethods(false))
+        assertEquals(listOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED),
+            app.autoMethods(false).toList())
         toggle.performClick()
         assertEquals(setOf(NEARBY_WIFI_DEVICES, BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, BLUETOOTH_SCAN, POST_NOTIFICATIONS),
             shadowOf(activity).lastRequestedPermission.requestedPermissions.toSet())
@@ -424,6 +493,144 @@ class TransportUiTest {
         assertTrue(selector.isEnabled)
     }
 
+    @Test fun fixedProviderCanSkipVisibilityWithoutDisablingClassicInAuto() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        codes.save(true, PairCode.generate())
+        ReflectionHelpers.setField(activity, "codes", codes)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, BLUETOOTH_SCAN)
+        val panel = activity.findViewById<View>(R.id.classic_reconnect_controls)
+        val option = activity.findViewById<CheckBox>(R.id.classic_saved)
+        assertFalse(panel.isShown)
+        activity.findViewById<Button>(R.id.fixed).performClick()
+        assertTrue(panel.isShown)
+        assertEquals(app.getString(R.string.bt_skip_visibility), option.text)
+        assertFalse(option.isChecked)
+        assertFalse(activity.findViewById<View>(R.id.classic_device_row).isShown)
+        option.performClick()
+        for (method in listOf(Transport.AUTO, Transport.CLASSIC)) {
+            select(method)
+            assertTrue(option.isChecked)
+            toggle.performClick()
+            assertNull(shadowOf(activity).nextStartedActivity)
+            val intent = requireNotNull(shadowOf(app).nextStartedService)
+            assertEquals(method.name, intent.getStringExtra("transport"))
+            assertTrue(intent.getBooleanExtra("host", false))
+            assertFalse(intent.getBooleanExtra("skipClassic", false))
+        }
+        select(Transport.CODED)
+        assertFalse(panel.isShown)
+        select(Transport.CLASSIC)
+        activity.findViewById<Button>(R.id.once).performClick()
+        assertFalse(panel.isShown)
+        toggle.performClick()
+        visibilityRequest()
+    }
+
+    @Test fun receiverManagesHintsWithoutPuttingAnAddressInPreferencesOrIntents() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        val memory = ClassicMemory(app, codes)
+        ReflectionHelpers.setField(activity, "codes", codes)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, BLUETOOTH_SCAN)
+        ShadowVpnService.setPrepareResult(null)
+        activity.findViewById<Button>(R.id.receiver).performClick()
+        activity.findViewById<Button>(R.id.fixed).performClick()
+        select(Transport.CLASSIC)
+        val panel = activity.findViewById<View>(R.id.classic_reconnect_controls)
+        val option = activity.findViewById<CheckBox>(R.id.classic_saved)
+        val pick = activity.findViewById<Button>(R.id.classic_device_pick)
+        assertFalse(panel.isShown)
+        val code = PairCode.generate()
+        codes.save(false, code)
+        Link.show(R.string.idle)
+        assertTrue(panel.isShown)
+        assertFalse(option.isShown)
+        assertFalse(pick.isShown)
+        val address = "12:34:56:78:9A:BC"
+        activity.findViewById<Button>(R.id.classic_device_add).performClick()
+        val add = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(requireNotNull(add.window).attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        val fields = shadowOf(add).view as LinearLayout
+        val input = fields.getChildAt(0) as EditText
+        input.setText("abc")
+        add.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        assertNotNull(input.error)
+        assertTrue(add.isShowing)
+        input.setText(address.lowercase())
+        (fields.getChildAt(1) as EditText).setText("Work phone")
+        add.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        assertTrue(option.isShown)
+        assertTrue(option.isChecked)
+        assertEquals(app.getString(R.string.bt_saved_connect), option.text)
+        assertFalse(activity.findViewById<CheckBox>(R.id.receiver_auto_switch).isChecked)
+        assertTrue(pick.isShown)
+        assertEquals("Work phone ($address)", pick.text)
+        memory.add("AA:BB:CC:DD:EE:FF", "Second")
+        Link.show(R.string.idle)
+        pick.performClick()
+        shadowOf(ShadowAlertDialog.getLatestAlertDialog()).clickOnItem(1)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(address, memory.load(code)?.address)
+        activity.findViewById<Button>(R.id.classic_device_alias).performClick()
+        val rename = ShadowAlertDialog.getLatestAlertDialog()
+        ((shadowOf(rename).view as LinearLayout).getChildAt(0) as EditText).setText("Primary")
+        rename.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        assertEquals("Primary ($address)", pick.text)
+        assertFalse(pick.isSaveEnabled)
+        toggle.performClick()
+        assertNull(shadowOf(activity).nextStartedActivity)
+        val intent = requireNotNull(shadowOf(app).nextStartedService)
+        assertEquals("CLASSIC", intent.getStringExtra("transport"))
+        assertTrue(intent.getBooleanExtra("savedClassic", false))
+        val extras = requireNotNull(intent.extras)
+        val prefs = app.getSharedPreferences("choices", 0).all.toString()
+        for (value in listOf(code, address, "Primary")) {
+            assertFalse(prefs.contains(value))
+            assertFalse(extras.toString().contains(value))
+        }
+        option.performClick()
+        assertNull(memory.load(code))
+        toggle.performClick()
+        shadowOf(activity).receiveResult(visibilityRequest(), Activity.RESULT_CANCELED, null)
+        val search = requireNotNull(shadowOf(app).nextStartedService)
+        assertFalse(search.getBooleanExtra("savedClassic", true))
+        activity.findViewById<Button>(R.id.classic_device_delete).performClick()
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("Second", memory.devices().single().alias)
+        Link.transport = Transport.CLASSIC
+        Link.show(R.string.active, false, fixed = true)
+        assertFalse(panel.isShown)
+        assertEquals("", pick.text)
+    }
+
+    @Test fun savedClassicTargetAvoidsReverseVisibilityDuringFixedSwitchOnly() {
+        val key = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { key }
+        val memory = ClassicMemory(app, codes)
+        codes.save(false, PairCode.generate())
+        memory.add("12:34:56:78:9A:BC", "Primary")
+        ReflectionHelpers.setField(activity, "codes", codes)
+        shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_ADVERTISE, BLUETOOTH_SCAN)
+        val changes = mutableListOf<Transport>()
+        Link.transport = Transport.AWARE
+        Link.switchOptions = setOf(Transport.CLASSIC)
+        Link.switchTransport = { changes.add(it) }
+        Link.show(R.string.active, false, fixed = true)
+        selectSwitch()
+        assertEquals(listOf(Transport.CLASSIC), changes)
+        assertNull(shadowOf(activity).nextStartedActivity)
+        Link.show(R.string.idle)
+        Link.switchOptions = setOf(Transport.CLASSIC)
+        Link.switchTransport = { changes.add(it) }
+        Link.show(R.string.active, false, fixed = false)
+        selectSwitch()
+        assertEquals(1, changes.size)
+        shadowOf(activity).receiveResult(visibilityRequest(), Activity.RESULT_CANCELED, null)
+        assertEquals(2, changes.size)
+    }
+
     @Test fun fixedProviderKeepsTimerAcrossVisibilityConfirmation() {
         val key = KeyGenerator.getInstance("AES").generateKey()
         val codes = FixedCodes(app) { key }
@@ -520,7 +727,7 @@ class TransportUiTest {
         assertFalse(renew.isShown)
     }
 
-    @Test fun awareControlPermissionIsOptionalForBothBluetoothReceivers() {
+    @Test fun awareControlPermissionIsOptionalForAllBluetoothReceivers() {
         enableAware()
         for (method in listOf(Transport.CLASSIC, Transport.CODED)) {
             assertTrue(NEARBY_WIFI_DEVICES in app.setupPermissions(method, false))
@@ -552,6 +759,7 @@ class TransportUiTest {
         val intent = requireNotNull(shadowOf(app).nextStartedService)
         assertEquals("CLASSIC", intent.getStringExtra("transport"))
         assertFalse(intent.hasExtra("device"))
+        assertFalse(intent.hasExtra("savedClassic"))
         assertEquals(code, intent.getStringExtra("code"))
         assertNull(shadowOf(activity).nextStartedActivity)
     }

@@ -61,7 +61,7 @@ internal class DirectReceiver(
                         classic.previousService = previousService
                         link = classic
                         classic.assist(code, fixed, scanBudget)
-                        classic.start(resume, remembered)
+                        classic.start(resume ?: remembered, fallbackToScan = resume == null && remembered != null)
                     } else {
                         val coded = CodedLink(context, main, false, id, ::progress, ::ready, ::fault)
                         link = coded

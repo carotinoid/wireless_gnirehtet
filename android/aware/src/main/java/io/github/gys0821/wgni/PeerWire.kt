@@ -17,7 +17,7 @@ import kotlin.concurrent.withLock
 // The service bounds Bluetooth setup by closing the socket on timeout.
 internal class PeerStream(
     val socket: Closeable, input: InputStream, output: OutputStream, val codedHints: Boolean = false,
-    val companionCode: String? = null
+    val companionCode: String? = null, val buffered: Boolean = false
 ) {
     constructor(socket: Socket) : this(socket, socket.getInputStream(), socket.getOutputStream())
     val input = DataInputStream(input)
@@ -82,9 +82,11 @@ internal class PeerWire(
     private enum class State { OPEN, STOPPING, REMOTE_STOP, CLOSED }
     private enum class Phase { QUEUED, WRITING, SENT, REQUESTED, ACCEPTED }
     private class Switch(val target: Transport, var phase: Phase)
-    private val input = DataInputStream(peer.input.buffered())
+    // WGB2 already buffers and authenticates whole records. Continue from
+    // that exact stream, including bytes read ahead during the handshake.
+    private val input = if (peer.buffered) peer.input else DataInputStream(peer.input.buffered())
     private val output = peer.output
-    // Give queued controls a turn between packets even when the relay
+    // Give queued controls a turn between bounded writes even when the relay
     // continually has data. The timer and socket close never need this lock.
     private val writeLock = ReentrantLock(true)
     private val switchWrite = Any()
@@ -118,7 +120,6 @@ internal class PeerWire(
     // returns -1. An EOF, including mid-frame, remains a transport failure.
     fun read(buf: ByteArray): Int {
         while (true) {
-            input.mark(1)
             when (val first = input.readUnsignedByte()) {
                 PING, PONG -> received(first)
                 SWITCH, SWITCH_ACK, SWITCH_REJECT -> readSwitch(first)
@@ -150,8 +151,7 @@ internal class PeerWire(
                     return -1
                 }
                 in 0x45..0x4f -> {
-                    input.reset()
-                    val n = Frames.read(input, buf)
+                    val n = Frames.read(input, buf, first)
                     validate(buf, n)
                     received(first)
                     return n
@@ -287,11 +287,7 @@ internal class PeerWire(
     }
 
     private fun validate(buf: ByteArray, n: Int) {
-        if (n !in 20..buf.size || buf[0].toInt() !in 0x45..0x4f ||
-            (buf[0].toInt() and 15) * 4 > n ||
-            (buf[2].toInt() and 255) * 256 + (buf[3].toInt() and 255) != n) {
-            throw IOException("Invalid IPv4 frame")
-        }
+        if (n <= 0 || Frames.completeSize(buf, 0, n) != n) throw IOException("Invalid IPv4 frame")
     }
 
     // The caller always supplies one whole IP packet. Only the single-reader
@@ -300,10 +296,28 @@ internal class PeerWire(
     fun write(buf: ByteArray, n: Int, relay: BluetoothRelay? = null): Int {
         validate(buf, n)
         val total = if (host && relay != null) relay.appendAcks(buf, n) else n
+        return writeFrames(buf, 0, total)
+    }
+
+    // Validate the entire Classic group before exposing any of it to the
+    // encrypted stream. A control byte can never be injected as a packet.
+    fun writeBatch(buf: ByteArray, offset: Int, size: Int): Int {
+        if (offset < 0 || size < 20 || offset > buf.size - size) throw IOException("Invalid IPv4 batch")
+        val end = offset + size
+        var next = offset
+        while (next < end) {
+            val n = Frames.completeSize(buf, next, end)
+            if (n == 0) throw IOException("Invalid IPv4 frame")
+            next += n
+        }
+        return writeFrames(buf, offset, size)
+    }
+
+    private fun writeFrames(buf: ByteArray, offset: Int, size: Int): Int {
         writeLock.withLock {
             if (state != State.OPEN) return 0
-            output.write(buf, 0, total)
-            return total
+            output.write(buf, offset, size)
+            return size
         }
     }
 
