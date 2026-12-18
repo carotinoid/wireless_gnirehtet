@@ -12,6 +12,7 @@ import android.location.LocationManager
 import android.net.wifi.aware.WifiAwareManager
 import android.os.Looper
 import android.view.View
+import android.view.Window
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
@@ -97,6 +98,27 @@ class TransportUiTest {
         shadowOf(app).grantPermissions(*granted)
         val results = prompt.requestedPermissions.map { app.checkSelfPermission(it) }.toIntArray()
         activity.onRequestPermissionsResult(prompt.requestCode, prompt.requestedPermissions, results)
+    }
+
+    private fun assertScreenshotsAllowed(window: Window?) {
+        assertEquals(0, requireNotNull(window).attributes.flags and WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    @Test fun mainScreenAndDialogsAllowScreenshots() {
+        fun checkDialog(button: Int) {
+            activity.findViewById<View>(button).performClick()
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            assertTrue(dialog.isShowing)
+            assertScreenshotsAllowed(dialog.window)
+            dialog.dismiss()
+        }
+
+        assertScreenshotsAllowed(activity.window)
+        checkDialog(R.id.transport_picker)
+        activity.findViewById<View>(R.id.fixed).performClick()
+        checkDialog(R.id.edit)
+        activity.findViewById<View>(R.id.receiver).performClick()
+        checkDialog(R.id.dns_edit)
     }
 
     @Test fun autoIsOnlyForProvidersAndChoicesSurviveChangingRoles() {
@@ -550,7 +572,7 @@ class TransportUiTest {
         val address = "12:34:56:78:9A:BC"
         activity.findViewById<Button>(R.id.classic_device_add).performClick()
         val add = ShadowAlertDialog.getLatestAlertDialog()
-        assertTrue(requireNotNull(add.window).attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+        assertScreenshotsAllowed(add.window)
         val fields = shadowOf(add).view as LinearLayout
         val input = fields.getChildAt(0) as EditText
         input.setText("abc")

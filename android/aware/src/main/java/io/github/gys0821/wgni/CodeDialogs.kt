@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.text.method.PasswordTransformationMethod
 import android.view.View
-import android.view.WindowManager
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -20,7 +19,6 @@ internal class CodeDialogs(private val activity: Activity, private val codes: Fi
     private fun show(dialog: AlertDialog) {
         dismiss()
         current = dialog
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener { if (current === dialog) current = null }
         dialog.show()
     }
