@@ -585,4 +585,30 @@ class PeerWireTest {
             }
         }
     }
+
+    @Test fun codedWireRelaxesHeartbeatIntervalAndMissThreshold() {
+        val peer = Peer()
+        val late = mutableListOf<Long>()
+        PeerWire(PeerStream(peer), { peer.events.add("timeout") }, { peer.events.add("error") },
+            { peer.timer.now }, peer.timer, onLate = { late.add(peer.timer.now) }, coded = true).use { wire ->
+            wire.start()
+            peer.timer.advance(20_000)
+            peer.expect(1)
+            assertTrue(late.isEmpty())
+            // First miss at +15s triggers onLate (35s total).
+            peer.timer.advance(15_000)
+            peer.expect(1)
+            assertEquals(listOf(35_000L), late)
+            // Two more 15s intervals (65s total) still do not time out on Coded.
+            peer.timer.advance(15_000)
+            peer.expect(1)
+            peer.timer.advance(15_000)
+            peer.expect(1)
+            assertTrue(peer.events.isEmpty())
+            // Fourth missed response (80s total) expires.
+            peer.timer.advance(15_000)
+            assertEquals("timeout", peer.events.poll())
+            assertTrue(peer.closed.await(3, SECONDS))
+        }
+    }
 }

@@ -354,4 +354,101 @@ class TransferSessionTest {
             }
         }
     }
+
+    @Test fun codedDnsCacheCoalescesInFlightQueriesAndServesCachedRepliesLocally() {
+        val dnsServer = InetAddress.getByName("1.1.1.1")
+        val clientIp = InetAddress.getByName("10.0.0.2")
+        fun dnsPacket(reply: Boolean, txId: Int, clientPort: Int): ByteArray {
+            val qname = byteArrayOf(7) + "example".toByteArray() + byteArrayOf(3) + "com".toByteArray() + byteArrayOf(0)
+            val dns = if (!reply) {
+                byteArrayOf((txId ushr 8).toByte(), txId.toByte(), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0) +
+                    qname + byteArrayOf(0, 1, 0, 1)
+            } else {
+                byteArrayOf((txId ushr 8).toByte(), txId.toByte(), 0x81.toByte(), 0x80.toByte(), 0, 1, 0, 1, 0, 0, 0, 0) +
+                    qname + byteArrayOf(0, 1, 0, 1, 0xc0.toByte(), 0x0c, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 93, 184.toByte(), 216.toByte(), 34)
+            }
+            val total = 28 + dns.size
+            val udpLen = 8 + dns.size
+            val src = if (reply) dnsServer else clientIp
+            val dst = if (reply) clientIp else dnsServer
+            val srcPort = if (reply) 53 else clientPort
+            val dstPort = if (reply) clientPort else 53
+            return ByteArray(total).apply {
+                this[0] = 0x45
+                this[2] = (total ushr 8).toByte(); this[3] = total.toByte()
+                this[8] = 64; this[9] = 17
+                src.address.copyInto(this, 12); dst.address.copyInto(this, 16)
+                this[20] = (srcPort ushr 8).toByte(); this[21] = srcPort.toByte()
+                this[22] = (dstPort ushr 8).toByte(); this[23] = dstPort.toByte()
+                this[24] = (udpLen ushr 8).toByte(); this[25] = udpLen.toByte()
+                dns.copyInto(this, 28)
+            }
+        }
+
+        val tun = TestTun()
+        var now = 1_000L
+        val cache = DnsCache(listOf(dnsServer)) { now }
+        TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
+            session.attempt().use { it.attach({ tun }) { _, _ -> } }
+            provider(true).use { host ->
+                Transfer(
+                    protect = { true }, establish = { null },
+                    active = { b.add("active") }, failure = { fault, _ -> b.add(fault.name) },
+                    dnsCache = cache, enhanced = true, window = null,
+                    accepted = { b.add(it.toString()) }, tunnel = session
+                ).use { guest ->
+                    listener().use { server ->
+                        val outbound = Socket(local, server.localPort)
+                        val inbound = server.accept()
+                        guest.bluetooth(stream(outbound), false, Transport.CODED, code, true)
+                        host.bluetooth(stream(inbound), true, Transport.CODED, code, true, server.localPort)
+                        server.accept().use { relay ->
+                            relay.soTimeout = 3000
+                            DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)
+                            assertEquals("active", a.next())
+                            assertEquals(window.toString(), b.next())
+                            assertEquals("active", b.next())
+
+                            val q1 = dnsPacket(false, 0x1001, 51001)
+                            val q2 = dnsPacket(false, 0x1002, 51002)
+                            tun.send(q1)
+                            tun.send(q2)
+
+                            // Only q1 reaches the relay; q2 is coalesced on B.
+                            val received = ByteArray(q1.size)
+                            DataInputStream(relay.getInputStream()).readFully(received)
+                            assertArrayEquals(q1, received)
+
+                            // Relay replies once; both q1 and q2 arrive on TUN.
+                            val r1 = dnsPacket(true, 0x1001, 51001)
+                            relay.getOutputStream().write(r1)
+                            val first = tun.incoming.next()
+                            val second = tun.incoming.next()
+                            assertNotNull(first)
+                            assertNotNull(second)
+                            val ports = setOf(
+                                ((first!![22].toInt() and 0xff) shl 8) or (first[23].toInt() and 0xff),
+                                ((second!![22].toInt() and 0xff) shl 8) or (second[23].toInt() and 0xff)
+                            )
+                            assertEquals(setOf(51001, 51002), ports)
+
+                            // Third query hits local cache without touching the relay.
+                            val q3 = dnsPacket(false, 0x1003, 51003)
+                            tun.send(q3)
+                            val cached = tun.incoming.next()
+                            assertNotNull(cached)
+                            assertEquals(51003, ((cached!![22].toInt() and 0xff) shl 8) or (cached[23].toInt() and 0xff))
+                            assertEquals(0x1003, ((cached[28].toInt() and 0xff) shl 8) or (cached[29].toInt() and 0xff))
+                            assertEquals(1L, cache.coalesced)
+                            assertEquals(1L, cache.hits)
+                            assertEquals(q1.size.toLong(), guest.sample().sent)
+                            host.requestStop()
+                            host.close()
+                            assertEquals("REMOTE_STOP", b.next())
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

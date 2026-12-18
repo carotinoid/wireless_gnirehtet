@@ -61,7 +61,8 @@ internal class PeerWire(
     private val onRejected: (Transport) -> Unit = {},
     private val onBoost: (() -> Unit)? = null,
     private val onCoding: ((Int) -> Unit)? = null,
-    private val onCompanion: (() -> Unit)? = null
+    private val onCompanion: (() -> Unit)? = null,
+    coded: Boolean = false
 ) : Closeable {
     private companion object {
         const val PING = 1
@@ -75,9 +76,14 @@ internal class PeerWire(
         const val COMPANION = 9
         const val IDLE_MS = 20_000L
         const val RESPONSE_MS = 10_000L
+        const val CODED_RESPONSE_MS = 15_000L
         const val MAX_MISSES = 3
+        const val CODED_MAX_MISSES = 4
         const val STOP_MS = 300L
     }
+
+    private val responseMs = if (coded) CODED_RESPONSE_MS else RESPONSE_MS
+    private val maxMisses = if (coded) CODED_MAX_MISSES else MAX_MISSES
 
     private enum class State { OPEN, STOPPING, REMOTE_STOP, CLOSED }
     private enum class Phase { QUEUED, WRITING, SENT, REQUESTED, ACCEPTED }
@@ -346,13 +352,13 @@ internal class PeerWire(
                 scheduleCheck(deadline - now)
                 return
             }
-            expired = probes >= MAX_MISSES
+            expired = probes >= maxMisses
             if (expired) {
                 state = State.CLOSED
             } else {
                 probes++
-                deadline = now + RESPONSE_MS
-                scheduleCheck(RESPONSE_MS)
+                deadline = now + responseMs
+                scheduleCheck(responseMs)
                 enqueue(PING)
                 // Signal the first missed response interval once per quiet spell.
                 if (probes != 2) return
