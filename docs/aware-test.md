@@ -1,6 +1,6 @@
-# WGNI Aware 0.6.0 · Device test checklist
+# WGNI Aware 0.6.1 · Device test checklist
 
-**A** shares internet access. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same [0.6.0 release APK](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) (version code 14). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, see the [Classic checks](#10-test-classic-discovery-and-switching), [LE Long Range tests](#11-compare-le-long-range-downloads-and-uploads) and [receiver selection and switching](bluetooth-test.md).
+**A** shares internet access. **B** receives it. **C** is a third device used only to scan for Wi-Fi networks. Run these checks on physical devices with the same [0.6.1 APK](../README.md#build) (version code 15). Select **Wi-Fi Aware** on A and B for sections 1–9. For sections 1–6, leave **Use --timer relay** off and run the regular relay. See [section 8](#8-check-buttons-settings-and-language) for the interface and [section 9](#9-check-the-connection-log) for the connection log. For Bluetooth, see the [Classic checks](#10-test-classic-discovery-and-switching), [LE Long Range tests](#11-compare-le-long-range-downloads-and-uploads) and [receiver selection and switching](bluetooth-test.md).
 
 ## 1. Check the Wi-Fi network list
 
@@ -31,7 +31,7 @@ On A and B, leave Wi-Fi on and turn off mobile hotspots and Wi-Fi Direct. Before
 
 ## 3. Diagnose a disconnect after code entry
 
-1. Install the 0.6.0 APK on both devices and select **One-time code**. Run just one relay in Termux on A. Tap **Start sharing** on A, enter the new code on B and tap **Connect**. Approve the VPN if prompted.
+1. Install the 0.6.1 APK on both devices and select **One-time code**. Run just one relay in Termux on A. Tap **Start sharing** on A, enter the new code on B and tap **Connect**. Approve the VPN if prompted.
 2. When B shows the VPN icon, open a new HTTPS page with all other internet connections on B disabled.
 3. If the test fails, open **Log** on both devices. Tap the first warning or failure near the time of the interruption. Compare the setup stage, status and diagnostic identifier with the table below. Record both models, Android versions and whether the VPN icon appeared on B. **Never record the 16-character code or relay PIN.**
 
@@ -78,14 +78,14 @@ If you deleted the fixed code in section 4, save a matching code on both devices
 - [ ] Disconnect B, select **Cloudflare** and save. Reopen the app and reconnect with the existing fixed code. Verify that the saved DNS choice persists and that editing is disabled while connected.
 - [ ] Choose **Custom**. Test one IPv4 address, then two. Enter `001.001.001.001` for **DNS 1** and `1.1.1.1` for **DNS 2**. Verify that only one copy of `1.1.1.1` is saved.
 - [ ] Check that the app rejects a blank **DNS 1**, octets above 255, `10.0.0.2`, `10.0.2.2`, loopback and link-local addresses, IPv6, hostnames and addresses with a port.
-- [ ] With both devices on 0.6.0, test private and carrier-grade NAT (CGNAT) DNS addresses separately on B. Use test servers reachable from A’s relay. Verify that the servers receive queries from B without another prompt on A. If A’s relay can reach an internal test server through a VPN while WGNI still uses mobile data as its default network, also check HTTPS access from B.
+- [ ] With both devices on 0.6.1, test private and carrier-grade NAT (CGNAT) DNS addresses separately on B. Use test servers reachable from A’s relay. Verify that the servers receive queries from B without another prompt on A. If A’s relay can reach an internal test server through a VPN while WGNI still uses mobile data as its default network, also check HTTPS access from B.
 - [ ] If you manage a test DNS server, save only its address. Pause replies on UDP port 53 and send a query from B. After about eight seconds, B should show **Connected · DNS response delayed** and stay connected. In **Diagnostics**, check the slow query count. Restore replies. Allow 30 seconds for unanswered queries to expire, then make a new query. Verify that a matching answer clears the warning.
 - [ ] With a controlled resolver, return `SERVFAIL` for a test query. Check for an increase in DNS errors and a last error of RCODE 2. Return `NXDOMAIN` for a different test name. Verify that this negative answer does not increase the error count.
 - [ ] Restore **Default** on B and reconnect. If the app reports a DNS configuration error, save a valid address and try again. A successful HTTPS request alone cannot identify which resolver handled the query.
 
 ## 6. Test idle connections and automatic recovery
 
-Install 0.6.0 on both devices and connect with a fixed code. Open a fresh HTTPS page on B before and after each test. For any failure, record the time, messages on both devices, screen and power-saving states, and any displayed frequency and retry count. Record whether the connection stayed up or recovered after a break.
+Install 0.6.1 on both devices and connect with a fixed code. Open a fresh HTTPS page on B before and after each test. For any failure, record the time, messages on both devices, screen and power-saving states, and any displayed frequency and retry count. Record whether the connection stayed up or recovered after a break.
 
 - [ ] Leave the devices side by side for 10 minutes without downloads or streaming. In **Diagnostics**, check that the peer response age resets as frames arrive. Then leave both screens off for at least 30 minutes. Wake the devices and check internet access without reconnecting manually. On B, check **Diagnostics** for automatic recoveries and **Log** for warnings during the interval.
 - [ ] Take B out of range. Verify that B shows **Reconnecting** and the VPN icon. After more than two minutes, return to range and verify that B reconnects automatically with the same DNS settings. On B, turn Wi-Fi off briefly and back on to test recovery again.
@@ -94,7 +94,7 @@ Install 0.6.0 on both devices and connect with a fixed code. Open a fresh HTTPS 
 - [ ] During recovery, tap **Disconnect** on B. The VPN icon should disappear and B should stay disconnected when back in range. Reconnect and repeat by revoking WGNI’s VPN permission in B’s Android settings.
 - [ ] While connected, tap **Stop allowing** on A and check that B disconnects when it receives the signal. Reconnect, move B out of range and stop allowing connections on A. Allow connections again with the same code. When B returns, it should detect the new session and stop recovery. Tap **Connect** on B to join the new session.
 - [ ] Attempt the first connection on B before A allows connections. Verify that B times out after two minutes with no VPN left running. Separately, connect with a one-time code, move B out of range and return. B should stay disconnected.
-- [ ] If a device running 0.4.1 is available, pair it with a device running 0.6.0 and test both role assignments. HTTPS should work. Automatic recovery should stay disabled.
+- [ ] If a device running 0.4.1 is available, pair it with a device running 0.6.1 and test both role assignments. HTTPS should work. Automatic recovery should stay disabled.
 
 ## 7. Test timed sharing
 
@@ -102,7 +102,7 @@ On A, stop the regular relay and follow the [sharing timer instructions](../READ
 
 - [ ] Verify that only **A · Provider → Fixed code** offers the timer. With the timer enabled, a blank or invalid duration, a wrong PIN or a missing relay must prevent sharing.
 - [ ] Choose an 8-digit PIN starting with zero. Reopen the app and restart the script. Check that the saved PIN works with the input blank. Use `--set-pin` to change it. Verify that the previous PIN fails and the new one works. Forget the PIN in the app and confirm that the fixed code remains.
-- [ ] In Termux run `bash "$HOME/wgni-0.6.0/relay.sh" --timer` or substitute your installed relay folder. In WGNI enable **Use --timer relay** and turn off **Sharing timer**. Connect B, enter one minute on A and tap **Start timer**. Enter three minutes and tap **Apply new time**. Verify that B can still open a new page after the first deadline. Shorten it to one minute and check the new countdown.
+- [ ] In Termux run `bash "$HOME/wgni-0.6.1/relay.sh" --timer` or substitute your installed relay folder. In WGNI enable **Use --timer relay** and turn off **Sharing timer**. Connect B, enter one minute on A and tap **Start timer**. Enter three minutes and tap **Apply new time**. Verify that B can still open a new page after the first deadline. Shorten it to one minute and check the new countdown.
 - [ ] Before expiry, tap **Turn off timer**. Check that the countdown disappears from the app and notification. Wait past the last deadline. Verify that B is still connected and the same relay is running. Restart the timer and verify automatic shutdown.
 - [ ] On Android 12 or later, deny **Alarms & reminders** access and verify that timed sharing stays off. Grant access, return and tap **Allow connections** again.
 - [ ] Set one minute, lock A and leave B disconnected. After expiry, verify that A has stopped waiting, the notification is gone, Termux shows the prompt and B cannot connect.

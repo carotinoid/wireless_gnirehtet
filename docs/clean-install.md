@@ -1,4 +1,6 @@
-# WGNI Aware 0.6.0 · Migration from 0.1.0
+# WGNI Aware · Migration from 0.1.0
+
+This guide uses the signed 0.6.0 release. For a [local 0.6.1 build](../README.md#build), use its debug APK (version code 15) on both devices and substitute the version of your extracted relay in the commands below.
 
 **Upgrading from 0.2.0 or later?** Skip the 0.1.0 cleanup. Tap **Disconnect** on B and stop sharing on A. In fixed mode, tap **Stop allowing** on A. Install [WGNI Aware 0.6.0](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) (version code **14**) on both devices. The release uses the same signing certificate as the 0.5.0 release and the 0.6.0 preview with version code 14. In-place updates with a matching signature retain saved codes, the relay PIN and DNS settings.
 

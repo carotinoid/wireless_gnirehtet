@@ -386,15 +386,14 @@ class TransferSessionTest {
         }
 
         val tun = TestTun()
-        var now = 1_000L
-        val cache = DnsCache(listOf(dnsServer)) { now }
+        val cache = DnsCache(listOf(dnsServer)) { 1_000L }
         TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
             session.attempt().use { it.attach({ tun }) { _, _ -> } }
             provider(true).use { host ->
                 Transfer(
                     protect = { true }, establish = { null },
                     active = { b.add("active") }, failure = { fault, _ -> b.add(fault.name) },
-                    dnsCache = cache, enhanced = true, window = null,
+                    dnsCache = cache, enhanced = true, window = null, checkQuality = { quality.add(true) },
                     accepted = { b.add(it.toString()) }, tunnel = session
                 ).use { guest ->
                     listener().use { server ->
@@ -413,11 +412,13 @@ class TransferSessionTest {
                             val q2 = dnsPacket(false, 0x1002, 51002)
                             tun.send(q1)
                             tun.send(q2)
+                            tun.send(udp)
 
-                            // Only q1 reaches the relay; q2 is coalesced on B.
-                            val received = ByteArray(q1.size)
+                            // Wait for a later non-DNS packet so q2 must be processed before r1.
+                            val received = ByteArray(q1.size + udp.size)
                             DataInputStream(relay.getInputStream()).readFully(received)
-                            assertArrayEquals(q1, received)
+                            assertArrayEquals(q1 + udp, received)
+                            assertEquals(1L, cache.coalesced)
 
                             // Relay replies once; both q1 and q2 arrive on TUN.
                             val r1 = dnsPacket(true, 0x1001, 51001)
@@ -441,7 +442,15 @@ class TransferSessionTest {
                             assertEquals(0x1003, ((cached[28].toInt() and 0xff) shl 8) or (cached[29].toInt() and 0xff))
                             assertEquals(1L, cache.coalesced)
                             assertEquals(1L, cache.hits)
-                            assertEquals(q1.size.toLong(), guest.sample().sent)
+                            assertEquals(received.size.toLong(), guest.sample().sent)
+
+                            // A local reply can also hit a full TUN queue.
+                            tun.dropNext = 1
+                            tun.send(q3)
+                            assertEquals(true, quality.next())
+                            assertEquals(1L, guest.sample().dropped)
+                            assertEquals(2L, cache.hits)
+                            assertNull(tun.incoming.poll())
                             host.requestStop()
                             host.close()
                             assertEquals("REMOTE_STOP", b.next())

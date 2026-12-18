@@ -1,11 +1,11 @@
-# WGNI 0.6.0 · 통신 방식 선택 및 전환 실기기 테스트
+# WGNI 0.6.1 · 통신 방식 선택 및 전환 실기기 테스트
 
 [설치와 릴레이 실행](../README.md#install-or-update) · [English checklist](#english-checklist) · [전송 원리](how-it-works.md#bluetooth-setup)
 
 ## 준비
 
-1. [0.6.0 릴리스](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0)에서 `WGNI-Aware-0.6.0-release.apk`(버전 코드 14)를 내려받아 Android 11 이상인 두 기기에 설치합니다. 0.5.0 릴리스 및 0.6.0 미리보기 빌드 14와 서명 인증서가 같습니다. 기본 화면에서 **로그**, **진단**, **설정**이 순서대로 표시되는지 확인합니다. **로그**에서는 지난 연결 기록을, **진단**에서는 실시간 상태와 인터넷 검사 기능을 확인합니다.
-2. **A · 제공 기기**에서 WGNI의 기본 네트워크로 인터넷 연결이 확인된 모바일 데이터나 인터넷을 지원하는 VPN을 사용합니다. Wi-Fi만으로는 공유할 수 없습니다. 처음 설치할 때는 `wgni-aware-0.6.0.zip`을 Termux 홈 폴더에 풀고 `bash "$HOME/wgni-0.6.0/relay.sh"`를 실행합니다. 기존 0.5.0 릴레이를 계속 사용하면 경로의 폴더명을 `wgni-0.5.0`으로 바꾸세요. **B · 수신 기기**의 모바일 데이터와 다른 VPN을 끕니다. 세 방식을 모두 시험할 때에는 양쪽 기기에서 Wi-Fi와 블루투스를 켜고 B의 Wi-Fi 공유기 연결은 해제합니다.
+1. [빌드 안내](../README.md#build)에 따라 만든 동일한 0.6.1 APK(버전 코드 15)를 Android 11 이상인 두 기기에 설치합니다. 기존 앱을 업데이트하려면 서명 키가 같아야 합니다. 기본 화면에서 **로그**, **진단**, **설정**이 순서대로 표시되는지 확인합니다. **로그**에서는 지난 연결 기록을, **진단**에서는 실시간 상태와 인터넷 검사 기능을 확인합니다.
+2. **A · 제공 기기**에서 WGNI의 기본 네트워크로 인터넷 연결이 확인된 모바일 데이터나 인터넷을 지원하는 VPN을 사용합니다. Wi-Fi만으로는 공유할 수 없습니다. 처음 설치할 때는 `wgni-aware-0.6.1.zip`을 Termux 홈 폴더에 풀고 `bash "$HOME/wgni-0.6.1/relay.sh"`를 실행합니다. 기존 0.5.0 또는 0.6.0 릴레이를 계속 사용하면 경로에 해당 버전의 폴더명을 쓰세요. **B · 수신 기기**의 모바일 데이터와 다른 VPN을 끕니다. 세 방식을 모두 시험할 때에는 양쪽 기기에서 Wi-Fi와 블루투스를 켜고 B의 Wi-Fi 공유기 연결은 해제합니다.
 3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. A가 역방향 탐색을 하려면 A에도 같은 설정이 필요합니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 양쪽 코드 종류와 코드는 일치해야 합니다. 앱에서 생성한 임의의 코드를 사용하세요. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
 
 **A의 VPN을 공유할 때**는 WGNI와 Termux를 모두 VPN 적용 대상에 포함하세요. 분할 터널링 설정에 따라 릴레이가 VPN을 거치지 않을 수 있습니다. B에서 예상한 공인 IP가 보이는지 또는 접근 권한이 있는 내부 사이트가 열리는지 확인하세요. B는 Termux가 접근할 수 있는 내부망에도 접속할 수 있으므로 신뢰하는 기기에만 코드를 알려 주세요. Wi-Fi를 끄는 전환 시험에서는 A의 VPN이 모바일 데이터를 사용하도록 하세요.
@@ -105,6 +105,14 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 
 절약량은 블루투스 암호화에 쓰는 길이 정보와 인증 태그의 감소분입니다. 모든 TCP 확인 패킷은 순서대로 전달됩니다. 앱의 송수신량은 기존과 같이 IP 패킷 전체를 집계합니다.
 
+## 장거리 LE에서 DNS 캐시 확인
+
+직접 관리하는 DNS 서버 두 대를 B의 **사용자 지정** DNS로 설정합니다. 장거리 LE로 연결한 뒤 B에서 로컬 캐시를 거치지 않는 도구로 같은 이름을 UDP 53번 포트에 질의합니다. 각 서버의 질의 기록과 응답을 대조합니다.
+
+1. 첫 서버가 응답하기 전에 같은 질의를 다른 포트에서 보냅니다. 8초 안에 서버에는 질의가 한 번 도착하고 두 요청 모두 응답을 받아야 합니다.
+2. TTL이 10초인 응답을 받은 뒤 같은 서버에 다시 질의합니다. TTL이 줄어드는지, 만료 뒤에는 서버에 새 질의가 도착하는지 확인합니다.
+3. 같은 이름을 두 번째 서버에 질의해 해당 서버의 응답이 오는지 확인합니다. 클래식으로 전환했다가 장거리 LE로 돌아온 뒤 첫 서버에도 새 질의가 도착해야 합니다.
+
 ## 장거리 LE 다운로드와 업로드 비교
 
 장거리 모드에서 B는 처음 감지한 신호가 강하면 속도에 유리한 S=2를, 약하거나 강도를 알 수 없으면 거리에 유리한 S=8을 요청합니다. 연결 후에는 약 5초마다 최근 신호 세기(RSSI), 송수신량과 전송 지연을 살펴 요청을 조절합니다. 양쪽 앱이 지원하면 B가 암호화된 연결로 A에도 같은 코딩을 요청합니다. **Android에서 확인할 수 있는 값은 양방향 LE Coded PHY입니다.** 표시된 S=2와 S=8은 요청값이며 실제 적용 여부는 확인할 수 없습니다. 코딩을 조절해도 통신 방식은 장거리 LE로 유지됩니다.
@@ -127,7 +135,7 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 
 ## English checklist
 
-1. Install the same 0.6.0 release APK (version code 14) on both devices and [start the relay on A](../README.md#install-or-update). Use validated mobile data or an internet-capable default VPN on A. For VPN sharing, include WGNI and Termux and verify the route from B. Disable B’s mobile data and disconnect B from Wi-Fi access points. Enable both radios for switching tests.
+1. Install the same [0.6.1 APK](../README.md#build) (version code 15) on both devices and [start the relay on A](../README.md#install-or-update). Use validated mobile data or an internet-capable default VPN on A. For VPN sharing, include WGNI and Termux and verify the route from B. Disable B’s mobile data and disconnect B from Wi-Fi access points. Enable both radios for switching tests.
 2. Start with two unpaired devices on the same build. Set A to **Auto · B chooses**. On B, connect and use **Switch connection method** to move between the offered methods. Verify that the VPN remains open and a sharing timer continues to count down. Follow [Connect the devices](../README.md#connect-the-devices) for each method. Allow temporary Classic visibility on A. Verify that B discovers A without a device picker. After A’s visibility expires, allow B to be visible and check that a reverse connection works without touching A. See the [reverse test checklist](aware-test.md#10-test-classic-discovery-and-switching). Check RFCOMM for Classic and LE L2CAP CoC for Long Range in **Diagnostics**. B should show the initial bidirectional LE Coded check.
 3. Open a new HTTPS page on B. Compare traffic, DNS and peer activity. Optionally approve [Check internet](../README.md#connection-log) on each device. Verify that a mismatched code prevents access.
 4. In fixed mode, toggle Bluetooth on B and check reconnection to the same session. Test a deliberate stop and timer expiry separately. Compare **Log** on both devices and verify that the exported text includes the method and omits secrets, device addresses and aliases.

@@ -160,7 +160,7 @@ internal class AutoProvider(
             }
             try {
                 // Bluetooth has no socket read timeout during the mutual proof.
-                main.postDelayed(timeout, 20_000L)
+                main.postDelayed(timeout, method.handshakeTimeoutMs)
                 val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
                 newTransfer(true).bluetooth(peer, true, method, credential, fixed, radio = link as? CodedLink)
             } catch (e: Exception) {

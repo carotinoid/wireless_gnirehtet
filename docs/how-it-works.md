@@ -1,4 +1,4 @@
-# WGNI Aware 0.6.0 · How it works
+# WGNI Aware 0.6.1 · How it works
 
 [Setup](../README.md) · [DNS](#dns-server-selection-and-response-checks) · [Reconnection](#standby-and-reconnection) · [Sharing timer](#sharing-timer) · [Diagnostics](#connection-log) · [Source](#source)
 
@@ -33,7 +33,7 @@ sequenceDiagram
     end
 ```
 
-The diagram assumes both devices run the **0.6.0 release APK** (version code 14). WGNI [checks idle connections](#idle-link-checks) in both modes and [automatically retries](#standby-and-reconnection) after an unexpected disconnection in fixed mode. The [sharing timer](#sharing-timer) adds a local control connection on A. B’s [DNS settings](#dns-server-selection-and-response-checks) still apply.
+The diagram assumes both devices run the **0.6.1 APK** (version code 15). WGNI [checks idle connections](#idle-link-checks) in both modes and [automatically retries](#standby-and-reconnection) after an unexpected disconnection in fixed mode. The [sharing timer](#sharing-timer) adds a local control connection on A. B’s [DNS settings](#dns-server-selection-and-response-checks) still apply.
 
 Open [**Settings → Language**](../README.md#language-settings) to choose **System default**, English, Simplified Chinese or Korean. Android 13 and later sync this choice with the system’s per-app language settings. On Android 11 and 12, WGNI saves it locally. A and B can use different languages. The **Receiver DNS** section on the same screen lets you configure DNS for the next VPN connection on B.
 
@@ -118,7 +118,7 @@ With **Connect to saved device** enabled, B can try the selected address at the 
 
 #### Bluetooth LE Long Range
 
-A advertises its service UUID and dynamic channel number (PSM) using connectable extended advertising on LE Coded. B checks the primary and secondary advertising PHY and reads the negotiated transmit and receive PHY over GATT. Both directions must report LE Coded before B opens the LE L2CAP connection-oriented channel (CoC). B keeps GATT open and stops on a reported loss of the coded PHY. Classic’s BLE discovery helper carries no internet traffic and does not require LE Coded.
+A advertises its service UUID and dynamic channel number (PSM) using connectable extended advertising on LE Coded. B checks the primary and secondary advertising PHY and reads the negotiated transmit and receive PHY over GATT. If the initial PHY read reports a transient error, B schedules one retry after 1.5 seconds within the original deadline. Both directions must report LE Coded before B opens the LE L2CAP connection-oriented channel (CoC). B keeps GATT open and stops on a reported loss of the coded PHY. Classic’s BLE discovery helper carries no internet traffic and does not require LE Coded.
 
 **Coding and priority.** B uses the received signal strength (RSSI) of the matching advertisement to request S=2 for speed at −75 dBm or stronger. Otherwise it starts with S=8 for range, including when RSSI is unavailable. During an active session, B checks fresh signal readings and traffic about every five seconds. Separate thresholds and waiting periods help avoid repeated changes near a boundary.
 
@@ -138,6 +138,8 @@ B accepts two weak readings five to ten seconds apart even if one intermediate r
 **Packet sizes.** B requests an ATT MTU of 247 bytes through GATT. Starting with Android 14, the stack requests 517 bytes for the first GATT MTU request on a connection and ignores subsequent requests. The negotiated value can be smaller. The ATT MTU does not directly set the data channel’s CoC MTU or Bluetooth link-layer Data Length Extension (DLE). User traffic runs over CoC.
 
 #### Authentication
+
+Once a Bluetooth socket opens, both peers allow up to 35 seconds for the Long Range handshake and 20 seconds for Classic. These limits also apply when A offers Auto. An earlier session or handover deadline still takes priority.
 
 Both methods use Android socket APIs that allow unpaired devices. WGNI supplies authentication and encryption at the application layer. Each WGB2 greeting carries a 32-byte challenge. Long Range peers that support coding hints start with the six ASCII bytes `WGCOD1`. An optional `WGAWR1` marker starts at byte offset 0 for Classic or 6 for Long Range. The remaining bytes are fresh random data, at least 20 bytes per peer. Each peer verifies the other role’s HMAC-SHA256 proof over both greetings, scoped to the method and code type. B sends a coding or control link request only when both peers advertised the corresponding support.
 
@@ -183,9 +185,13 @@ B reads each octet as decimal, strips leading zeros and saves duplicate addresse
 
 WGNI excludes `0.0.0.0/8`, loopback (`127.0.0.0/8`), link-local (`169.254.0.0/16`) and addresses whose first octet is 224 or higher. It also excludes B’s TUN address `10.0.0.2` and `10.0.2.2`, which gnirehtet maps to A’s loopback. Version 0.4.1 also accepts documentation and test address ranges excluded in 0.4.0. Saving an address does not verify server reachability.
 
-Ordinary DNS queries follow the same path as other IPv4 packets. A’s relay forwards them to the selected server on UDP or TCP port 53. All three methods encrypt the link between A and B. Choosing an address alone does not encrypt DNS traffic beyond A. Android Private DNS and apps using DNS over HTTPS (DoH) may handle queries differently.
+Forwarded DNS queries follow the same path as other IPv4 packets. A’s relay forwards them to the selected server on UDP or TCP port 53. All three methods encrypt the link between A and B. Choosing an address alone does not encrypt DNS traffic beyond A. Android Private DNS and apps using DNS over HTTPS (DoH) may handle queries differently.
 
-B tracks up to 128 pending IPv4 UDP port 53 queries to its configured servers in memory. It matches replies by server, client port and DNS transaction ID after writing them to TUN. Repeated requests with the same key keep the original deadline. The monitor ignores TCP and encrypted DNS and never collects query names or generates traffic.
+**Long Range DNS cache.** On LE Coded, B temporarily holds DNS questions and answers in memory for this connection. It combines identical plain UDP queries to the same configured resolver, including basic EDNS0 requests with the same advertised size and no options. After eight seconds of silence another request can go upstream. Each caller receives a reply with its own port and transaction ID.
+
+B reuses up to 512 positive answers for the shortest record TTL or five minutes, whichever comes first. A cache hit reports the remaining lifetime. Zero-TTL, negative, truncated and error replies stay out of the cache. Changing connections clears the cache. Wi-Fi Aware and Classic forward queries directly.
+
+**Diagnostics.** B tracks up to 128 pending forwarded IPv4 UDP port 53 queries to its configured servers in memory. It matches replies by server, client port and DNS transaction ID after writing them to TUN. Repeated requests with the same key keep the original deadline. The monitor ignores TCP and encrypted DNS and never collects query names or generates traffic.
 
 After eight seconds without a match, B shows **Connected · DNS response delayed** and keeps the VPN open. Entries expire after 30 seconds. The warning clears once a matching answer has arrived and all overdue requests have been answered or expired. Expiry by itself cannot clear a warning. A negative answer such as `NXDOMAIN` counts as a valid response. Resolver errors such as `SERVFAIL` and `REFUSED` count separately, even when the response arrives quickly.
 
@@ -210,9 +216,9 @@ Each extra ACK in a group saves one two-byte length and one 16-byte authenticati
 
 ## Idle link checks
 
-Since 0.4.2, WGNI enables TCP keepalive (`SO_KEEPALIVE`) on the socket between devices. With 0.4.2 or later on both devices, either side queues a `PING` after **20 seconds without receiving anything**. The peer replies with a `PONG`. Ordinary packets and heartbeat signals from the peer both reset the idle timer. After three consecutive 10-second waits without receiving anything, WGNI reports a `HEARTBEAT` failure. If Android reports a lost data path first, WGNI acts immediately.
+Since 0.4.2, WGNI enables TCP keepalive (`SO_KEEPALIVE`) on the socket between devices. With 0.4.2 or later on both devices, either side queues a `PING` after **20 seconds without receiving anything**. The peer replies with a `PONG`. Ordinary packets and heartbeat signals from the peer both reset the idle timer. With 0.6.1 on both devices, Long Range allows four 15-second waits for a reply. Classic and Wi-Fi Aware allow three 10-second waits. If Android reports a lost data path first, WGNI acts immediately.
 
-The timeout normally occurs about 50 seconds after the last incoming packet. A blocked local write can prevent queued checks from going out. The diagnostics count completed `PING` writes and received `PONG` signals for this connection, so a timeout can occur with fewer than three writes. If power saving delays a check, WGNI counts only one interval. If Android ends only discovery, WGNI keeps using the established data path and socket while they remain healthy.
+A `HEARTBEAT` failure normally occurs about 80 seconds after the last incoming packet on Long Range and 50 seconds on Classic or Wi-Fi Aware. A blocked local write can prevent queued checks from going out. The diagnostics count completed `PING` writes and received `PONG` signals for this connection, so a timeout can occur before all queued checks have been sent. If power saving delays a check, WGNI counts only one interval. If Android ends only discovery, WGNI keeps using the established data path and socket while they remain healthy.
 
 The data and control writers take turns in queue order. A waiting control can run after the current packet or small ACK group finishes, including during a sustained download. A blocked socket still has to return or close.
 
@@ -220,7 +226,7 @@ WGNI inserts heartbeat, switch, coding and stop signals only between IPv4 packet
 
 ## Standby and reconnection
 
-**One-time mode** allows each device two minutes for setup. A generates a fresh code when you start the next session. **Fixed mode** keeps A available for one receiver at a time. The table below covers fixed mode on two devices running 0.6.0.
+**One-time mode** allows each device two minutes for setup. A generates a fresh code when you start the next session. **Fixed mode** keeps A available for one receiver at a time. The table below covers fixed mode on two devices running 0.6.1.
 
 | Action or event | What the app does |
 | --- | --- |
@@ -296,6 +302,7 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 | [DiagnosticsActivity.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DiagnosticsActivity.kt) · [Diagnostics.kt](../android/aware/src/main/java/io/github/gys0821/wgni/Diagnostics.kt) · [QualityWatch.kt](../android/aware/src/main/java/io/github/gys0821/wgni/QualityWatch.kt) | Live diagnostics, snapshots, error classification and quality warnings |
 | [InternetCheck.kt](../android/aware/src/main/java/io/github/gys0821/wgni/InternetCheck.kt) | Optional HTTPS reachability check |
 | [DnsDialog.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsDialog.kt) · [DnsSettings.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsSettings.kt) | DNS selection, validation and storage |
+| [DnsCache.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsCache.kt) | Receiver DNS caching and duplicate query handling on LE Coded |
 | [DnsMonitor.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsMonitor.kt) | Delayed UDP DNS response notice |
 | [FixedCodes.kt](../android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | Encrypted storage for fixed codes and the relay PIN |
 | [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | Code generation and service name derivation |

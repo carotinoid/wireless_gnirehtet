@@ -1,8 +1,10 @@
-# WGNI Aware 0.6.0
+# WGNI Aware 0.6.1
 
 Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
 
-[**Download WGNI Aware 0.6.0**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+[**Download the signed 0.6.0 release**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+
+**0.6.1 source build (Android version code 15).** Long Range allows more time for Bluetooth setup and idle checks. B can combine duplicate DNS queries and reuse short-lived answers on the same Long Range connection. [Build 0.6.1 locally](#build) to try these changes.
 
 B can [manage saved Classic devices](#fixed-code) and [switch automatically after a disconnect](#switch-while-connected). Open **Diagnostics** directly from the main screen.
 
@@ -31,6 +33,8 @@ Both devices need **Android 11 or later** and support for the selected [connecti
 Tap **Settings** at the top of the main screen. Under **Language**, choose **System default**, **English**, **Simplified Chinese** or **Korean**. Each device can use a different language. The Termux scripts always display messages in English. You can also set [Receiver DNS](#dns-settings) here while no session is running.
 
 ## Install or update
+
+The steps below use the signed 0.6.0 downloads. For a [local 0.6.1 build](#build), install the same debug APK on both devices. Use the existing relay or substitute `wgni-0.6.1` in the paths if you extract the new bundle. Android requires matching signing keys for in-place updates.
 
 Download the files from the [v0.6.0 release page](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0). GitHub’s **Code → Download ZIP** contains source files only.
 
@@ -161,6 +165,8 @@ Make changes before expiry and wait for the updated status on A. Standby, screen
 
 Before connecting on B, open **Settings → DNS settings** or tap **DNS settings** on the receiver screen. Choose **Default** (`8.8.8.8`), Google, Cloudflare, Quad9, AdGuard or **Custom** and tap **Save**. For custom DNS, enter one or two IPv4 addresses reachable from Termux on A. Private and CGNAT resolvers require 0.4.1 or later on both devices.
 
+On **LE Long Range**, 0.6.1 keeps a [DNS cache](docs/how-it-works.md#dns-server-selection-and-response-checks) in memory on B. It separates resolvers and drops the cache when the connection ends or switches.
+
 If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check internet access from Termux on A and B’s DNS selection. **Diagnostics** shows DNS delays and resolver errors. These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
 
 ## Stop and reconnect
@@ -219,16 +225,18 @@ rustup toolchain install 1.85.1
 export RUSTUP_TOOLCHAIN=1.85.1
 rustup target add aarch64-linux-android
 bash scripts/package.sh
-(cd dist && sha256sum -c SHA256SUMS-0.6.0)
+(cd dist && sha256sum -c SHA256SUMS-0.6.1)
 ```
 
 | Local build output | Use |
 | --- | --- |
-| `dist/WGNI-Aware-0.6.0-debug.apk` | Install on both devices for development. |
-| `dist/wgni-aware-0.6.0.zip` | Includes the ARM64 relay, debug APK, guides and licenses for A. |
-| `dist/SHA256SUMS-0.6.0` | Verify the locally built debug APK and ZIP. |
+| `dist/WGNI-Aware-0.6.1-debug.apk` | Install on both devices for development. |
+| `dist/wgni-aware-0.6.1.zip` | Includes the ARM64 relay, debug APK, guides and licenses for A. |
+| `dist/SHA256SUMS-0.6.1` | Verify the locally built debug APK and ZIP. |
 
 The package script signs the APK with a local debug key. Keep the same key for in-place updates. To build just the debug APK, run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) in GitHub Actions on a branch containing the desired version and download the `wgni-aware-apk` artifact.
+
+**Publishing caution.** Pushing a `v*` tag triggers the Release workflow. Both release workflows currently package the runner’s debug APK. For an in-place upgrade from the signed 0.6.0 release, verify that the standalone APK and the copy inside the ZIP use the original release signing certificate before publishing.
 
 ### Tests
 

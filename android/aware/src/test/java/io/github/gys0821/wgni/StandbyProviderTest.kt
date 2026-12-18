@@ -14,6 +14,7 @@ import android.os.ParcelUuid
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.*
+import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -278,6 +279,27 @@ class StandbyProviderTest {
                     host.close()
                 }
             }
+        }
+    }
+
+    @Test fun initialAndStandbyProvidersAllowThirtyFiveSecondsForCodedHandshake() {
+        val device = adapter.getRemoteDevice("02:00:00:00:00:01")
+        for (direct in listOf(false, true)) provider(direct).use { host ->
+            host.start(setOf(Transport.CODED))
+            val link = host.link<CodedLink>(Transport.CODED)
+            // Substitute a connected CoC socket for the hardware listener.
+            getField<BluetoothConnector>(link, "connector").close()
+            val socket = device.createInsecureL2capChannel(0x81)
+            socket.connect()
+            getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+            await { shadowOf(socket).outputStreamSink.available() > 0 }
+            loop.idleFor(Duration.ofSeconds(34))
+            assertTrue(socket.isConnected)
+            assertTrue(failures.isEmpty())
+            loop.idleFor(Duration.ofSeconds(1))
+            assertFalse(socket.isConnected)
+            assertEquals(Transport.CODED to null, failures.single())
+            failures.clear()
         }
     }
 
