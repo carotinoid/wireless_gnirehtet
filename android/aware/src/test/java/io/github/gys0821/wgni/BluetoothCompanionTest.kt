@@ -33,7 +33,7 @@ import org.robolectric.shadows.ShadowWifiAwareManager
 import org.robolectric.util.ReflectionHelpers.getField
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [AwareTest.Messages::class])
 class BluetoothCompanionTest {
     private val app = RuntimeEnvironment.getApplication()
     private val main = Handler(Looper.getMainLooper())

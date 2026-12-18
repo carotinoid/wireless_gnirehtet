@@ -26,7 +26,7 @@ import org.robolectric.util.ReflectionHelpers.getField
 import org.robolectric.util.ReflectionHelpers.setField
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [AwareTest.Messages::class])
 class DirectReceiverTest {
     private val app = RuntimeEnvironment.getApplication()
     private val main = Handler(Looper.getMainLooper())
