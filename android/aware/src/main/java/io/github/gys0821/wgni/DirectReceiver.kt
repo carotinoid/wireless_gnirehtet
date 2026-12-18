@@ -28,6 +28,7 @@ internal class DirectReceiver(
     var scanBudget: ScanWindow? = null
     var previousService: java.util.UUID? = null
     val classicStats: ClassicStats? get() = (link as? ClassicLink)?.stats
+    val codedStats: CodedStats? get() = (link as? CodedLink)?.stats
     val provider: BluetoothDevice? get() = (link as? ClassicLink)?.provider
 
     fun start() {
@@ -64,6 +65,7 @@ internal class DirectReceiver(
                         classic.start(resume ?: remembered, fallbackToScan = resume == null && remembered != null)
                     } else {
                         val coded = CodedLink(context, main, false, id, ::progress, ::ready, ::fault)
+                        coded.scanBudget = scanBudget
                         link = coded
                         coded.start()
                     }

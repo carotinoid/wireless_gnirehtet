@@ -7,7 +7,6 @@ import android.content.Context
 import android.text.InputFilter
 import android.text.InputType
 import android.view.View
-import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CheckBox
@@ -83,7 +82,6 @@ internal class ClassicDeviceDialogs(
     private fun show(dialog: AlertDialog) {
         dismiss()
         current = dialog
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener { if (current === dialog) current = null }
         dialog.show()
     }

@@ -3,6 +3,7 @@ package io.github.gys0821.wgni
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_SCAN
 import android.bluetooth.*
+import android.bluetooth.le.ScanCallback
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -217,7 +218,7 @@ class DirectServiceTest {
         assertEquals(R.string.active, Link.message)
     }
 
-    @Test fun switchingToCodedStartsAuthenticatedAutotuningOnTheSameVpn() {
+    @Test fun switchingToCodedRequestsOnlyLongRangeOnTheSameVpn() {
         classic()
         val tunnel = getField<TunnelSession>(service, "tunnel")
         val link = selectCoded()
@@ -226,7 +227,6 @@ class DirectServiceTest {
         val observer = getField<BluetoothGattCallback>(link, "observer")
         val gatt = requireNotNull(device.connectGatt(app, false, observer))
         setField(link, "gatt", gatt)
-        setField(link, "policy", CodedPolicy(-55))
         setField(link, "psm", 0x81)
         getField<() -> Unit>(link, "progress")()
         observer.onConnectionStateChange(gatt, 0, BluetoothProfile.STATE_CONNECTED)
@@ -249,17 +249,21 @@ class DirectServiceTest {
             assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
             assertFalse(tun.closed)
         }
-        expectCoding(2)
+        expectCoding(8)
         fun signal(rssi: Int) {
             observer.onReadRemoteRssi(gatt, rssi, 0)
             main.idleFor(Duration.ofSeconds(5))
         }
         repeat(2) { signal(-90) }
-        expectCoding(8)
-        repeat(4) { signal(-60) }
-        expectCoding(2)
-        assertEquals(listOf(8, 2), history.filter { it.event == LogEvent.CODED_TUNING }
-            .map { it.snapshot?.coded?.coding })
+        repeat(7) { signal(-55) }
+        val stats = requireNotNull(Link.inspect?.invoke()?.coded)
+        assertEquals(8, stats.coding)
+        assertEquals(CodingReason.RANGE, stats.reason)
+        assertEquals(0, stats.changes)
+        assertNull(stats.high)
+        assertTrue(history.none { it.event == LogEvent.CODED_TUNING })
+        assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
+        assertFalse(tun.closed)
         ping(peer)
     }
 
@@ -317,6 +321,44 @@ class DirectServiceTest {
         val export = LogText(app).export(history)
         assertFalse(export.contains(device.address))
         assertFalse(export.contains("Test provider"))
+    }
+
+    private fun beginCodedRecovery(): CodedLink {
+        app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
+        lose(startCodedWithSavedClassic())
+        main.idleFor(Duration.ofSeconds(7))
+        val move = getField<Any>(service, "receiverMove")
+        val radio = getField<DirectReceiver>(move, "radio")
+        val link = getField<CodedLink>(radio, "link")
+        getField<() -> Unit>(link, "progress")() // GATT starts just before the automatic switch.
+        return link
+    }
+
+    @Test fun automaticSwitchAllowsCodedPathToFinishAfterTheDiscoveryCutoff() {
+        val link = beginCodedRecovery()
+        main.idleFor(Duration.ofSeconds(10))
+        assertNull(Link.cancelSwitch)
+        val socket = device.createInsecureL2capChannel(0x81)
+        socket.connect()
+        getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+        val peer = handshake(socket, Transport.CODED, session.secret(Transport.CODED), true)
+        main.idleFor(Duration.ofSeconds(91))
+        assertTrue(history.none { it.event == LogEvent.AUTO_SWITCH })
+        assertEquals(1, Link.recoveries)
+        deliverPacket(peer)
+    }
+
+    @Test fun stalledCodedPathStillAllowsClassicWithinTheOriginalRecoveryDeadline() {
+        beginCodedRecovery()
+        main.idleFor(Duration.ofMillis(11_999))
+        assertNull(Link.cancelSwitch)
+        main.idleFor(Duration.ofMillis(1))
+        assertEquals(Transport.CLASSIC, Link.inspect?.invoke()?.switchTarget)
+        assertEquals(Transport.CLASSIC, history.single { it.event == LogEvent.AUTO_SWITCH }.transport)
+        main.idleFor(Duration.ofSeconds(71))
+        assertEquals(R.string.recovering, Link.message)
+        assertNull(Link.switchTransport)
+        assertFalse(tun.closed)
     }
 
     @Test fun receiverAutoSwitchSkipsDeniedAndUnofferedAlternatives() {
@@ -415,6 +457,31 @@ class DirectServiceTest {
         assertFalse(tun.closed)
         completeCoded(link)
         assertEquals(listOf(emptyList<Network>(), null), routes)
+    }
+
+    @Test fun throttledCodedCandidatePreservesClassicAndSharesTheScanCooldown() {
+        val peer = classic()
+        val task = getField<Transfer>(service, "transfer")
+        val coded = selectCoded()
+        val scan = getField<ScanCallback>(coded, "discovery")
+        scan.onScanFailed(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY)
+        val failure = history.last { it.event == LogEvent.METHOD_FAILED }
+        assertEquals(Transport.CODED, failure.transport)
+        assertEquals(Fault.BT_SCAN, failure.fault)
+        assertEquals(Stage.DISCOVERY, failure.snapshot?.stage)
+        assertEquals(6, failure.snapshot?.coded?.scanError)
+        main.idleFor(Duration.ofSeconds(30))
+        assertNull(getField<Any?>(service, "receiverMove"))
+        assertSame(task, getField<Transfer>(service, "transfer"))
+        assertTrue(routes.isEmpty())
+        assertFalse(tun.closed)
+        ping(peer)
+        main.idleFor(Duration.ofMillis(501))
+        assertNotNull(getField<Any?>(service, "receiverMove"))
+        scan.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        assertEquals(1, history.count { it.event == LogEvent.METHOD_FAILED })
+        requireNotNull(Link.cancelSwitch)()
+        ping(peer)
     }
 
     @Test fun silentDestinationTimesOutWithoutDetachingHealthyClassic() {

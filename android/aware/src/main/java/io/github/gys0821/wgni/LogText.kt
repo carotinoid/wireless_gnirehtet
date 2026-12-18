@@ -238,6 +238,9 @@ internal class LogText(private val context: Context) {
     }
 
     private fun MutableList<String>.addCoded(c: CodedStats, host: Boolean, active: Boolean) {
+        c.scanError?.let { add(text(R.string.diag_coded_scan_error, it)) }
+        c.gattStatus?.let { add(text(R.string.diag_coded_gatt_error, it)) }
+        c.phyStatus?.let { add(text(R.string.diag_coded_phy_error, it)) }
         c.coding?.let { add(text(R.string.diag_coded_request, it)) }
         c.reason?.let { reason ->
             val label = when (reason) {
@@ -247,6 +250,7 @@ internal class LogText(private val context: Context) {
                 CodingReason.STALL -> R.string.coding_stall
                 CodingReason.RECOVERY -> R.string.coding_recovery
                 CodingReason.PEER -> R.string.coding_peer
+                CodingReason.RANGE -> R.string.coding_range
             }
             add(text(R.string.diag_coded_reason, text(label)))
         }
@@ -254,7 +258,11 @@ internal class LogText(private val context: Context) {
             add(text(R.string.diag_coded_hints, enabled(c.coordinated), c.changes))
         }
         if (c.failed) add(text(R.string.diag_coded_limited))
-        c.rssi?.let { add(text(R.string.diag_coded_rssi, it)) }
+        (c.rssi ?: c.lastRssi)?.let { signal ->
+            val label = if (c.rssi == null) R.string.diag_coded_last_rssi else R.string.diag_coded_rssi
+            val age = c.rssiAgeMs?.let { text(R.string.diag_coded_rssi_age, it / 1000) }
+            add(listOfNotNull(text(label, signal), age).joinToString(" · "))
+        }
         c.mtu?.let { add(text(R.string.diag_coded_mtu, it)) }
         val limits = listOfNotNull(
             c.tx?.let { text(R.string.diag_coded_tx, it) },
@@ -262,6 +270,7 @@ internal class LogText(private val context: Context) {
         )
         if (limits.isNotEmpty()) add(limits.joinToString(" · "))
         if (host) {
+            c.tcpLimit?.let { add(text(R.string.diag_coded_tcp_limit, it)) }
             if (active || c.split > 0) add(text(R.string.diag_coded_split, c.split))
         } else c.high?.let {
             add(text(if (it) R.string.diag_coded_high else R.string.diag_coded_balanced))
@@ -379,6 +388,11 @@ internal class LogText(private val context: Context) {
                 Formatter.formatShortFileSize(context, it.received)))
             if (host && s.transport.isBluetooth && it.ackSavedBytes != null) {
                 add(text(R.string.diag_ack_savings, it.ackSavedBytes))
+            }
+            if (s.transport == Transport.CODED) it.ackDelay?.let { delay ->
+                add(text(R.string.diag_coded_acks, delay.count, delay.prioritized, delay.maxMs))
+                add(text(R.string.diag_coded_ack_delay, minOf(delay.count, AckDelay.WINDOW.toLong()),
+                    delay.p95Ms, delay.p99Ms))
             }
             if (host) add(text(R.string.diag_filtered, it.filtered))
             else add(text(R.string.diag_drops, it.dropped, it.filtered))

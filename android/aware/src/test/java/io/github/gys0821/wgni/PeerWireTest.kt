@@ -56,8 +56,9 @@ class PeerWireTest {
         override fun getInputStream(): InputStream = input
         override fun getOutputStream(): OutputStream = output
         override fun close() = closed.countDown()
-        fun wire(onLate: () -> Unit = {}) =
-            PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer, onLate)
+        fun wire(coded: Boolean = false, onLate: () -> Unit = {}) =
+            PeerWire(PeerStream(this), { events.add("timeout") }, { events.add("error") }, { timer.now }, timer,
+                onLate, coded = coded)
         fun selectable(host: Boolean, offers: Set<Transport> = setOf(Transport.CLASSIC, Transport.CODED),
                        companionCode: String? = null, onCompanion: (() -> Unit)? = null,
                        onBoost: (() -> Unit)? = null) =
@@ -336,16 +337,18 @@ class PeerWireTest {
         }
     }
 
+    private fun PeerWire.writerLock() = PeerWire::class.java.getDeclaredField("writeLock").let {
+        it.isAccessible = true
+        it.get(this) as ReentrantLock
+    }
+
     @Test fun queuedSwitchGetsTheNextTurnDuringASustainedTransfer() {
         val peer = Peer()
         val first = packet()
         val next = packet(40)
         peer.selectable(false).use { wire ->
             wire.start()
-            val lock = PeerWire::class.java.getDeclaredField("writeLock").run {
-                isAccessible = true
-                get(wire) as ReentrantLock
-            }
+            val lock = wire.writerLock()
             // Hold the writer across the first packet until the control
             // task has definitely joined its queue.
             lock.withLock {
@@ -475,6 +478,87 @@ class PeerWireTest {
         }
     }
 
+    private fun Peer.expectCompletedPing(wire: PeerWire, count: Int) {
+        expect(1)
+        // The test stream publishes a byte just before write() returns.
+        // Wait for the writer to record completion before moving the clock.
+        wire.writerLock().withLock { assertEquals(count, wire.pings) }
+    }
+
+    private fun Peer.delayFirstPing(wire: PeerWire, coded: Boolean = true, firstWakeMs: Long = 20_000L) {
+        wire.start()
+        wire.writerLock().withLock {
+            timer.advance(firstWakeMs)
+            // Release the writer one millisecond before the normal timeout.
+            val interval = if (coded) 15_000L else 10_000L
+            repeat(if (coded) 3 else 2) { timer.advance(interval) }
+            timer.advance(interval - 1)
+            assertEquals(0, wire.pings)
+            assertTrue(sent.isEmpty())
+        }
+        expectCompletedPing(wire, 1)
+    }
+
+    @Test fun onlyCodedAllowsAResponseWindowAfterAQueuedPingFinallyLeaves() {
+        for (coded in listOf(false, true)) {
+            val peer = Peer()
+            var warnings = 0
+            peer.wire(coded) { warnings++ }.use { wire ->
+                peer.delayFirstPing(wire, coded)
+                assertEquals(1, warnings)
+                if (coded) {
+                    peer.timer.advance(1)
+                    peer.timer.advance(14_998)
+                    assertTrue(peer.events.isEmpty())
+                }
+                peer.timer.advance(1)
+                assertEquals(if (coded) 94_999L else 50_000L, wire.lastResponseMs())
+                assertEquals("timeout", peer.events.poll())
+                assertTrue(peer.closed.await(3, SECONDS))
+                assertTrue(peer.sent.isEmpty())
+                assertEquals(1, warnings)
+            }
+        }
+    }
+
+    @Test fun codedGraceCannotExtendTheDeadlinePastNinetyFiveSecondsOfSilence() {
+        val peer = Peer()
+        peer.wire(coded = true).use { wire ->
+            // The first watchdog wakeup ran five seconds late. The PING
+            // finishes at 84.999 s and cannot earn another full 15 seconds.
+            peer.delayFirstPing(wire, firstWakeMs = 25_000)
+            peer.timer.advance(10_000)
+            assertTrue(peer.events.isEmpty())
+            peer.timer.advance(1)
+            assertEquals(95_000L, wire.lastResponseMs())
+            assertEquals("timeout", peer.events.poll())
+        }
+    }
+
+    @Test fun ordinaryTrafficDuringCodedGraceRestoresTheNormalHeartbeat() {
+        val data = packet()
+        val peer = Peer(data)
+        var warnings = 0
+        peer.wire(coded = true) { warnings++ }.use { wire ->
+            peer.delayFirstPing(wire)
+            peer.timer.advance(5_000)
+            assertEquals(data.size, wire.read(ByteArray(40)))
+            peer.timer.advance(19_999)
+            assertTrue(peer.events.isEmpty())
+            assertTrue(peer.sent.isEmpty())
+            peer.timer.advance(1)
+            peer.expectCompletedPing(wire, 2)
+            repeat(3) {
+                peer.timer.advance(15_000)
+                peer.expectCompletedPing(wire, 3 + it)
+            }
+            assertEquals(2, warnings)
+            peer.timer.advance(15_000)
+            assertEquals(80_000L, wire.lastResponseMs())
+            assertEquals("timeout", peer.events.poll())
+        }
+    }
+
     @Test fun delayedWakeupsCountAtMostOneMissAndPongRefreshesTheClock() {
         val peer = Peer(byteArrayOf(2))
         peer.wire().use { wire ->
@@ -549,7 +633,7 @@ class PeerWireTest {
     }
 
     @Test fun blockedPacketCannotPreventHeartbeatExpiryOrBoundedStop() {
-        for (stop in listOf(false, true)) {
+        for (coded in listOf(false, true)) for (stop in listOf(false, true)) {
             val peer = Peer()
             val blocked = CountDownLatch(1)
             peer.output = object : OutputStream() {
@@ -561,7 +645,7 @@ class PeerWireTest {
             }
             val sender = Executors.newSingleThreadExecutor()
             try {
-                peer.wire().use { wire ->
+                peer.wire(coded).use { wire ->
                     wire.start()
                     val write = sender.submit { wire.write(packet(), 28) }
                     assertTrue(blocked.await(3, SECONDS))
@@ -572,7 +656,7 @@ class PeerWireTest {
                         peer.timer.advance(300)
                         assertTrue(peer.events.isEmpty())
                     } else {
-                        repeat(3) { peer.timer.advance(10_000) }
+                        repeat(if (coded) 4 else 3) { peer.timer.advance(if (coded) 15_000 else 10_000) }
                         assertEquals("timeout", peer.events.poll())
                         assertEquals(0, wire.pings)
                         assertEquals(0, wire.pongs)
@@ -593,17 +677,17 @@ class PeerWireTest {
             { peer.timer.now }, peer.timer, onLate = { late.add(peer.timer.now) }, coded = true).use { wire ->
             wire.start()
             peer.timer.advance(20_000)
-            peer.expect(1)
+            peer.expectCompletedPing(wire, 1)
             assertTrue(late.isEmpty())
             // First miss at +15s triggers onLate (35s total).
             peer.timer.advance(15_000)
-            peer.expect(1)
+            peer.expectCompletedPing(wire, 2)
             assertEquals(listOf(35_000L), late)
             // Two more 15s intervals (65s total) still do not time out on Coded.
             peer.timer.advance(15_000)
-            peer.expect(1)
+            peer.expectCompletedPing(wire, 3)
             peer.timer.advance(15_000)
-            peer.expect(1)
+            peer.expectCompletedPing(wire, 4)
             assertTrue(peer.events.isEmpty())
             // Fourth missed response (80s total) expires.
             peer.timer.advance(15_000)

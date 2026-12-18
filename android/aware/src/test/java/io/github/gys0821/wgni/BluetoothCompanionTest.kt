@@ -132,6 +132,9 @@ class BluetoothCompanionTest {
                     assertEquals(listOf(false, true), ready.sorted())
                     assertTrue(lost.isEmpty())
                     links.last().close()
+                    // Socket close runs on another thread. Let A stop answering
+                    // before advancing B's virtual clock to the next pulse.
+                    assertTrue(links.last().worker().awaitTermination(3, SECONDS))
                     loop.idleFor(Duration.ofSeconds(20))
                     await { lost == listOf(false) }
                     a.output.writeInt(42)

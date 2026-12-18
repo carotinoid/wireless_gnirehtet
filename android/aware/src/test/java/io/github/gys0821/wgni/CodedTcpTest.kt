@@ -25,7 +25,7 @@ private fun tcpChecksum(bytes: ByteArray): Int {
     return checksum(input.array())
 }
 
-private fun seal(bytes: ByteArray): ByteArray {
+internal fun sealRelayPacket(bytes: ByteArray): ByteArray {
     val buffer = ByteBuffer.wrap(bytes)
     buffer.putShort(10, 0).putShort(36, 0)
     buffer.putShort(10, checksum(bytes.copyOf(20)).toShort())
@@ -41,10 +41,110 @@ internal fun relayTcpPacket(size: Int, flags: Int = 0x18, df: Boolean = true): B
         .putShort(443).putShort(55100.toShort()).putInt(0xffffff00.toInt()).putInt(0x89675522.toInt())
         .put(0x50).put(flags.toByte()).putShort(0xffff.toShort()).putShort(0).putShort(0)
     for (i in 40 until size) buffer.put(((i * 29 + 101) xor (i ushr 4)).toByte())
-    return seal(buffer.array())
+    return sealRelayPacket(buffer.array())
 }
 
 class CodedTcpTest {
+    private var now = 0L
+    private val download = CodedTcp { now }
+
+    private fun sample(vararg delays: Long) {
+        val frame = relayTcpPacket(768)
+        for (delay in delays) {
+            assertEquals(1, download.forward(frame, frame.size) { _, _ -> now += delay })
+        }
+    }
+
+    @Test fun twoLongWritesInFourReduceOneStepAndIdleClearsTheHistory() {
+        sample(999, 999, 1000, 999, 999, 999, 1000)
+        assertEquals(1500, download.limit)
+        now += 5_000
+        sample(1000, 999, 999)
+        assertEquals(1500, download.limit)
+        sample(1000)
+        assertEquals(1024, download.limit)
+        sample(5000)
+        assertEquals(1024, download.limit)
+        sample(5000, 5000, 5000)
+        assertEquals(768, download.limit)
+        assertEquals(1500, CodedTcp().limit)
+    }
+
+    @Test fun recoveryRequiresEightConsecutiveQuickWritesAndTwoSecondsPerStep() {
+        sample(1000, 1000, 1000, 1000)
+        repeat(7) { sample(400) }
+        assertEquals(768, download.limit)
+        sample(401)
+        repeat(7) { sample(400) }
+        assertEquals(768, download.limit)
+        now += 5_000
+        sample(400)
+        assertEquals(768, download.limit)
+        repeat(7) { sample(400) }
+        assertEquals(1024, download.limit)
+        repeat(8) { sample(200) }
+        assertEquals(1024, download.limit)
+        sample(400)
+        assertEquals(1500, download.limit)
+    }
+
+    @Test fun limitChangesWithinOneRelayPacketPreservePayloadSequenceFlagsAndChecksums() {
+        val input = relayTcpPacket(32_767)
+        val original = input.clone()
+        val caps = listOf(1500, 1500, 1024, 1024) + List(8) { 768 } + List(8) { 1024 }
+        var offset = 40
+        var index = 0
+        val count = download.forward(input, input.size) { segment, size ->
+            assertEquals(minOf(caps.getOrNull(index) ?: 1500, input.size - offset + 40), size)
+            val frame = segment.copyOf(size)
+            val end = offset + size - 40
+            assertEquals(0, checksum(frame.copyOf(20)))
+            assertEquals(0, tcpChecksum(frame))
+            val header = ByteBuffer.wrap(frame)
+            assertEquals(size, header.getShort(2).toInt() and 0xffff)
+            assertEquals((0xfffe + index).toShort(), header.getShort(4))
+            assertEquals((0xffffff00L + offset - 40).toInt(), header.getInt(24))
+            assertEquals(if (end == input.size) 0x18 else 0x10, frame[33].toInt())
+            assertArrayEquals(original.copyOfRange(offset, end), frame.copyOfRange(40, size))
+            now += if (index < 4) 1_000L else 250L
+            offset = end
+            index++
+        }
+        assertEquals(index, count)
+        assertEquals(input.size, offset)
+        assertEquals(1500, download.limit)
+        assertArrayEquals(original, input)
+    }
+
+    @Test fun timeSpentSendingOtherAcksDoesNotReduceTheSegmentLimit() {
+        val packet = relayTcpPacket(16_384)
+        var gaps = 0
+        val count = download.forward(packet, packet.size, { gaps++; now += 1_200 }) { _, _ -> now += 20 }
+        assertEquals(12, count)
+        assertEquals(count - 1, gaps)
+        assertEquals(1500, download.limit)
+    }
+
+    @Test fun excludesTinyTailsAndIneligiblePacketsFromWriteHistory() {
+        val udp = relayTcpPacket(1500).apply { this[9] = 17 }
+        repeat(2) {
+            unchanged(udp, delay = 1000)
+            unchanged(relayTcpPacket(1500).apply { this[40] = 0 }, delay = 1000)
+        }
+        assertEquals(1500, download.limit)
+        sample(1000, 1000, 1000, 1000)
+        repeat(8) {
+            unchanged(udp, delay = 300)
+            unchanged(relayTcpPacket(40, flags = 0x10), delay = 300)
+            unchanged(relayTcpPacket(767), delay = 300)
+        }
+        assertEquals(768, download.limit)
+        val sizes = mutableListOf<Int>()
+        val frame = relayTcpPacket(1500)
+        download.forward(frame, frame.size) { _, n -> sizes.add(n) }
+        assertEquals(listOf(768, 768, 44), sizes)
+    }
+
     @Test fun splitsRelayPacketsAtMtuPreservingBytesAndWrappingSequenceAndId() {
         for (size in listOf(1501, 2959, 2960, 2961, 16383, 16384, 65535)) {
             for (flags in listOf(0x10, 0x18)) {
@@ -53,7 +153,7 @@ class CodedTcpTest {
                 val original = input.clone()
                 var offset = 40
                 var index = 0
-                val count = CodedTcp.forward(input, size) { segment, n ->
+                val count = download.forward(input, size) { segment, n ->
                     val end = minOf(size, offset + 1460)
                     assertEquals(40 + end - offset, n)
                     val frame = segment.copyOf(n)
@@ -66,7 +166,7 @@ class CodedTcpTest {
                         .putShort(4, (0xfffe + index).toShort())
                         .putInt(24, (0xffffff00L + offset - 40).toInt())
                         .put(33, (if (end == size) flags else 0x10).toByte())
-                    assertArrayEquals(seal(expected), frame)
+                    assertArrayEquals(sealRelayPacket(expected), frame)
                     offset = end
                     index++
                 }
@@ -79,12 +179,13 @@ class CodedTcpTest {
         }
     }
 
-    private fun unchanged(input: ByteArray, size: Int = input.size) {
+    private fun unchanged(input: ByteArray, size: Int = input.size, delay: Long = 0) {
         val original = input.clone()
         var calls = 0
-        val count = CodedTcp.forward(input, size) { sent, n ->
+        val count = download.forward(input, size) { sent, n ->
             assertSame(input, sent)
             assertEquals(size, n)
+            now += delay
             calls++
         }
         assertEquals(1, calls)
@@ -102,14 +203,14 @@ class CodedTcpTest {
     @Test fun skipsUdpFragmentsOptionsReservedBitsAndUnsupportedFlags() {
         val udp = relayTcpPacket(2001)
         ByteBuffer.wrap(udp).put(9, 17).putShort(24, 1981).putShort(26, 0)
-        unchanged(seal(udp))
+        unchanged(sealRelayPacket(udp))
         for ((at, value) in listOf(
             0 to 0x46, 0 to 0x65, 6 to 0x80, 6 to 0x20, 7 to 1,
             32 to 0x60, 32 to 0x51, 32 to 0x40, 39 to 1,
             33 to 0, 33 to 8, 33 to 0x12, 33 to 0x19, 33 to 0x14,
             33 to 0x30, 33 to 0x50, 33 to 0x90
         )) {
-            unchanged(seal(relayTcpPacket(2001).apply { this[at] = value.toByte() }))
+            unchanged(sealRelayPacket(relayTcpPacket(2001).apply { this[at] = value.toByte() }))
         }
     }
 
@@ -127,7 +228,7 @@ class CodedTcpTest {
         val error = IOException("closed")
         var calls = 0
         val caught = assertThrows(IOException::class.java) {
-            CodedTcp.forward(relayTcpPacket(16384), 16384) { _, _ ->
+            download.forward(relayTcpPacket(16384), 16384) { _, _ ->
                 calls++
                 if (calls == 2) throw error
             }

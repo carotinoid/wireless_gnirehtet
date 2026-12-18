@@ -34,12 +34,14 @@ class CodedProviderPhyTest {
         var server: BluetoothGattServer? = null
         var replay: BluetoothDevice? = null
         var registrationThread: Thread? = null
+        var denied = false
 
         @Implementation fun openGattServer(context: Context, callback: BluetoothGattServerCallback): BluetoothGattServer? {
             registrationThread = Thread.currentThread()
             callbacks.add(callback)
             started.countDown()
             pause?.await(3, TimeUnit.SECONDS)
+            if (denied) throw SecurityException()
             if (server != null) replay?.let {
                 callback.onConnectionStateChange(it, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
             }
@@ -116,18 +118,61 @@ class CodedProviderPhyTest {
         return radio.callbacks.single()
     }
 
-    @Test fun latestRequestWinsDuringRegistrationAndRateLimit() {
+    @Test fun providerSetsRangeAfterActivationEvenWithoutNegotiatedHints() {
+        val server = server()
+        val link = CodedLink(app, main, true, java.util.UUID.randomUUID(), {}, {}, { _, _ -> fail() })
+        link.use {
+            org.robolectric.util.ReflectionHelpers.setField(link, "provider", control)
+            link.peerCoding(2)
+            loop.idle()
+            assertTrue(radio.callbacks.isEmpty())
+            link.activate(false, { error("Legacy peer") }, {})
+            await { reports.isNotEmpty() }
+            assertEquals(8 to true, reports.single())
+            assertEquals(PHY_OPTION_S8, server.requests.single().second.last())
+        }
+        assertEquals(1, server.closes)
+    }
+
+    @Test fun admissionStartsProviderBeforeActivationAndLaterHintsCannotDuplicateIt() {
+        val server = server()
+        CodedLink(app, main, true, java.util.UUID.randomUUID(), {}, {}, { _, _ -> fail() }).use { link ->
+            org.robolectric.util.ReflectionHelpers.setField(link, "provider", control)
+            link.admitted()
+            await { reports.isNotEmpty() }
+            assertEquals(8 to true, reports.single())
+            assertEquals(PHY_OPTION_S8, server.requests.single().second.last())
+            link.activate(true, { error("Provider does not send hints") }, {})
+            link.peerCoding(2)
+            loop.idleFor(Duration.ofSeconds(15))
+            assertEquals(1, radio.callbacks.size)
+            assertEquals(1, server.requests.size)
+        }
+        assertEquals(1, server.closes)
+    }
+
+    @Test fun cancellationBeforeQueuedAdmissionDoesNotOpenAGattServer() {
+        CodedLink(app, main, true, java.util.UUID.randomUUID(), {}, {}, { _, _ -> fail() }).use { link ->
+            org.robolectric.util.ReflectionHelpers.setField(link, "provider", control)
+            link.admitted()
+        }
+        loop.idleFor(Duration.ofSeconds(15))
+        assertTrue(radio.callbacks.isEmpty())
+        assertTrue(reports.isEmpty())
+    }
+
+    @Test fun activationAndLegacyHintsShareOneRangeRequest() {
         val server = server()
         radio.replay = null
         val release = CountDownLatch(1)
         radio.pause = release
-        control.request(2)
+        control.request(8)
         assertTrue(radio.started.await(3, TimeUnit.SECONDS))
         assertNotSame(Thread.currentThread(), radio.registrationThread)
         radio.callbacks.single().onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED)
         loop.idle()
         assertTrue(server.requests.isEmpty())
-        control.request(8)
+        control.request(2)
         release.countDown()
         await { reports.isNotEmpty() }
         assertEquals(8 to true, reports.single())
@@ -137,15 +182,13 @@ class CodedProviderPhyTest {
         control.request(2)
         control.request(8)
         control.request(2)
-        loop.idleFor(Duration.ofMillis(4_999))
-        assertEquals(1, server.requests.size)
-        loop.idleFor(Duration.ofMillis(1))
+        loop.idleFor(Duration.ofSeconds(15))
         assertEquals(1, radio.callbacks.size)
-        assertEquals(device to listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S2), server.requests.last())
-        assertEquals(listOf(8 to true, 2 to true), reports)
+        assertEquals(1, server.requests.size)
+        assertEquals(8 to true, reports.single())
     }
 
-    @Test fun openedServerWaitsForMatchingPeerAndUsesLatestHintOnlyOnce() {
+    @Test fun openedServerWaitsForMatchingPeerAndRequestsRangeOnlyOnce() {
         val server = server()
         val callback = openBeforePeer()
         val other = adapter.getRemoteDevice("02:00:00:00:00:02")
@@ -168,22 +211,18 @@ class CodedProviderPhyTest {
         loop.idleFor(Duration.ofMillis(4_999))
         assertTrue(server.requests.isEmpty())
         loop.idleFor(Duration.ofMillis(1))
-        assertEquals(PHY_OPTION_S2, server.requests.single().second.last())
+        assertEquals(PHY_OPTION_S8, server.requests.single().second.last())
         assertTrue(reports.isEmpty())
         loop.idleFor(Duration.ofSeconds(4))
-        assertEquals(2 to false, reports.single())
+        assertEquals(8 to false, reports.single())
         control.request(8)
+        callback.onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED)
         loop.idleFor(Duration.ofMillis(999))
         assertEquals(1, server.requests.size)
         loop.idleFor(Duration.ofMillis(1))
-        assertEquals(PHY_OPTION_S8, server.requests.last().second.last())
-        callback.onConnectionStateChange(device, 0, BluetoothProfile.STATE_CONNECTED)
-        loop.idleFor(Duration.ofMillis(4_999))
         assertEquals(2, server.requests.size)
-        loop.idleFor(Duration.ofMillis(1))
-        assertEquals(3, server.requests.size)
         assertEquals(PHY_OPTION_S8, server.requests.last().second.last())
-        assertEquals(listOf(2 to false, 8 to true), reports)
+        assertEquals(listOf(8 to false, 8 to true), reports)
         assertEquals(1, radio.callbacks.size)
     }
 
@@ -193,10 +232,10 @@ class CodedProviderPhyTest {
         loop.idleFor(Duration.ofSeconds(5))
         callback.onPhyUpdate(device, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_SUCCESS)
         loop.idleFor(Duration.ofSeconds(10))
-        assertEquals(2 to true, reports.single())
+        assertEquals(8 to true, reports.single())
         assertEquals(1, server.requests.size)
         control.request(8)
-        assertEquals(2, server.requests.size)
+        assertEquals(1, server.requests.size)
         assertEquals(1, radio.callbacks.size)
     }
 
@@ -212,7 +251,7 @@ class CodedProviderPhyTest {
         await { server.closes == 1 }
         assertEquals(1, radio.callbacks.size)
         assertTrue(server.requests.isEmpty())
-        assertEquals(2 to false, reports.single())
+        assertEquals(8 to false, reports.single())
     }
 
     @Test fun closedServerIgnoresLatePeerAndTimeoutAfterOpen() {
@@ -240,7 +279,7 @@ class CodedProviderPhyTest {
         assertTrue(reports.isEmpty())
     }
 
-    @Test fun missingCallbackCannotAttributeAStaleRejectionToTheNewPreference() {
+    @Test fun transientRejectionRetriesOnceOnFreshHandleAndIgnoresStaleCallbacks() {
         val old = server()
         control.request(8)
         await { reports.isNotEmpty() }
@@ -250,55 +289,103 @@ class CodedProviderPhyTest {
         loop.idle()
         assertEquals(8 to true, reports.single())
         val current = server()
-        control.request(2)
-        loop.idleFor(Duration.ofSeconds(5))
-        await { reports.size == 2 }
+        stale.onPhyUpdate(device, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_FAILURE)
+        loop.idle()
         assertEquals(1, old.closes)
+        control.request(2)
+        loop.idleFor(Duration.ofMillis(4_999))
+        assertEquals(1, radio.callbacks.size)
+        loop.idleFor(Duration.ofMillis(1))
+        await { reports.size == 2 }
+        assertEquals(PHY_OPTION_S8, current.requests.single().second.last())
         stale.onPhyUpdate(device, PHY_LE_1M, PHY_LE_1M, BluetoothGatt.GATT_FAILURE)
         loop.idle()
-        assertEquals(listOf(8 to true, 2 to true), reports)
+        assertEquals(listOf(8 to true, 8 to true), reports)
         val callback = radio.callbacks.last()
         callback.onPhyUpdate(device, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_FAILURE)
         loop.idle()
-        assertEquals(2 to false, reports.last())
+        assertEquals(8 to false, reports.last())
         assertEquals(1, current.closes)
+        control.request(8)
+        loop.idleFor(Duration.ofSeconds(15))
+        assertEquals(2, radio.callbacks.size)
     }
 
-    @Test fun unsupportedRadioAndMissingPermissionDoNotRegisterOrRequestPermission() {
+    @Test fun invalidHintAndUnsupportedRadioDoNotRegister() {
         control.request(3)
         assertTrue(reports.isEmpty())
         shadowOf(adapter).setIsLeCodedPhySupported(false)
         control.request(8)
         shadowOf(adapter).setIsLeCodedPhySupported(true)
-        shadowOf(app).denyPermissions(BLUETOOTH_CONNECT)
         control.request(2)
         loop.idleFor(Duration.ofSeconds(5))
-        assertEquals(listOf(8 to false, 2 to false), reports)
+        assertEquals(8 to false, reports.single())
         assertTrue(radio.callbacks.isEmpty())
     }
 
-    @Test fun failedRegistrationAndRevokedPermissionDoNotLeaveAnOpenServer() {
-        control.request(2)
+    @Test fun emptyRegistrationRetriesOnceAndRecoversWithoutAnotherHint() {
+        openBeforePeer()
+        radio.replay = device
+        val server = server()
+        loop.idleFor(Duration.ofMillis(4_999))
+        assertTrue(reports.isEmpty())
+        assertEquals(1, radio.callbacks.size)
+        loop.idleFor(Duration.ofMillis(1))
         await { reports.isNotEmpty() }
-        assertEquals(2 to false, reports.single())
+        assertEquals(8 to true, reports.single())
+        assertEquals(PHY_OPTION_S8, server.requests.single().second.last())
+        assertEquals(2, radio.callbacks.size)
+    }
+
+    @Test fun permissionRevokedDuringDelayPreventsRetry() {
+        openBeforePeer()
+        shadowOf(app).denyPermissions(BLUETOOTH_CONNECT)
+        loop.idleFor(Duration.ofSeconds(15))
+        assertEquals(8 to false, reports.single())
+        assertEquals(1, radio.callbacks.size)
+    }
+
+    @Test fun registrationPermissionErrorDoesNotRetry() {
+        radio.denied = true
+        openBeforePeer()
+        loop.idleFor(Duration.ofSeconds(15))
+        assertEquals(8 to false, reports.single())
+        assertEquals(1, radio.callbacks.size)
+    }
+
+    @Test fun revokedPermissionClosesServerWithoutRetry() {
         val server = server()
         server.denied = true
         control.request(8)
-        loop.idleFor(Duration.ofSeconds(5))
-        await { reports.size == 2 }
-        assertEquals(8 to false, reports.last())
+        await { reports.isNotEmpty() }
+        loop.idleFor(Duration.ofSeconds(15))
+        assertEquals(8 to false, reports.single())
+        assertEquals(1, radio.callbacks.size)
         assertEquals(1, server.closes)
     }
 
-    @Test fun closeDropsQueuedChangesAndPendingCallbacks() {
+    @Test fun explicitUnsupportedResponseDoesNotRetry() {
         val server = server()
         control.request(2)
         await { reports.isNotEmpty() }
-        control.request(8)
-        radio.callbacks.single().onPhyUpdate(device, PHY_LE_1M, PHY_LE_1M, BluetoothGatt.GATT_SUCCESS)
+        radio.callbacks.single().onPhyUpdate(device, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED)
+        loop.idleFor(Duration.ofSeconds(15))
+        assertEquals(listOf(8 to true, 8 to false), reports)
+        assertEquals(1, radio.callbacks.size)
+        assertEquals(1, server.closes)
+    }
+
+    @Test fun closeDropsQueuedRetryAndPendingCallbacks() {
+        val server = server()
+        control.request(2)
+        await { reports.isNotEmpty() }
+        radio.callbacks.single().onPhyUpdate(device, PHY_LE_CODED, PHY_LE_CODED, BluetoothGatt.GATT_CONNECTION_CONGESTED)
+        loop.idle()
+        assertEquals(1, server.closes)
         control.close()
         loop.idleFor(Duration.ofSeconds(10))
-        assertEquals(2 to true, reports.single())
+        assertEquals(8 to true, reports.single())
+        assertEquals(1, radio.callbacks.size)
         assertEquals(1, server.requests.size)
         assertEquals(1, server.closes)
     }

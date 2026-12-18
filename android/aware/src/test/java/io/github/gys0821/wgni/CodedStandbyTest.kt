@@ -118,14 +118,14 @@ class CodedStandbyTest {
         assertEquals(0, requests.stops)
     }
 
-    @Test fun defaultUsesMediumAndCloseIgnoresLateControllerEvents() {
+    @Test fun initialSearchAdvertisesFrequentlyAndCloseIgnoresLateControllerEvents() {
         val events = start()
-        assertEquals(INTERVAL_MEDIUM, requests.starts.single().interval)
+        assertEquals(INTERVAL_LOW, requests.starts.single().interval)
         events.onAdvertisingSetStarted(set, 0, 0)
         events.onAdvertisingEnabled(set, false, 0)
         assertEquals(listOf(true), commands.enables)
         events.onAdvertisingEnabled(set, true, 0)
-        link.setStandby(true)
+        link.setStandby(false)
         link.close()
         events.onAdvertisingEnabled(set, false, 0)
         events.onAdvertisingParametersUpdated(set, 0, 1)

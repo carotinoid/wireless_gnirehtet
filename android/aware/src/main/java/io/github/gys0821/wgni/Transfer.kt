@@ -89,7 +89,8 @@ internal data class TrafficSample(
     val pongs: Int = 0,
     val tcpAttempts: Int = 0,
     val writeMs: Long = 0,
-    val ackSavedBytes: Long? = null
+    val ackSavedBytes: Long? = null,
+    val ackDelay: AckDelay? = null
 )
 
 internal class Transfer(
@@ -126,8 +127,7 @@ internal class Transfer(
     private var attempt = if (beforeAttach == null && probeTarget == null && onProbe == null) vpn.attempt() else null
     @Volatile private var ended = false
     @Volatile private var wire: PeerWire? = null
-    private var classic = false
-    private var codedTransport = false
+    private var bluetoothTransport: Transport? = null
     @Volatile private var batcher: ClassicBatcher? = null
     // The radio owner keeps lifetime control, including on a handover. A
     // short-lived helper never reaches activateCoded or sends a coding hint.
@@ -135,8 +135,9 @@ internal class Transfer(
     @Volatile private var codingHints = false
     @Volatile var companionCode: String? = null
         private set
-    @Volatile private var splitPackets = 0L
-    val codedStats get() = coded?.stats?.copy(split = splitPackets)
+    @Volatile private var codedSender: CodedSender? = null
+    val codedStats get() = coded?.stats?.copy(split = codedSender?.splitPackets ?: 0L, tcpLimit = codedSender?.tcpLimit)
+    internal fun pendingCodedPackets() = codedSender?.pending() ?: 0
 
     fun activateCoded(event: (LogEvent) -> Unit) {
         if (!ended) coded?.activate(codingHints, { wire?.requestCoding(it) == true }, event)
@@ -176,7 +177,7 @@ internal class Transfer(
         return TrafficSample(
             sent, received, filtered, dropped, peer?.lastResponseMs(), age(lastData),
             peer?.pings ?: 0, peer?.pongs ?: 0, tcpAttempts, age(writingSince) ?: 0L,
-            ackSavedBytes.takeIf { it >= 0 }
+            ackSavedBytes.takeIf { it >= 0 }, codedSender?.ackDelay()
         )
     }
 
@@ -201,6 +202,7 @@ internal class Transfer(
         if (ended) return
         ended = true
         batcher?.close()
+        codedSender?.close()
         wire?.requestStop()
     }
 
@@ -210,6 +212,7 @@ internal class Transfer(
         if (ended) return
         ended = true
         batcher?.close()
+        codedSender?.close()
         failure(fault, error)
     }
 
@@ -243,6 +246,7 @@ internal class Transfer(
         if (workers.isShutdown) return
         ended = true
         batcher?.close()
+        codedSender?.close()
         dnsMonitor?.close()
         dnsCache?.close()
         attempt?.close()
@@ -263,24 +267,33 @@ internal class Transfer(
             onBoost = if (wg03) onBoost else null,
             onCompanion = if (host && stream.companionCode != null) onCompanion else null,
             onCoding = if (host && stream.codedHints) { value -> coded?.peerCoding(value) } else null,
-            coded = codedTransport)
+            coded = bluetoothTransport == Transport.CODED)
         codingHints = stream.codedHints
         // Publish the queue before the wire. A WG03 TUN reader can begin
         // producing as soon as it sees a non-null wire after READY.
-        if (classic) batcher = ClassicBatcher(host, { buf, offset, size, saved ->
-            if (!ended) {
-                writingSince = nowMs()
-                try {
-                    val bytes = peer.writeBatch(buf, offset, size)
-                    if (bytes > 0) {
-                        sent += bytes
-                        if (saved > 0) ackSavedBytes += saved
-                    }
-                } finally {
-                    writingSince = Long.MIN_VALUE
+        fun sendBatch(buf: ByteArray, offset: Int, size: Int, saved: Int): Int {
+            if (ended) return 0
+            writingSince = nowMs()
+            try {
+                val bytes = peer.writeBatch(buf, offset, size)
+                if (bytes > 0) {
+                    sent += bytes
+                    if (saved > 0) ackSavedBytes += saved
                 }
+                return bytes
+            } finally {
+                writingSince = Long.MIN_VALUE
             }
-        }, { fail(Fault.PEER_WRITE, it) })
+        }
+        when (bluetoothTransport) {
+            Transport.CLASSIC -> batcher = ClassicBatcher(host, { buf, offset, size, saved ->
+                sendBatch(buf, offset, size, saved)
+            }, { fail(Fault.PEER_WRITE, it) })
+            Transport.CODED -> codedSender = CodedSender(host, { buf, size, saved ->
+                sendBatch(buf, 0, size, saved)
+            }, { fail(Fault.PEER_WRITE, it) })
+            else -> Unit
+        }
         wire = peer
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
@@ -295,6 +308,7 @@ internal class Transfer(
 
     private fun PeerStream.write(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
         batcher?.let { return it.enqueue(packet, size, relay) }
+        codedSender?.let { return it.enqueue(packet, size, relay) }
         writingSince = nowMs()
         try {
             val peer = wire
@@ -302,10 +316,7 @@ internal class Transfer(
                 output.write(packet, 0, size)
                 sent += size
             } else {
-                val bytes = peer.write(packet, size, relay)
-                // Only a completed batch of equal-sized ACKs can exceed size.
-                if (bytes > size) ackSavedBytes += (bytes / size - 1) * BluetoothProtocol.RECORD_OVERHEAD
-                sent += bytes
+                sent += peer.write(packet, size)
             }
         } finally {
             writingSince = Long.MIN_VALUE
@@ -398,19 +409,18 @@ internal class Transfer(
     ) {
         check(enhanced && transport.isBluetooth)
         check(radio == null || transport == Transport.CODED)
-        classic = transport == Transport.CLASSIC
-        codedTransport = transport == Transport.CODED
+        bluetoothTransport = transport
         coded = radio
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed,
                 companion = allowCompanion && probeTarget == null)
             companionCode = encrypted.companionCode
-            if (host) serve(encrypted, relayPort, transport) else receive(encrypted)
+            if (host) serve(encrypted, relayPort) else receive(encrypted)
         }
     }
 
-    private fun Io.serve(peer: PeerStream, relayPort: Int, bluetooth: Transport? = null) {
+    private fun Io.serve(peer: PeerStream, relayPort: Int) {
         if (probeTarget != null) throw IOException("Receiver probe on provider")
         if (!enhanced && standby != null) throw IOException("Standby requires an enhanced link")
         if (enhanced) {
@@ -456,6 +466,8 @@ internal class Transfer(
             close()
             return
         }
+        val bluetooth = bluetoothTransport
+        if (bluetooth == Transport.CODED) coded?.admitted()
         step = Fault.RELAY_CONNECT
         val relay = track(Socket())
         relay.connect(InetSocketAddress("127.0.0.1", relayPort), 3000)
@@ -487,15 +499,9 @@ internal class Transfer(
                 step = Fault.RELAY_READ
                 val n = Frames.read(incoming, buf)
                 step = Fault.PEER_WRITE
-                // gnirehtet can emit 16 KiB IP frames. On Coded, let B
-                // deliver each smaller TCP segment to TUN as it arrives and
-                // release the shared writer between authenticated frames.
-                if (bluetooth == Transport.CODED && n > CodedTcp.MTU) {
-                    val count = CodedTcp.forward(buf, n) { segment, size ->
-                        if (!ended) peer.write(segment, size)
-                    }
-                    if (count > 1 && !ended) splitPackets++
-                } else peer.write(buf, n, cache)
+                // The Coded sender splits downstream TCP on its writer so
+                // this reader can queue ACKs behind a large relay packet.
+                peer.write(buf, n, cache)
             }
         }
         step = Fault.PEER_READ

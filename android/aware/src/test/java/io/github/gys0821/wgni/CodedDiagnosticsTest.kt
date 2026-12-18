@@ -37,6 +37,83 @@ class CodedDiagnosticsTest {
         assertFalse(safe.json().toString().contains("private name"))
     }
 
+    @Test fun setupErrorsAreLocalizedInLiveDiagnosticsAndHistoryAfterRecovery() {
+        val log = ConnectionLog(app)
+        val scan = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CODED,
+            coded = CodedStats(scanError = 6))
+        val path = scan.copy(stage = Stage.PATH, coded = CodedStats(rssi = -99, gattStatus = 147))
+        val recovered = active.copy(coded = CodedStats(coding = 8, gattStatus = 147, phyStatus = 257))
+        log.record(false, true, LogEvent.RETRY, fault = Fault.BT_SCAN, snapshot = scan)
+        log.record(false, true, LogEvent.RETRY, fault = Fault.BT_CONNECT, snapshot = path)
+        log.record(false, true, LogEvent.RECOVERED, snapshot = recovered)
+        val entries = ConnectionLog(app).entries()
+        assertEquals(listOf(recovered, path, scan), entries.map { it.snapshot })
+        for (lang in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(lang))
+            })
+            val format = LogText(context)
+            val scanLabel = context.getString(R.string.diag_coded_scan_error, 6)
+            val gattLabel = context.getString(R.string.diag_coded_gatt_error, 147)
+            val phyLabel = context.getString(R.string.diag_coded_phy_error, 257)
+            assertTrue(format.readings(scan, false, live = true).contains(scanLabel))
+            val setup = format.readings(path, false, live = true)
+            assertTrue(setup.contains(gattLabel))
+            assertFalse(setup.contains(context.getString(R.string.diag_coded_phy)))
+            val live = format.readings(recovered, false, live = true)
+            assertTrue(live.contains(phyLabel))
+            assertTrue(live.contains(gattLabel))
+            assertFalse(live.contains(scanLabel))
+            assertFalse(format.isIssue(entries.first()))
+            val export = format.export(entries)
+            for (label in listOf(scanLabel, gattLabel, phyLabel)) assertTrue(export.contains(label))
+        }
+    }
+
+    @Test fun absentOrInvalidStatusesDoNotInventErrorsOrExposeText() {
+        val data = stats.json()
+        for (key in listOf("scanError", "gattStatus", "phyStatus")) assertFalse(data.has(key))
+        for (invalid in listOf(0, -1, "private name", 1.5, 4_294_967_297L)) {
+            data.put("scanError", invalid).put("gattStatus", invalid).put("phyStatus", invalid)
+            assertEquals(stats, CodedStats.read(data))
+        }
+    }
+
+    @Test fun signalAgeAndDownloadLimitRemainOptionalAndRoundTripThroughHistory() {
+        val legacy = stats.json()
+        for (key in listOf("lastRssi", "rssiAgeMs", "tcpLimit")) assertFalse(legacy.has(key))
+        assertEquals(stats, CodedStats.read(legacy))
+        val bad = legacy.put("lastRssi", 127).put("rssiAgeMs", -1).put("tcpLimit", 0)
+        assertEquals(stats, CodedStats.read(bad))
+        val stale = active.copy(coded = CodedStats(lastRssi = -99, rssiAgeMs = 27_123))
+        val fresh = active.copy(coded = CodedStats(rssi = -72, lastRssi = -72, rssiAgeMs = 0))
+        val provider = active.copy(coded = CodedStats(tcpLimit = 768))
+        val log = ConnectionLog(app)
+        log.record(false, true, LogEvent.PEER_SLOW, snapshot = stale)
+        log.record(false, true, LogEvent.FLOW_RESUMED, snapshot = fresh)
+        log.record(true, true, LogEvent.WRITE_STALL, snapshot = provider)
+        val entries = ConnectionLog(app).entries()
+        assertEquals(listOf(provider, fresh, stale), entries.map { it.snapshot })
+        for (lang in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(lang))
+            })
+            val format = LogText(context)
+            val pastSignal = context.getString(R.string.diag_coded_last_rssi, -99)
+            val age = context.getString(R.string.diag_coded_rssi_age, 27L)
+            val limit = context.getString(R.string.diag_coded_tcp_limit, 768)
+            val old = format.readings(stale, false, live = true)
+            assertTrue(old.contains(pastSignal) && old.contains(age))
+            val current = format.readings(fresh, false, live = true)
+            assertTrue(current.contains(context.getString(R.string.diag_coded_rssi, -72)))
+            assertEquals(1, Regex("RSSI").findAll(current).count())
+            assertTrue(format.readings(provider, true, live = true).contains(limit))
+            assertFalse(format.readings(provider, false, live = true).contains(limit))
+            val export = format.export(entries)
+            for (label in listOf(pastSignal, age, limit)) assertTrue(export.contains(label))
+        }
+    }
+
     @Test fun ackSavingsAreOptionalAndShownOnlyForBluetoothProviders() {
         val text = LogText(app)
         val legacy = active.copy(traffic = TrafficSample())
@@ -51,6 +128,53 @@ class CodedDiagnosticsTest {
                 assertEquals(method.isBluetooth, text.readings(row, host = true).contains(label))
                 assertFalse(text.readings(row, host = false).contains(label))
             }
+        }
+    }
+
+    @Test fun localAckDelayAppearsOnBothCodedPeersAndSurvivesHistoryAndExport() {
+        val log = ConnectionLog(app)
+        val a = active.copy(traffic = TrafficSample(ackDelay = AckDelay(5_000_000_000, 12, 25, 43, 510)))
+        val b = active.copy(traffic = TrafficSample(ackDelay = AckDelay(1, 0, 0, 0, 0)))
+        log.record(true, true, LogEvent.STOPPED, snapshot = a)
+        log.record(false, true, LogEvent.STOPPED, snapshot = b)
+        val entries = ConnectionLog(app).entries()
+        assertEquals(listOf(b, a), entries.map { it.snapshot })
+        for (lang in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(lang))
+            })
+            val format = LogText(context)
+            for (entry in entries) {
+                val row = requireNotNull(entry.snapshot)
+                val counts = if (entry.host) context.getString(R.string.diag_coded_acks, 5_000_000_000, 12, 510)
+                    else context.getString(R.string.diag_coded_acks, 1, 0, 0)
+                val delay = if (entry.host) context.getString(R.string.diag_coded_ack_delay, 256, 25, 43)
+                    else context.getString(R.string.diag_coded_ack_delay, 1, 0, 0)
+                for (label in listOf(counts, delay)) {
+                    assertTrue(format.readings(row, entry.host, live = true).contains(label))
+                    assertTrue(format.export(listOf(entry)).contains(label))
+                    for (method in listOf(Transport.CLASSIC, Transport.AWARE)) {
+                        assertFalse(format.readings(row.copy(transport = method), entry.host).contains(label))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun missingAndInvalidAckDelaysLeaveOtherReadingsIntact() {
+        val legacy = active.copy(traffic = TrafficSample(sent = 80, ackSavedBytes = 18))
+        val row = legacy.json()
+        val traffic = row.getJSONObject("traffic")
+        assertFalse(traffic.has("ackDelay"))
+        assertEquals(legacy, Snapshot.read(row))
+        val delay = JSONObject().put("count", 2).put("prioritized", 1).put("p95Ms", 5).put("p99Ms", 8)
+        traffic.put("ackDelay", delay)
+        assertEquals(legacy, Snapshot.read(row))
+        delay.put("maxMs", 10)
+        for ((key, value) in listOf("count" to 0, "prioritized" to 3, "p95Ms" to -1, "p99Ms" to 4,
+            "maxMs" to 7, "count" to "private name", "p95Ms" to 1.5)) {
+            traffic.put("ackDelay", JSONObject(delay.toString()).put(key, value))
+            assertEquals(legacy, Snapshot.read(row))
         }
     }
 

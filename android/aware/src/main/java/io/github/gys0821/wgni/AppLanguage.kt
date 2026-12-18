@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.os.LocaleList
 import android.view.View
 import android.view.WindowInsets
-import android.view.WindowManager
 import java.util.Locale
 
 // Android 13+ shares its language selection with system settings.
@@ -67,7 +66,6 @@ abstract class WgniActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         if (Build.VERSION.SDK_INT < 35) {
             @Suppress("DEPRECATION")
             window.setDecorFitsSystemWindows(false)

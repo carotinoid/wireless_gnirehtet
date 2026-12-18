@@ -6,6 +6,8 @@ Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Cl
 
 **0.6.1 source build (Android version code 15).** Long Range allows more time for Bluetooth setup and idle checks. B can combine duplicate DNS queries and reuse short-lived answers on the same Long Range connection. [Build 0.6.1 locally](#build) to try these changes.
 
+**Testing this branch?** The download above is the published v0.6.0 release. To test the Classic and Long Range changes, use the same [test build](#build) from this branch on both phones. You can keep the existing Termux relay.
+
 B can [manage saved Classic devices](#fixed-code) and [switch automatically after a disconnect](#switch-while-connected). Open **Diagnostics** directly from the main screen.
 
 [Install or update](#install-or-update) · [Language settings](#language-settings) · [Connect](#connect-the-devices) · [Sharing timer](#sharing-timer) · [Connection log](#connection-log) · [Troubleshooting](#troubleshooting) · [Build from source](#build)
@@ -89,7 +91,11 @@ For either Bluetooth method, turn Bluetooth on and keep the devices close for th
 
 Classic can use ordinary Bluetooth LE advertisements to help the phones find each other. Internet traffic uses Classic RFCOMM. Both phones can group [complete packets](docs/how-it-works.md#3-one-round-trip-to-a-website) before sending them to reduce overhead during uploads and downloads.
 
-**Long Range** adapts automatically whether A offers only Long Range or uses Auto. B initially requests S=2 for a strong signal and S=8 for a weak or unknown signal. During use, B adjusts its preference as signal and traffic change and can ask A to do the same. The phones stay on LE Coded. Android confirms the PHY in each direction but does not reveal which coding scheme the controller actually uses. Speed and range vary by device and environment.
+**Classic on this branch.** If B gets an exact service match from an earlier lookup while waiting for A to connect back, B can try A without closing its own listener. Either direction can succeed. Both still require the same authentication.
+
+**Long Range on this branch.** Both phones request **S=8** at all distances. A advertises more often during initial discovery. B can repeat discovery after a temporary connection failure within the original two-minute setup period. For automatic recovery after a disconnect with **Bluetooth LE Long Range** selected on both phones, use a [fixed code](#fixed-code) and leave sharing enabled on A.
+
+The v0.6.0 release adjusts its S=2 or S=8 request based on signal and traffic. Android can confirm LE Coded in both directions but cannot report the actual coding scheme. S=8 can reduce throughput and does not guarantee a longer working distance. [Compare range, throughput and recovery on two phones](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads).
 
 ### Apps on B report being offline over Bluetooth
 
@@ -180,11 +186,15 @@ If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least
 
 The main screen has separate **Log** and **Diagnostics** buttons next to **Settings**. Both views and text exports identify the connection method. Older entries without a recorded method appear as Wi-Fi Aware. For Classic, compare A’s visibility and listening socket with B’s Android search events, candidates, service queries and connection attempts. Both devices can also report BLE assistance and the direction of a reverse connection. A switch records the selected method, assisting radios and any user cancellation.
 
-For Long Range, compare B’s signal strength and coding requests with the traffic counters. B’s received bytes include downloads and its sent bytes include uploads. Check [both directions separately](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads). The initial bidirectional LE Coded check confirms the radio mode only.
+For Long Range, compare B’s signal strength and coding requests with the traffic counters. B’s received bytes include downloads and its sent bytes include uploads. Check [both directions separately](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads). Note the latest Android scan, GATT and PHY error numbers when available. An earlier error can remain visible after a successful retry.
+
+On this branch, both phones can prioritize Long Range TCP ACKs across connections while preserving packet order within each connection. Compare [local ACK send delays](docs/bluetooth-test.md#english-checklist) during simultaneous uploads and downloads.
 
 - **Log** lists the latest events first. Tap an event to see its details. After a disconnect, compare the first warning or failure before the retries on **both devices**. Match the local times and device roles. Session numbers are local to each device.
 - **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s internet access and relay, then B’s DNS and VPN counters.
 - **Diagnostics → Check internet** is optional while connected. Confirm each test to send one HTTPS request to Google’s `connectivitycheck.gstatic.com` through WGNI’s default mobile network or VPN on A, or through B’s WGNI VPN. A’s result cannot confirm which route Termux uses. Google sees the public IP address and mobile data charges may apply. If only this site fails, try another HTTPS page.
+
+**Screenshots on this branch.** WGNI allows screenshots, including dialogs. Hide visible codes, PINs and device addresses before sharing a capture.
 
 Each device keeps its last 100 events in private app storage. Diagnostic snapshots can include transfer totals, error codes and screen and power states. Logs and exports omit pairing codes, PINs, Bluetooth addresses, device aliases, IP addresses, domain names, packet contents and exception messages. **Export** saves a plain text copy to a location you choose in Android. Review the file before sharing. **Clear** deletes this device’s history after confirmation. Clearing the log leaves your active session, saved Classic devices and exported files intact.
 
@@ -197,7 +207,7 @@ Open **Log** on **both devices** before retrying. Keep the pairing code and rela
 | `DISCOVERY_SEND`, `DISCOVERY_REPLY` | Discovery messages failed or a reply timed out. Check that A is still waiting for B and move the devices closer. |
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
 | Classic · 0 candidates, 0 SDP queries | Check for a direct or reverse connection first. If neither occurred, compare Android search requests, start and finish events, raw device reports and LE-only results. Follow the [two-phone checklist](docs/aware-test.md#10-test-classic-discovery-and-switching). |
-| `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. After a failed LE scan, wait 30 seconds before retrying. |
+| `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. If Android limits repeated LE scans, let B wait for the next scan slot. |
 | `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same code and code type. Check that A is sharing. |
 | `BT_ADVERTISE`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. |
 | `BT_LOST` | Check Bluetooth and battery settings on both devices and move closer. |
@@ -234,7 +244,11 @@ bash scripts/package.sh
 | `dist/wgni-aware-0.6.1.zip` | Includes the ARM64 relay, debug APK, guides and licenses for A. |
 | `dist/SHA256SUMS-0.6.1` | Verify the locally built debug APK and ZIP. |
 
-The package script signs the APK with a local debug key. Keep the same key for in-place updates. To build just the debug APK, run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) in GitHub Actions on a branch containing the desired version and download the `wgni-aware-apk` artifact.
+The package script signs the APK with a local debug key. Keep the same key for in-place updates.
+
+**Side-by-side testing on this branch.** Run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) and download `wgni-aware-apk`. Install the same `aware-debug.apk` from the ZIP on both phones. The app appears as **WGNI LR Test**. Each run and rerun of the apk workflow uses a separate application ID because hosted runners generate new signing keys. You can keep the installed release and its settings. Stop the other WGNI app before testing, as both use the same relay ports and Android allows only one active VPN per user. Set up permissions and codes separately in the test app.
+
+For a local test build, use `./gradlew -PwgniPreview=lrtest :aware:assembleDebug`. Reuse the same preview identifier and signing key for future updates to that local installation.
 
 **Publishing caution.** Pushing a `v*` tag triggers the Release workflow. Both release workflows currently package the runner’s debug APK. For an in-place upgrade from the signed 0.6.0 release, verify that the standalone APK and the copy inside the ZIP use the original release signing certificate before publishing.
 

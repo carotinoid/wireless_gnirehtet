@@ -16,7 +16,6 @@ import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.View
-import android.view.WindowManager
 import android.widget.*
 
 // Main-thread state. Keep the code out of notifications, saved instance state and logs.
@@ -380,7 +379,6 @@ class MainActivity : WgniActivity() {
     }
 
     private fun showChooser(dialog: AlertDialog) {
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         chooser = dialog
         dialog.setOnDismissListener { if (chooser === dialog) chooser = null }
         dialog.show()

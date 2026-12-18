@@ -1,0 +1,196 @@
+package io.github.gys0821.wgni
+
+import java.io.DataInputStream
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit.MILLISECONDS
+import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+import org.junit.Assert.*
+import org.junit.Test
+
+class CodedSenderTest {
+    private val writes = LinkedBlockingQueue<Pair<ByteArray, Int>>()
+    private val errors = LinkedBlockingQueue<Exception>()
+    private val resume = Semaphore(0)
+    private val now = AtomicLong(0)
+    private val first = relayTcpPacket(100)
+
+    private fun packet(size: Int, port: Short, flags: Int = 0x10) = sealRelayPacket(
+        relayTcpPacket(size, flags).apply { ByteBuffer.wrap(this).putShort(20, port) }
+    )
+
+    private fun expect(bytes: ByteArray, savings: Int = 0) {
+        val (packet, saved) = requireNotNull(writes.poll(3, SECONDS)) { "Missing write, errors: $errors" }
+        assertArrayEquals(bytes, packet)
+        assertEquals(savings, saved)
+    }
+
+    // Only the first record blocks. Queue all competing traffic before
+    // releasing it, independent of thread scheduling or device speed.
+    private fun blocked(
+        host: Boolean, initial: ByteArray = first, firstWrite: ByteArray = initial, action: CodedSender.() -> Unit
+    ) {
+        var writingFirst = true
+        CodedSender(host, { buf, n, saved ->
+            writes.add(buf.copyOf(n) to saved)
+            if (writingFirst) {
+                writingFirst = false
+                check(resume.tryAcquire(5, SECONDS))
+            }
+            n
+        }, { errors.add(it) }, now::get).use { sender ->
+            try {
+                sender.enqueue(initial, initial.size)
+                expect(firstWrite)
+                sender.action()
+            } finally {
+                sender.close()
+                resume.release()
+            }
+        }
+        assertNull(errors.poll())
+    }
+
+    @Test fun queuedPredecessorBlocksOwnAckButNotAnotherFlowAndDataGetsATurn() = blocked(false) {
+        val a = packet(100, 443)
+        val b = packet(110, 444)
+        val ackB = packet(40, 444)
+        val ackC = packet(40, 445)
+        val updateC = sealRelayPacket(ackC.clone().apply { this[35] = 10 })
+        val tail = packet(90, 445)
+        for (p in listOf(a, b, ackB, ackC, updateC, tail)) {
+            val reusable = p.clone()
+            enqueue(reusable, reusable.size)
+            reusable.fill(0)
+        }
+        now.set(57)
+        resume.release()
+        // C can pass A, then B. B's ACK must stay behind its data.
+        for (p in listOf(ackC, a, updateC, b, ackB, tail)) expect(p)
+        assertEquals(AckDelay(3, 2, 57, 57, 57), ackDelay())
+        assertEquals(0, pending())
+    }
+
+    @Test fun relayGroupsOnlySameFlowAcksAndCountsAllSuccessfulCopies() = blocked(true) {
+        val data = packet(100, 443)
+        val own = packet(40, 443)
+        val other = packet(40, 444)
+        val group = other + other + other + other
+        val relay = BluetoothRelay((data + own + group + first).inputStream(), Transport.CODED)
+        val input = DataInputStream(relay)
+        val buf = ByteArray(65535)
+        repeat(4) { enqueue(buf, Frames.read(input, buf), relay) }
+        assertEquals(-1, input.read())
+        now.set(80)
+        resume.release()
+        expect(group, 3 * BluetoothProtocol.RECORD_OVERHEAD)
+        expect(data)
+        expect(own)
+        expect(first)
+        assertEquals(AckDelay(5, 4, 80, 80, 80), ackDelay())
+    }
+
+    @Test fun fullByteQueueStillAcceptsOneAckBetweenSegments() {
+        val large = relayTcpPacket(16384)
+        val parts = mutableListOf<ByteArray>()
+        CodedTcp().forward(large, large.size) { buf, n -> parts.add(buf.copyOf(n)) }
+        blocked(true, large, parts.first()) {
+            repeat(2) { enqueue(large, large.size) }
+            val ack = packet(40, 444)
+            val ready = CountDownLatch(1)
+            val done = CountDownLatch(1)
+            val producer = thread {
+                enqueue(ack, ack.size)
+                ready.countDown()
+                enqueue(large, large.size)
+                done.countDown()
+            }
+            assertTrue(ready.await(3, SECONDS))
+            assertEquals(3, pending())
+            assertFalse(done.await(50, MILLISECONDS))
+            resume.release()
+            expect(ack)
+            expect(parts[1])
+            assertTrue(done.await(3, SECONDS))
+            producer.join(3000)
+            assertEquals(1L, ackDelay()?.prioritized)
+        }
+    }
+
+    @Test fun shutdownDiscardsOversizedPacketAndWakesBlockedReader() = blocked(false) {
+        val full = relayTcpPacket(65535)
+        enqueue(full, full.size)
+        val done = CountDownLatch(1)
+        val producer = thread {
+            enqueue(first, first.size)
+            done.countDown()
+        }
+        assertFalse(done.await(50, MILLISECONDS))
+        close()
+        assertTrue(done.await(3, SECONDS))
+        producer.join(3000)
+        assertEquals(0, pending())
+        assertNull(writes.poll())
+    }
+
+    @Test fun unrecognizedFramesAndFragmentsAreBarriers() = blocked(false) {
+        val ack = packet(40, 445)
+        val frames = listOf(first, packet(40, 444, 0x12), packet(41, 444),
+            packet(44, 444).apply { this[32] = 0x60 },
+            packet(40, 444).apply { this[6] = 0x20 }, ack, first)
+        frames.forEach { enqueue(it, it.size) }
+        resume.release()
+        frames.forEach { expect(it) }
+        assertEquals(AckDelay(1, 0, 0, 0, 0), ackDelay())
+    }
+
+    @Test fun bothAddressesAndBothPortsDistinguishCompetingFlows() = blocked(false) {
+        val acks = (12..23).map { at ->
+            sealRelayPacket(relayTcpPacket(40, flags = 0x10).apply { this[at] = (this[at] + 1).toByte() })
+        }
+        repeat(acks.size) { enqueue(first, first.size) }
+        acks.forEach { enqueue(it, it.size) }
+        resume.release()
+        for (ack in acks) {
+            expect(ack)
+            expect(first)
+        }
+        assertEquals(12L, ackDelay()?.prioritized)
+    }
+
+    @Test fun noDelaySampleWhenPeerStopsBeforeWritingAck() {
+        val entered = CountDownLatch(1)
+        val ack = packet(40, 444)
+        CodedSender(false, { _, _, _ -> entered.countDown(); 0 }, { errors.add(it) }).use {
+            it.enqueue(ack, ack.size)
+            assertTrue(entered.await(3, SECONDS))
+            assertNull(errors.poll(50, MILLISECONDS))
+            assertNull(it.ackDelay())
+        }
+    }
+
+    @Test fun failedWriteDoesNotCountOrRetryAnAck() {
+        val ack = packet(40, 444)
+        CodedSender(false, { _, _, _ -> throw IOException("failed") }, { errors.add(it) }).use {
+            assertThrows(IOException::class.java) { it.enqueue(ack, 39) }
+            it.enqueue(ack, ack.size)
+            assertEquals("failed", errors.poll(3, SECONDS)?.message)
+            assertNull(it.ackDelay())
+            assertNull(errors.poll())
+        }
+    }
+
+    @Test fun percentilesUseNearestRankOverLatestWindowButMaxAndCountsArePerAttempt() {
+        val stats = AckDelays()
+        assertNull(stats.sample())
+        stats.record(500, 4, true)
+        assertEquals(AckDelay(4, 4, 500, 500, 500), stats.sample())
+        for (i in 1..256) stats.record(i.toLong(), 1, false)
+        assertEquals(AckDelay(260, 4, 244, 254, 500), stats.sample())
+    }
+}

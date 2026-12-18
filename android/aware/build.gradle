@@ -3,6 +3,9 @@ plugins {
     id 'org.jetbrains.kotlin.android' version '2.1.20'
 }
 
+// Only the preview workflow opts in. Release jobs also build the debug APK.
+def preview = providers.gradleProperty('wgniPreview').orNull
+
 android {
     namespace 'io.github.gys0821.wgni'
     compileSdk 35
@@ -17,6 +20,16 @@ android {
         targetSdk 35
         versionCode 15
         versionName '0.6.1'
+    }
+    if (preview != null) {
+        if (!(preview ==~ /[a-z][a-z0-9]{0,31}/)) {
+            throw new GradleException('Invalid WGNI preview identifier')
+        }
+        buildTypes.debug {
+            applicationIdSuffix ".preview.${preview}"
+            debuggable false
+        }
+        sourceSets.debug.res.srcDir 'src/preview/res'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

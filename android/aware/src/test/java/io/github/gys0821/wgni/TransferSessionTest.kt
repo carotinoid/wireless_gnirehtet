@@ -190,7 +190,15 @@ class TransferSessionTest {
                                 assertEquals(5 * bytes + tcp.size, guest.sample().received)
                                 assertNull(quality.poll())
                                 assertNull(tun.incoming.poll())
-                                if (round == 0) verifyRelayDownload(relay, tun, transport)
+                                if (round == 0) {
+                                    verifyRelayDownload(relay, tun, transport)
+                                    val delay = host.sample().ackDelay
+                                    if (transport == Transport.CODED) {
+                                        assertEquals(9L, delay?.count)
+                                        assertEquals(0L, delay?.prioritized)
+                                    } else assertNull(delay)
+                                } else assertNull(host.sample().ackDelay)
+                                assertNull(guest.sample().ackDelay)
                                 if (round == 1) host.requestStop()
                                 host.close()
                                 assertEquals(if (round == 1) "REMOTE_STOP" else "PEER_READ", b.next())
@@ -420,11 +428,15 @@ class TransferSessionTest {
                             assertArrayEquals(q1 + udp, received)
                             assertEquals(1L, cache.coalesced)
 
-                            // Relay replies once; both q1 and q2 arrive on TUN.
+                            // An unrelated TCP ACK still reaches the TUN and is counted
+                            // once, even as the next DNS reply fans out to both waiters.
+                            val downAck = relayTcpPacket(40, flags = 0x10)
                             val r1 = dnsPacket(true, 0x1001, 51001)
-                            relay.getOutputStream().write(r1)
+                            relay.getOutputStream().write(downAck + r1)
+                            assertArrayEquals(downAck, tun.incoming.next())
                             val first = tun.incoming.next()
                             val second = tun.incoming.next()
+                            assertEquals(1L, host.sample().ackDelay?.count)
                             assertNotNull(first)
                             assertNotNull(second)
                             val ports = setOf(
@@ -443,6 +455,19 @@ class TransferSessionTest {
                             assertEquals(1L, cache.coalesced)
                             assertEquals(1L, cache.hits)
                             assertEquals(received.size.toLong(), guest.sample().sent)
+
+                            // Only the ACK and UDP should reach the relay. Receiving the
+                            // UDP also confirms the writer has finished counting the ACK.
+                            val upAck = sealRelayPacket(downAck.clone().apply {
+                                clientIp.address.copyInto(this, 12)
+                                dnsServer.address.copyInto(this, 16)
+                            })
+                            tun.send(upAck)
+                            tun.send(udp)
+                            val forwarded = ByteArray(upAck.size + udp.size)
+                            DataInputStream(relay.getInputStream()).readFully(forwarded)
+                            assertArrayEquals(upAck + udp, forwarded)
+                            assertEquals(1L, guest.sample().ackDelay?.count)
 
                             // A local reply can also hit a full TUN queue.
                             tun.dropNext = 1
