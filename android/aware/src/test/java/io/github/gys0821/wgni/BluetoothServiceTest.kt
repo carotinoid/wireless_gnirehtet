@@ -138,6 +138,23 @@ class BluetoothServiceTest {
         assertNull(getField<TunnelSession?>(controller.get(), "tunnel"))
     }
 
+    @Test fun codedReceiverWaitsThirtyFiveSecondsForSilentHandshake() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        intent.putExtra("transport", "CODED")
+        start()
+        val link = getField<CodedLink>(controller.get(), "link")
+        val socket = device.createInsecureL2capChannel(0x81)
+        socket.connect()
+        getField<() -> Unit>(link, "progress")()
+        getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+        main.idleFor(Duration.ofSeconds(34))
+        assertEquals(Stage.TRANSFER, Link.inspect?.invoke()?.stage)
+        assertTrue(socket.isConnected)
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(R.string.timeout, Link.message)
+        assertFalse(socket.isConnected)
+    }
+
     @Implements(VpnService::class)
     class Routes : ShadowVpnService() {
         val updates = mutableListOf<List<Network>?>()

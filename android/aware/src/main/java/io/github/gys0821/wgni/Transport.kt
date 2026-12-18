@@ -19,6 +19,8 @@ internal enum class Transport(val label: Int, val intro: Int) {
     }
 
     val isBluetooth get() = this == CLASSIC || this == CODED
+    // Both peers must allow the slower Coded handshake, including Auto and standby.
+    val handshakeTimeoutMs get() = if (this == CODED) 35_000L else 20_000L
     val permissionError get() = when (this) {
         AUTO -> R.string.auto_unavailable
         AWARE -> R.string.permission
