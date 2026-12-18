@@ -3,6 +3,7 @@ package io.github.gys0821.wgni
 import android.Manifest.permission.BLUETOOTH_CONNECT
 import android.Manifest.permission.BLUETOOTH_SCAN
 import android.bluetooth.*
+import android.bluetooth.le.ScanCallback
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
@@ -456,6 +457,31 @@ class DirectServiceTest {
         assertFalse(tun.closed)
         completeCoded(link)
         assertEquals(listOf(emptyList<Network>(), null), routes)
+    }
+
+    @Test fun throttledCodedCandidatePreservesClassicAndSharesTheScanCooldown() {
+        val peer = classic()
+        val task = getField<Transfer>(service, "transfer")
+        val coded = selectCoded()
+        val scan = getField<ScanCallback>(coded, "discovery")
+        scan.onScanFailed(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY)
+        val failure = history.last { it.event == LogEvent.METHOD_FAILED }
+        assertEquals(Transport.CODED, failure.transport)
+        assertEquals(Fault.BT_SCAN, failure.fault)
+        assertEquals(Stage.DISCOVERY, failure.snapshot?.stage)
+        assertEquals(6, failure.snapshot?.coded?.scanError)
+        main.idleFor(Duration.ofSeconds(30))
+        assertNull(getField<Any?>(service, "receiverMove"))
+        assertSame(task, getField<Transfer>(service, "transfer"))
+        assertTrue(routes.isEmpty())
+        assertFalse(tun.closed)
+        ping(peer)
+        main.idleFor(Duration.ofMillis(501))
+        assertNotNull(getField<Any?>(service, "receiverMove"))
+        scan.onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        assertEquals(1, history.count { it.event == LogEvent.METHOD_FAILED })
+        requireNotNull(Link.cancelSwitch)()
+        ping(peer)
     }
 
     @Test fun silentDestinationTimesOutWithoutDetachingHealthyClassic() {

@@ -14,7 +14,13 @@
     <string name="coding_range">Long range</string>
     <string name="diag_coded_hints">Peer coding hints %1$s · Changes after setup %2$d</string>
     <string name="diag_coded_limited">Some optional LE adjustments are unavailable.</string>
+    <string name="diag_coded_scan_error">Last LE scan error · %1$d</string>
+    <string name="diag_coded_gatt_error">Last GATT connection error · %1$d</string>
+    <string name="diag_coded_phy_error">Last PHY error · %1$d</string>
     <string name="diag_coded_rssi">Signal strength · RSSI %1$d dBm</string>
+    <string name="diag_coded_last_rssi">Last known signal · RSSI %1$d dBm</string>
+    <string name="diag_coded_rssi_age">Sample age %1$d s</string>
+    <string name="diag_coded_tcp_limit">TCP downloads · Split packets up to %1$d B including IPv4 headers</string>
     <string name="diag_coded_mtu">GATT · ATT MTU %1$d B</string>
     <string name="diag_coded_tx">CoC TX max %1$d B</string>
     <string name="diag_coded_rx">CoC RX max %1$d B</string>

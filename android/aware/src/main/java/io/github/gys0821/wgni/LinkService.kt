@@ -147,7 +147,7 @@ class LinkService : VpnService() {
             channels = Link.frequencies, traffic = transfer?.sample(), dns = dnsMonitor?.sample(),
             replyTimeouts = replyTimeouts, error = ErrorInfo.from(error) ?: timer?.failureInfo,
             classic = classicStats(), classicVisible = if (host) Link.classicVisible else null,
-            coded = transfer?.codedStats,
+            coded = transfer?.codedStats ?: (link as? CodedLink)?.stats ?: receiverMove?.codedStats,
             apps = if (!host && active) AppConnectivity.read(cm, controlState,
                 if (bluetooth) appNetworkMode() else AppNetworkMode.OFF, virtualIssue) else null,
             switchTarget = requested ?: pendingSwitch ?: switching?.to,
@@ -1120,6 +1120,7 @@ class LinkService : VpnService() {
         val awaitingCodedPath get() = method == Transport.CODED &&
             negotiationStarted?.let { SystemClock.uptimeMillis() - it < 12_000L } == true
         val classicStats: ClassicStats? get() = radio.classicStats
+        val codedStats: CodedStats? get() = radio.codedStats
         private val usingKnown = method == Transport.CLASSIC && classicProvider != null
         private var monitor: DnsMonitor? = null
         private val deadline = Runnable { fail(R.string.timeout, null, null) }
@@ -1149,10 +1150,10 @@ class LinkService : VpnService() {
 
         fun start() {
             if (!active) stage = Stage.DISCOVERY
+            radio.scanBudget = leScans
             if (method == Transport.CLASSIC) {
                 // An old SDP response can identify a likely peer, but the socket
                 // and all verification still use the new session's credential.
-                radio.scanBudget = leScans
                 if (!usingKnown) {
                     radio.remembered = rememberedClassic
                     rememberedClassic = null
@@ -1181,8 +1182,13 @@ class LinkService : VpnService() {
                     // instead of repeatedly dialing it for the whole timeout.
                     classicProvider = null
                 }
+                val details = codedStats?.let {
+                    // This can be a candidate alongside a different live data path.
+                    Snapshot(transport = method, coded = it, error = ErrorInfo.from(error),
+                        stage = if (task != null) Stage.TRANSFER else if (negotiating) Stage.PATH else Stage.DISCOVERY)
+                }
                 discardMove()
-                record(LogEvent.METHOD_FAILED, reason, issue, method = method)
+                record(LogEvent.METHOD_FAILED, reason, issue, method = method, snapshot = details)
                 if (claiming) {
                     runCatching { setUnderlyingNetworks(emptyArray()) }
                     if (requested != null) {
@@ -1382,7 +1388,21 @@ class LinkService : VpnService() {
     private fun startBluetooth(attempt: Long, code: String, progress: () -> Unit) {
         val serviceId = BluetoothProtocol.serviceId(transport, code, fixed)
         fun failed(fault: Fault, error: Exception?) {
-            if (current(attempt)) disconnected(fault, error)
+            if (!current(attempt)) return
+            val coded = link as? CodedLink
+            if (!host && window == null && transfer == null && coded?.canRediscover == true) {
+                // This is still B's first setup, before any proof or VPN. Retire the
+                // old callbacks and PSM, keeping the original timeout and scan budget.
+                val details = snapshot(error)
+                generation++
+                link = null
+                coded.close()
+                stage = Stage.WAITING
+                val delay = nextRetrySeconds()
+                record(LogEvent.RETRY, fault = fault, value = delay.toLong(), snapshot = details)
+                main.postDelayed(retry, delay * 1000L)
+                Link.show(R.string.waiting, false, fixed = fixed)
+            } else disconnected(fault, error)
         }
 
         fun ready(socket: BluetoothSocket) {
@@ -1419,7 +1439,10 @@ class LinkService : VpnService() {
         } else {
             val coded = CodedLink(this, main, host, serviceId, progress, ::ready, ::failed)
             link = coded
-            if (!host) leScans.started(SystemClock.elapsedRealtime())
+            if (!host) {
+                coded.scanBudget = leScans
+                leScans.started(SystemClock.elapsedRealtime())
+            }
             coded.start()
         }
     }
@@ -1700,6 +1723,12 @@ class LinkService : VpnService() {
         main.postDelayed(retry, 30_000L)
     }
 
+    private fun nextRetrySeconds(): Int {
+        val delay = RETRY_SECONDS[retries.coerceAtMost(RETRY_SECONDS.lastIndex)]
+        retries++
+        return if (transport == Transport.CODED) delay.coerceAtMost(10) else delay
+    }
+
     private fun endAttempt(message: Int, fault: Fault? = null, error: Exception? = null, left: Boolean = false) {
         if (!running || stopping) return
         if (switching != null && !active) {
@@ -1717,8 +1746,7 @@ class LinkService : VpnService() {
         val details = snapshot(error)
         closeAttempt()
         lastIssue = if (left && accepting) null else listOfNotNull(labels.getString(message), diagnostic).joinToString("\n")
-        val delay = RETRY_SECONDS[retries.coerceAtMost(RETRY_SECONDS.lastIndex)]
-        retries++
+        val delay = nextRetrySeconds()
         record(if (accepting) LogEvent.RETURN else LogEvent.RETRY, message, fault, delay.toLong(), details)
         if (accepting) {
             Link.show(R.string.fixed_restarting, true, diagnostic = lastIssue, fixed = true)

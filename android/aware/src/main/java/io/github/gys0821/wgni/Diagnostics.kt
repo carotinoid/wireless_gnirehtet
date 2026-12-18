@@ -92,23 +92,39 @@ internal data class CodedStats(
     val changes: Int = 0,
     val failed: Boolean = false,
     val split: Long = 0,
-    val reason: CodingReason? = null
+    val reason: CodingReason? = null,
+    // Last nonzero callback codes in this attempt, including recovered failures.
+    val scanError: Int? = null,
+    val gattStatus: Int? = null,
+    val phyStatus: Int? = null,
+    // Keep the last observation for outages even when rssi is no longer fresh.
+    val lastRssi: Int? = null,
+    val rssiAgeMs: Long? = null,
+    val tcpLimit: Int? = null
 ) {
     fun json(): JSONObject = JSONObject()
         .put("coding", coding).put("rssi", rssi).put("mtu", mtu)
         .put("tx", tx).put("rx", rx).put("high", high)
         .put("coordinated", coordinated).put("changes", changes)
         .put("failed", failed).put("split", split).put("reason", reason?.name)
+        .put("scanError", scanError).put("gattStatus", gattStatus).put("phyStatus", phyStatus)
+        .put("lastRssi", lastRssi).put("rssiAgeMs", rssiAgeMs).put("tcpLimit", tcpLimit)
 
     companion object {
         fun read(data: JSONObject): CodedStats = with(data) {
             fun reading(key: String) = (opt(key) as? Number)?.toInt()
+            fun errorCode(key: String) = (opt(key) as? Int)?.takeIf { it > 0 }
             CodedStats(
                 coding = reading("coding")?.takeIf { it == 2 || it == 8 },
                 rssi = reading("rssi"), mtu = reading("mtu"), tx = reading("tx"), rx = reading("rx"),
                 high = opt("high") as? Boolean, coordinated = optBoolean("coordinated"),
                 changes = optInt("changes"), failed = optBoolean("failed"), split = optLong("split"),
-                reason = CodingReason.entries.firstOrNull { it.name == optString("reason") }
+                reason = CodingReason.entries.firstOrNull { it.name == optString("reason") },
+                scanError = errorCode("scanError"), gattStatus = errorCode("gattStatus"),
+                phyStatus = errorCode("phyStatus"),
+                lastRssi = (opt("lastRssi") as? Int)?.takeIf { it in -127..-1 },
+                rssiAgeMs = (opt("rssiAgeMs") as? Number)?.toLong()?.takeIf { it >= 0 },
+                tcpLimit = (opt("tcpLimit") as? Int)?.takeIf { it in 41..65535 }
             )
         }
     }

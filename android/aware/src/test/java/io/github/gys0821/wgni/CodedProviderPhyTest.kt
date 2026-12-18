@@ -134,6 +134,33 @@ class CodedProviderPhyTest {
         assertEquals(1, server.closes)
     }
 
+    @Test fun admissionStartsProviderBeforeActivationAndLaterHintsCannotDuplicateIt() {
+        val server = server()
+        CodedLink(app, main, true, java.util.UUID.randomUUID(), {}, {}, { _, _ -> fail() }).use { link ->
+            org.robolectric.util.ReflectionHelpers.setField(link, "provider", control)
+            link.admitted()
+            await { reports.isNotEmpty() }
+            assertEquals(8 to true, reports.single())
+            assertEquals(PHY_OPTION_S8, server.requests.single().second.last())
+            link.activate(true, { error("Provider does not send hints") }, {})
+            link.peerCoding(2)
+            loop.idleFor(Duration.ofSeconds(15))
+            assertEquals(1, radio.callbacks.size)
+            assertEquals(1, server.requests.size)
+        }
+        assertEquals(1, server.closes)
+    }
+
+    @Test fun cancellationBeforeQueuedAdmissionDoesNotOpenAGattServer() {
+        CodedLink(app, main, true, java.util.UUID.randomUUID(), {}, {}, { _, _ -> fail() }).use { link ->
+            org.robolectric.util.ReflectionHelpers.setField(link, "provider", control)
+            link.admitted()
+        }
+        loop.idleFor(Duration.ofSeconds(15))
+        assertTrue(radio.callbacks.isEmpty())
+        assertTrue(reports.isEmpty())
+    }
+
     @Test fun activationAndLegacyHintsShareOneRangeRequest() {
         val server = server()
         radio.replay = null

@@ -61,7 +61,8 @@ internal class PeerWire(
     private val onRejected: (Transport) -> Unit = {},
     private val onBoost: (() -> Unit)? = null,
     private val onCoding: ((Int) -> Unit)? = null,
-    private val onCompanion: (() -> Unit)? = null
+    private val onCompanion: (() -> Unit)? = null,
+    private val coded: Boolean = false
 ) : Closeable {
     private companion object {
         const val PING = 1
@@ -76,6 +77,8 @@ internal class PeerWire(
         const val IDLE_MS = 20_000L
         const val RESPONSE_MS = 10_000L
         const val MAX_MISSES = 3
+        const val CODED_PING_DELAY_MS = 1_000L
+        const val CODED_LIMIT_MS = IDLE_MS + (MAX_MISSES + 1) * RESPONSE_MS
         const val STOP_MS = 300L
     }
 
@@ -353,7 +356,7 @@ internal class PeerWire(
                 probes++
                 deadline = now + RESPONSE_MS
                 scheduleCheck(RESPONSE_MS)
-                enqueue(PING)
+                enqueue(PING, now)
                 // Signal the first missed response interval once per quiet spell.
                 if (probes != 2) return
             }
@@ -362,9 +365,24 @@ internal class PeerWire(
         try { onTimeout() } finally { shutdown() }
     }
 
+    // A slow CoC write can hold a PING behind a whole packet through several
+    // checks. Allow a full response interval only after the PING actually left
+    // the writer. The existing timer rechecks this deadline. A blocked writer
+    // alone buys no time, and outgoing traffic never resets the peer's clock.
+    @Synchronized private fun pingWritten(queuedAt: Long) {
+        if (coded && state == State.OPEN && probes == MAX_MISSES && queuedAt >= lastReceived) {
+            val sentAt = clock()
+            if (sentAt - queuedAt >= CODED_PING_DELAY_MS) {
+                val until = minOf(sentAt + RESPONSE_MS, lastReceived + CODED_LIMIT_MS)
+                deadline = maxOf(deadline, until)
+            }
+        }
+        pings++
+    }
+
     // Called with the state lock held. No socket write can hold that lock or
     // the timer thread. Coalesce controls if the socket is backpressured.
-    private fun enqueue(signal: Int) {
+    private fun enqueue(signal: Int, queuedAt: Long = 0L) {
         if (!pending.add(signal)) return
         writer.execute {
             try {
@@ -379,7 +397,7 @@ internal class PeerWire(
                         if (signal == CODING) output.write(byteArrayOf(CODING.toByte(), coding.toByte()))
                         else output.write(signal)
                         // A queued check may be coalesced or stuck behind a data write.
-                        if (signal == PING) pings++
+                        if (signal == PING) pingWritten(queuedAt)
                     }
                 }
             } catch (e: Exception) {

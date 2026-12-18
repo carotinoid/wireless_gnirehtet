@@ -6,16 +6,25 @@ import org.junit.Test
 
 class CodedPolicyTest {
     @Test fun onlyOneReconnectForTransientConnectionErrors() {
-        for (status in listOf(8, 62, 133, BluetoothGatt.GATT_FAILURE)) {
+        for (status in listOf(null, 8, 62, 133, 147, BluetoothGatt.GATT_FAILURE)) {
             val policy = CodedPolicy()
             assertTrue(policy.retryConnection(status))
             assertFalse(policy.retryConnection(status))
             assertFalse(policy.retryConnection(133))
+            assertTrue(CodedPolicy.transientConnection(status))
         }
     }
 
     @Test fun noRetryOnCleanDisconnectOrAuthenticationAndPermissionErrors() {
-        for (status in listOf(0, 5, 15, 19, 22, 137)) assertFalse(CodedPolicy().retryConnection(status))
+        for (status in listOf(0, 5, 15, 19, 22, 137)) {
+            assertFalse(CodedPolicy().retryConnection(status))
+            assertFalse(CodedPolicy.transientConnection(status))
+        }
+    }
+
+    @Test fun onlyTemporaryScanFailuresCanRediscover() {
+        for (code in listOf(2, 3, 5, 6)) assertTrue(CodedPolicy.transientScan(code))
+        for (code in listOf(0, 1, 4, 99)) assertFalse(CodedPolicy.transientScan(code))
     }
 
     @Test fun signalPollingYieldsToStallsAndIgnoresCallbackBursts() {

@@ -58,10 +58,8 @@ internal class AssistSearch(
         val classicStats: ClassicStats? get() = radio.classicStats
 
         fun start() {
-            if (method == Transport.CLASSIC) {
-                radio.previousService = previousService
-                radio.scanBudget = scanBudget
-            }
+            if (method == Transport.CLASSIC) radio.previousService = previousService
+            radio.scanBudget = scanBudget
             main.postDelayed(deadline, 28_000)
             radio.start()
         }

@@ -2,6 +2,7 @@ package io.github.gys0821.wgni
 
 import android.Manifest.permission.*
 import android.bluetooth.*
+import android.bluetooth.le.ScanCallback
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -321,19 +322,115 @@ class BluetoothServiceTest {
         assertFalse(LogText(app).export(history).contains(device.address))
     }
 
+    private fun startCodedReceiver(fixed: Boolean): CodedLink {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        val service = controller.get()
+        if (fixed) {
+            val key = KeyGenerator.getInstance("AES").generateKey()
+            val codes = FixedCodes(app) { key }
+            codes.save(false, code)
+            ReflectionHelpers.setField(service, "codes", codes)
+        }
+        intent.putExtra("transport", "CODED").putExtra("fixed", fixed)
+        start()
+        return getField(service, "link")
+    }
+
+    @Test fun transientScanRetriesRespectAndroidThrottlingAndOriginalSetupDeadline() {
+        val first = startCodedReceiver(fixed = false)
+        val service = controller.get()
+        val scan = getField<ScanCallback>(first, "discovery")
+        scan.onScanFailed(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY)
+        assertEquals(6, history.last().snapshot?.coded?.scanError)
+        assertEquals(LogEvent.RETRY, history.last().event)
+        main.idleFor(Duration.ofMillis(30_499))
+        assertNull(getField<CodedLink?>(service, "link"))
+        main.idleFor(Duration.ofMillis(1))
+        val second = requireNotNull(getField<CodedLink?>(service, "link"))
+        assertNotSame(first, second)
+        scan.onScanFailed(ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED)
+        assertEquals(Stage.DISCOVERY, Link.inspect?.invoke()?.stage)
+        main.idleFor(Duration.ofMillis(88_500))
+        getField<ScanCallback>(second, "discovery").onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        assertEquals(2L, history.last().value)
+        // The next retry would run at 121s. Setup must end at 120s instead.
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals(R.string.timeout, Link.message)
+        main.idleFor(Duration.ofMinutes(3))
+        assertEquals(2, history.count { it.event == LogEvent.SEARCH })
+        assertNull(Link.provider)
+        assertNull(getField<CodedLink?>(service, "link"))
+    }
+
+    @Test fun stopCancelsInitialCodedRetryAndUnsupportedScanFailsImmediately() {
+        val first = startCodedReceiver(fixed = true)
+        getField<ScanCallback>(first, "discovery").onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        assertEquals(Stage.WAITING, Link.inspect?.invoke()?.stage)
+        controller.get().onStartCommand(Intent(LinkService.STOP), 0, 2)
+        main.idleFor(Duration.ofMinutes(3))
+        assertEquals(LogEvent.STOPPED, history.last().event)
+        assertEquals(1, history.count { it.event == LogEvent.SEARCH })
+        assertNull(Link.provider)
+
+        val next = startCodedReceiver(fixed = false)
+        getField<ScanCallback>(next, "discovery").onScanFailed(ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED)
+        assertEquals(LogEvent.FAILED, history.last().event)
+        assertEquals(Fault.BT_SCAN, history.last().fault)
+        assertNull(Link.provider)
+    }
+
+    @Test @Config(shadows = [Routes::class])
+    fun fixedCodedDiscoversAgainThenRestoresSameVpnAfterLossAndStopsOnRemoteStop() {
+        val first = startCodedReceiver(fixed = true)
+        val service = controller.get()
+        val session = getField<TunnelSession>(service, "tunnel")
+        val tun = TestTun()
+        session.attempt().use { it.attach({ tun }) { _, _ -> } }
+        getField<ScanCallback>(first, "discovery").onScanFailed(ScanCallback.SCAN_FAILED_INTERNAL_ERROR)
+        assertEquals(1L, history.last().value)
+        main.idleFor(Duration.ofSeconds(1))
+
+        // Drive both encrypted WG01 handshakes with a replacement CoC socket.
+        fun connect(radio: CodedLink): PeerStream {
+            getField<() -> Unit>(radio, "progress")()
+            val socket = device.createInsecureL2capChannel(0x81)
+            socket.connect()
+            getField<(BluetoothSocket) -> Unit>(radio, "ready")(socket)
+            return asProvider(Transport.CODED, code, true)
+        }
+        val second = requireNotNull(getField<CodedLink?>(service, "link"))
+        assertNotSame(first, second)
+        connect(second)
+        assertEquals(LogEvent.CONNECTED, history.last().event)
+        val lost = getField<(Fault, Exception?) -> Unit>(second, "fail")
+        lost(Fault.BT_LOST, null)
+        assertFalse(tun.closed)
+        assertEquals(1L, history.last().value)
+        main.idleFor(Duration.ofSeconds(1))
+        val third = requireNotNull(getField<CodedLink?>(service, "link"))
+        assertNotSame(second, third)
+        val peer = connect(third)
+        lost(Fault.BT_LOST, null)
+        assertEquals(LogEvent.RECOVERED, history.last().event)
+        assertEquals(1, Link.recoveries)
+        assertSame(session, getField<TunnelSession>(service, "tunnel"))
+        assertEquals(listOf(emptyList<Network>(), null), Shadow.extract<Routes>(service).updates)
+        peer.output.writeByte(1)
+        await { shadowOf(peer.socket as BluetoothSocket).outputStreamSink.available() > 0 }
+        assertEquals(2, peer.input.readUnsignedByte())
+        peer.output.writeByte(3)
+        await { tun.closed }
+        main.idleFor(Duration.ofMinutes(3))
+        assertNull(Link.provider)
+        assertEquals(LogEvent.STOPPED, history.last().event)
+    }
+
     @Test @Config(shadows = [Routes::class])
     fun fixedReceiverKeepsVpnAndRestoresUnboundRouteAfterBluetoothReturns() {
-        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
-        val key = KeyGenerator.getInstance("AES").generateKey()
-        val codes = FixedCodes(app) { key }
-        codes.save(false, code)
+        val first = startCodedReceiver(fixed = true)
         val service = controller.get()
-        ReflectionHelpers.setField(service, "codes", codes)
-        intent.putExtra("transport", "CODED").putExtra("fixed", true)
-        start()
         val session = getField<TunnelSession>(service, "tunnel")
         val routes = Shadow.extract<Routes>(service)
-        val first = getField<CodedLink>(service, "link")
         // Simulate Transfer completing authentication and attaching the VPN.
         fun activate() = ReflectionHelpers.callInstanceMethod<Unit>(service, "connected",
             from(Network::class.java, null), from(Boolean::class.java, true),
@@ -371,33 +468,29 @@ class BluetoothServiceTest {
 
     @Test @Config(shadows = [Routes::class])
     fun fixedCodedRetriesWaitForAScanSlotWithoutRestartingTheTimeout() {
-        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
-        val key = KeyGenerator.getInstance("AES").generateKey()
-        val codes = FixedCodes(app) { key }
-        codes.save(false, code)
+        startCodedReceiver(fixed = true)
         val service = controller.get()
-        ReflectionHelpers.setField(service, "codes", codes)
-        intent.putExtra("transport", "CODED").putExtra("fixed", true)
-        start()
         ReflectionHelpers.callInstanceMethod<Unit>(service, "connected",
             from(Network::class.java, null), from(Boolean::class.java, true),
             from(Long::class.javaObjectType, 17L))
 
         // Initial scan and retries at 1, 3, 7 and 15 seconds fill the LE window.
-        for (delay in listOf(1L, 2L, 4L, 8L, 15L)) {
+        for (delay in listOf(1L, 2L, 4L, 8L, 10L)) {
             val link = getField<CodedLink>(service, "link")
             getField<(Fault, Exception?) -> Unit>(link, "fail")(Fault.BT_LOST, null)
+            assertEquals(delay, history.last().value)
             main.idleFor(Duration.ofSeconds(delay))
         }
-        main.idleFor(Duration.ofMillis(499))
+        main.idleFor(Duration.ofMillis(5_499))
         assertNull(getField<CodedLink?>(service, "link"))
         main.idleFor(Duration.ofMillis(1))
         assertNotNull(getField<CodedLink?>(service, "link"))
         assertEquals(5, history.count { it.event == LogEvent.RECONNECTING })
-        // The 500 ms wait is part of this attempt's 120 second budget.
-        main.idleFor(Duration.ofMillis(119_500))
+        // The 5.5 s wait is part of this attempt's 120 second budget.
+        main.idleFor(Duration.ofMillis(114_500))
         assertNull(getField<CodedLink?>(service, "link"))
         assertEquals(LogEvent.RETRY, history.last().event)
+        assertEquals(10L, history.last().value)
     }
 
     @Test fun codedReceiverRecordsLiveDnsTrafficProbeAndRemoteStop() {

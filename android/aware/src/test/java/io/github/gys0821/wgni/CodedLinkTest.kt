@@ -3,16 +3,22 @@ package io.github.gys0821.wgni
 import android.Manifest.permission.*
 import android.bluetooth.*
 import android.bluetooth.BluetoothDevice.*
+import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanRecord
 import android.bluetooth.le.ScanResult
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
+import io.github.gys0821.wgni.ClassicQueueTest.PendingSocket
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
@@ -24,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowBluetoothDevice
 import org.robolectric.shadows.ShadowBluetoothGatt
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter.from
@@ -108,7 +115,8 @@ class CodedLinkTest {
         assertThrows(IllegalArgumentException::class.java) { CodedDiscovery.data(service, 0x100) }
     }
 
-    private fun withGatt(rssi: Int = -70, unsupported: Boolean = false, block: (BluetoothGatt, Radio) -> Unit) {
+    private fun withGatt(rssi: Int = -70, unsupported: Boolean = false, connected: Boolean = true,
+                         block: (BluetoothGatt, Radio) -> Unit) {
         shadowOf(app).grantPermissions(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
         shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
         val scanner = shadowOf(requireNotNull(adapter.bluetoothLeScanner))
@@ -135,8 +143,10 @@ class CodedLinkTest {
             val radio = shadowOf(gatt) as Radio
             radio.unsupported = unsupported
             val callback = radio.gattCallback
-            callback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
-            if (!unsupported) assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8), radio.requested)
+            if (connected) {
+                callback.onConnectionStateChange(gatt, BluetoothGatt.GATT_SUCCESS, BluetoothProfile.STATE_CONNECTED)
+                if (!unsupported) assertEquals(listOf(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8), radio.requested)
+            }
             assertEquals(0, radio.mtu)
             block(gatt, radio)
             link.close()
@@ -146,6 +156,57 @@ class CodedLinkTest {
             receiver.onScanResult(1, found)
             loop.idleFor(Duration.ofSeconds(11))
             assertEquals(1, progress)
+        }
+    }
+
+    @Implements(BluetoothDevice::class)
+    class FailedRegistration : ShadowBluetoothDevice() {
+        @Implementation override fun connectGatt(context: Context, autoConnect: Boolean, callback: BluetoothGattCallback,
+                                                 transport: Int, phy: Int, handler: Handler): BluetoothGatt? = null
+    }
+
+    @Test @Config(shadows = [FailedRegistration::class])
+    fun failedGattRegistrationCanRediscoverWithoutWaitingForACallback() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        CodedLink(app, main, false, service.uuid, {}, { fail() },
+            { fault, _ -> failures.add(fault) }).use { link ->
+            link.start()
+            val callback = ReflectionHelpers.getField<ScanCallback>(link, "discovery")
+            callback.onScanResult(1, result(byteArrayOf(-1)))
+            assertEquals(listOf(Fault.BT_CONNECT), failures)
+            assertTrue(link.canRediscover)
+            loop.idleFor(Duration.ofMinutes(1))
+            assertEquals(1, failures.size)
+        }
+    }
+
+    @Test fun onlyAnActiveScanReportsFailureAndAppliesPlatformThrottling() {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN, BLUETOOTH_CONNECT)
+        shadowOf(adapter).setState(BluetoothAdapter.STATE_ON)
+        val scanner = shadowOf(requireNotNull(adapter.bluetoothLeScanner))
+        for (status in listOf(ScanCallback.SCAN_FAILED_FEATURE_UNSUPPORTED,
+                ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY)) {
+            val budget = ScanWindow()
+            CodedLink(app, main, false, service.uuid, { fail() }, { fail() },
+                { fault, _ -> failures.add(fault) }).use { link ->
+                link.scanBudget = budget
+                link.start()
+                val scans = ReflectionHelpers.getField<ExecutorService>(link, "scans")
+                scans.submit {}.get(3, TimeUnit.SECONDS)
+                val callback = checkNotNull(scanner.activeScans.single().scanCallback())
+                callback.onScanFailed(status)
+                assertTrue(scans.awaitTermination(3, TimeUnit.SECONDS))
+                assertTrue(scanner.activeScans.isEmpty())
+                callback.onScanFailed(ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY)
+                callback.onScanResult(1, result(byteArrayOf(-1)))
+                assertEquals(status, link.stats.scanError)
+                assertEquals(Fault.BT_SCAN, failures.single())
+                val throttled = status == ScanCallback.SCAN_FAILED_SCANNING_TOO_FREQUENTLY
+                assertEquals(throttled, link.canRediscover)
+                assertEquals(throttled, budget.delay(SystemClock.elapsedRealtime(), helper = false) > 0)
+            }
+            failures.clear()
         }
     }
 
@@ -176,6 +237,8 @@ class CodedLinkTest {
                 assertEquals(CodingReason.RANGE, current.stats.reason)
                 assertEquals(0, current.stats.changes)
                 assertNull(current.stats.rssi)
+                assertEquals(-45, current.stats.lastRssi)
+                assertEquals(60_000L, current.stats.rssiAgeMs)
                 assertTrue(events.isEmpty())
                 assertTrue(radio.priorities.isEmpty())
                 assertTrue(channels.single().isConnected)
@@ -294,6 +357,7 @@ class CodedLinkTest {
             tick(5, 5000)
             assertEquals(5, radio.rssiReads)
             assertEquals(-68, current.stats.rssi)
+            assertEquals(5_000L, current.stats.rssiAgeMs)
             channels.single().close()
         }
         assertTrue(failures.isEmpty())
@@ -312,6 +376,8 @@ class CodedLinkTest {
             cb.onConnectionStateChange(retry, 0, BluetoothProfile.STATE_CONNECTED)
             cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
             cb.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
+            assertEquals(133, current.stats.gattStatus)
+            assertFalse(current.canRediscover)
             assertTrue(channels.isEmpty())
             assertEquals(listOf(PHY_OPTION_S8), (shadowOf(retry) as Radio).options)
             cb.onPhyRead(retry, PHY_LE_CODED, PHY_LE_CODED, 0)
@@ -320,8 +386,60 @@ class CodedLinkTest {
             assertTrue(failures.isEmpty())
             cb.onConnectionStateChange(retry, 8, BluetoothProfile.STATE_DISCONNECTED)
             assertEquals(listOf(Fault.BT_LOST), failures)
+            assertEquals(8, current.stats.gattStatus)
+            assertFalse(current.canRediscover)
             channels.single().close()
         }
+    }
+
+    @Test fun silentGattGetsOneFreshHandleAndTheSecondTimeoutAllowsDiscovery() {
+        withGatt(connected = false) { first, radio ->
+            loop.idleFor(Duration.ofMillis(CodedPolicy.GATT_TIMEOUT_MS - 1))
+            assertFalse(radio.isClosed)
+            loop.idleFor(Duration.ofMillis(1))
+            assertTrue(radio.isClosed)
+            assertFalse(current.canRediscover)
+            loop.idleFor(Duration.ofMillis(800))
+            val second = shadowOf(device).bluetoothGatts.last()
+            assertNotSame(first, second)
+            radio.gattCallback.onConnectionStateChange(first, 0, BluetoothProfile.STATE_CONNECTED)
+            loop.idleFor(Duration.ofMillis(CodedPolicy.GATT_TIMEOUT_MS))
+            assertTrue(shadowOf(second).isClosed)
+            assertTrue(current.canRediscover)
+            // The local timeout did not come from the Bluetooth stack.
+            assertNull(current.stats.gattStatus)
+            radio.gattCallback.onConnectionStateChange(second, 0, BluetoothProfile.STATE_CONNECTED)
+            radio.gattCallback.onPhyRead(second, PHY_LE_CODED, PHY_LE_CODED, 0)
+            loop.idleFor(Duration.ofSeconds(60))
+            assertEquals(2, shadowOf(device).bluetoothGatts.size)
+        }
+        assertTrue(channels.isEmpty())
+        assertEquals(listOf(Fault.BT_CONNECT), failures)
+    }
+
+    @Test fun permissionLossDuringAndroid15TimeoutBackoffCannotOpenAnotherGatt() {
+        withGatt(connected = false) { gatt, radio ->
+            radio.gattCallback.onConnectionStateChange(gatt, 147, BluetoothProfile.STATE_DISCONNECTED)
+            assertTrue(radio.isClosed)
+            assertEquals(147, current.stats.gattStatus)
+            assertTrue(failures.isEmpty())
+            shadowOf(app).denyPermissions(BLUETOOTH_CONNECT)
+            loop.idleFor(Duration.ofSeconds(40))
+            assertEquals(1, shadowOf(device).bluetoothGatts.size)
+            assertFalse(current.canRediscover)
+        }
+        assertEquals(listOf(Fault.BT_PERMISSION), failures)
+    }
+
+    @Test fun closingDuringSilentGattCancelsItsWatchdog() {
+        withGatt(connected = false) { _, radio ->
+            current.close()
+            loop.idleFor(Duration.ofSeconds(40))
+            assertTrue(radio.isClosed)
+            assertEquals(1, shadowOf(device).bluetoothGatts.size)
+            assertFalse(current.canRediscover)
+        }
+        assertTrue(failures.isEmpty())
     }
 
     @Test fun cancellingDuringConnectBackoffDoesNotReopenGatt() {
@@ -344,8 +462,46 @@ class CodedLinkTest {
             cb.onConnectionStateChange(retry, 133, BluetoothProfile.STATE_DISCONNECTED)
             loop.idleFor(Duration.ofSeconds(15))
             assertEquals(2, shadowOf(device).bluetoothGatts.size)
+            assertTrue(current.canRediscover)
         }
         assertEquals(listOf(Fault.BT_CONNECT), failures)
+    }
+
+    @Test fun rejectedPreferenceAndLateFailureOfFirstReadDoNotHideSecondCodedResponse() {
+        withGatt { gatt, radio ->
+            val cb = radio.gattCallback
+            cb.onPhyUpdate(gatt, 0, 0, BluetoothGatt.GATT_CONNECTION_CONGESTED)
+            assertTrue(current.stats.failed)
+            assertEquals(BluetoothGatt.GATT_CONNECTION_CONGESTED, current.stats.phyStatus)
+            loop.idleFor(Duration.ofMillis(5_100))
+            assertEquals(2, radio.reads)
+            cb.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+            assertEquals(BluetoothGatt.GATT_FAILURE, current.stats.phyStatus)
+            assertTrue(failures.isEmpty() && channels.isEmpty())
+            loop.idleFor(Duration.ofMillis(100))
+            cb.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+            waitForChannel()
+            assertTrue(channels.single().isConnected)
+            loop.idleFor(Duration.ofSeconds(40))
+            assertFalse(current.canRediscover)
+            channels.single().close()
+        }
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun lateReadErrorDoesNotExtendOriginalPhyDeadline() {
+        withGatt { gatt, radio ->
+            loop.idleFor(Duration.ofMillis(9_999))
+            assertEquals(2, radio.reads)
+            radio.gattCallback.onPhyRead(gatt, 0, 0, BluetoothGatt.GATT_FAILURE)
+            assertTrue(failures.isEmpty())
+            loop.idleFor(Duration.ofMillis(1))
+            assertTrue(current.canRediscover)
+            assertTrue(radio.isClosed)
+            radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+        }
+        assertEquals(listOf(Fault.BT_PHY), failures)
+        assertTrue(channels.isEmpty())
     }
 
     @Test fun transientPhyReadFailureAndLostCallbackAllowOneMoreReadBeforeOpening() {
@@ -379,6 +535,7 @@ class CodedLinkTest {
             assertEquals(2, radio.reads)
             radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
             assertTrue(channels.isEmpty())
+            assertTrue(current.canRediscover)
         }
         assertEquals(listOf(Fault.BT_PHY), failures)
     }
@@ -405,6 +562,7 @@ class CodedLinkTest {
             loop.idleFor(Duration.ofSeconds(3))
             assertEquals(1, radio.reads)
             radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_1M, 0)
+            assertFalse(current.canRediscover)
         }
         assertTrue(channels.isEmpty())
         assertEquals(listOf(Fault.BT_PHY), failures)
@@ -413,10 +571,97 @@ class CodedLinkTest {
     @Test fun missingPhyReadFailsOnceAndCancellationSuppressesLateCallbacks() {
         withGatt { _, _ -> loop.idleFor(Duration.ofSeconds(11)) }
         assertEquals(listOf(Fault.BT_PHY), failures)
+        assertTrue(current.canRediscover)
         failures.clear()
         withGatt { _, _ -> /* Close while waiting for PHY confirmation. */ }
         assertTrue(failures.isEmpty())
+        assertFalse(current.canRediscover)
         assertTrue(channels.isEmpty())
+    }
+
+    // Hold the connect worker after Android opens the socket, before it can
+    // deliver the result. Closing the pending connector must retire both.
+    private fun pendingChannel(action: (BluetoothGatt, Radio) -> Unit) {
+        val started = CompletableFuture<Thread>()
+        val release = CountDownLatch(1)
+        PendingSocket.beforeReturn = {
+            started.complete(Thread.currentThread())
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        try {
+            withGatt { gatt, radio ->
+                radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+                val worker = started.get(3, TimeUnit.SECONDS)
+                val connector = ReflectionHelpers.getField<BluetoothConnector>(current, "connector")
+                val socket = ReflectionHelpers.getField<BluetoothSocket>(connector, "pending")
+                assertTrue(socket.isConnected)
+                action(gatt, radio)
+                assertFalse(socket.isConnected)
+                assertTrue(radio.isClosed)
+                release.countDown()
+                worker.join(3000)
+                assertFalse(worker.isAlive)
+                loop.idleFor(Duration.ofSeconds(40))
+            }
+        } finally {
+            PendingSocket.beforeReturn = null
+            release.countDown()
+        }
+        assertTrue(channels.isEmpty())
+    }
+
+    @Test @Config(shadows = [PendingSocket::class])
+    fun channelWatchdogClosesPendingSocketAndIgnoresLateSuccess() {
+        pendingChannel { _, radio ->
+            loop.idleFor(Duration.ofMillis(CodedPolicy.COC_TIMEOUT_MS - 1))
+            assertFalse(radio.isClosed)
+            assertFalse(current.canRediscover)
+            loop.idleFor(Duration.ofMillis(1))
+            assertTrue(current.canRediscover)
+        }
+        assertEquals(listOf(Fault.BT_CONNECT), failures)
+    }
+
+    @Test @Config(shadows = [PendingSocket::class])
+    fun cancelDuringChannelSetupDisarmsWatchdogAndSuppressesLateSuccess() {
+        pendingChannel { _, _ -> current.close() }
+        assertTrue(failures.isEmpty())
+        assertFalse(current.canRediscover)
+    }
+
+    @Test @Config(shadows = [PendingSocket::class])
+    fun transientDisconnectDuringChannelSetupRequiresFreshDiscovery() {
+        pendingChannel { gatt, radio ->
+            radio.gattCallback.onConnectionStateChange(gatt, 8, BluetoothProfile.STATE_DISCONNECTED)
+        }
+        assertEquals(listOf(Fault.BT_LOST), failures)
+        assertTrue(current.canRediscover)
+        assertEquals(1, shadowOf(device).bluetoothGatts.size)
+    }
+
+    @Test @Config(shadows = [PendingSocket::class])
+    fun onlyTransientChannelErrorsCanRediscover() {
+        for ((error, retryable) in listOf(
+            IOException() to true,
+            BluetoothSocketException(BluetoothSocketException.L2CAP_TIMEOUT) to true,
+            BluetoothSocketException(BluetoothSocketException.L2CAP_INSUFFICIENT_AUTHENTICATION) to false,
+            SecurityException() to false
+        )) {
+            PendingSocket.beforeReturn = { throw error }
+            try {
+                withGatt { gatt, radio ->
+                    radio.gattCallback.onPhyRead(gatt, PHY_LE_CODED, PHY_LE_CODED, 0)
+                    waitForChannel()
+                    assertEquals(retryable, current.canRediscover)
+                    assertTrue(radio.isClosed)
+                }
+                assertTrue(channels.isEmpty())
+                assertEquals(if (error is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, failures.single())
+            } finally {
+                PendingSocket.beforeReturn = null
+            }
+            failures.clear()
+        }
     }
 
     @Test fun closingBeforeMainDeliveryAbortsCompletedSocket() {

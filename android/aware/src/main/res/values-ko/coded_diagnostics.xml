@@ -14,7 +14,13 @@
     <string name="coding_range">장거리 우선</string>
     <string name="diag_coded_hints">기기 간 코딩 요청 %1$s · 초기 설정 후 변경 %2$d회</string>
     <string name="diag_coded_limited">일부 LE 설정을 조정할 수 없습니다.</string>
+    <string name="diag_coded_scan_error">최근 LE 검색 오류 · %1$d</string>
+    <string name="diag_coded_gatt_error">최근 GATT 연결 오류 · %1$d</string>
+    <string name="diag_coded_phy_error">최근 PHY 오류 · %1$d</string>
     <string name="diag_coded_rssi">신호 세기 · RSSI %1$d dBm</string>
+    <string name="diag_coded_last_rssi">마지막 신호 세기 · RSSI %1$d dBm</string>
+    <string name="diag_coded_rssi_age">측정 후 %1$d초 경과</string>
+    <string name="diag_coded_tcp_limit">TCP 다운로드 분할 시 IPv4 패킷 상한 · %1$d바이트</string>
     <string name="diag_coded_mtu">GATT · ATT MTU %1$d바이트</string>
     <string name="diag_coded_tx">CoC 최대 송신 %1$d바이트</string>
     <string name="diag_coded_rx">CoC 최대 수신 %1$d바이트</string>
