@@ -107,7 +107,7 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 3. B에서 큰 파일을 업로드하면서 작은 HTTPS 페이지를 여러 번 열어 첫 응답 시간과 DNS 지연을 비교합니다. 양방향 전송 중에도 업로드한 파일의 해시가 원본과 같은지 확인합니다. 이어서 **통신 방식 전환**을 누르고 변경이 끝나기 전에 취소해 기존 연결을 확인합니다. 다시 전환한 뒤에도 VPN과 타이머가 유지되고 새 요청이 성공하는지 봅니다.
 4. 클래식과 장거리 LE 사이의 전환을 짧은 간격으로 반복합니다. Android의 스캔 제한이 걸리면 B는 제한이 풀릴 때 BLE 보조 검색을 다시 시도합니다. 대기 중 연결이나 취소가 완료되면 예약된 검색이 시작되지 않아야 합니다.
 
-절약량은 블루투스 암호화에 쓰는 길이 정보와 인증 태그의 감소분입니다. 모든 TCP 확인 패킷은 순서대로 전달됩니다. 앱의 송수신량은 기존과 같이 IP 패킷 전체를 집계합니다.
+절약량은 블루투스 암호화에 쓰는 길이 정보와 인증 태그의 감소분입니다. 같은 TCP 연결 안에서는 중복 ACK와 수신 창 갱신을 포함해 모든 패킷의 순서를 유지합니다. 앱의 송수신량은 기존과 같이 IP 패킷 전체를 집계합니다.
 
 ## 장거리 LE 다운로드와 업로드 비교
 
@@ -126,6 +126,13 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 이 브랜치에서 B는 약 5초마다 진단용 RSSI를 읽습니다. 전송이 막히면 측정을 건너뛰고 읽기에 여러 번 실패하면 간격을 늘립니다. 마지막 측정 후 15초가 지나면 진단과 로그에서 이전 측정값으로 구분합니다. 오류가 난 시점의 신호를 해석할 때는 측정 후 경과 시간도 함께 확인하세요. 높은 연결 우선순위나 ATT MTU 확대를 요청하지 않습니다. Android가 알려 준 ATT MTU가 표시되어도 실제 데이터를 보내는 CoC의 최대 송수신 크기와는 별개입니다.
 
 빌드마다 거리와 서버를 맞춰 각 조건을 3회씩 측정하세요. 연결 성공 횟수와 연결 시간, 다운로드와 업로드 속도의 중앙값을 거리별로 비교합니다. 신호가 약한 지점에서는 같은 시간 동안 끊긴 횟수와 통신 재개 시간도 비교하세요. [장거리 LE 동작 원리](how-it-works.md#bluetooth-le-long-range)
+
+### 장거리 LE 양방향 TCP ACK 우선 송신 확인
+
+1. **단방향 기준값** · 앞의 3단계에서 B가 업로드할 때는 A의 **진단**, B가 다운로드할 때는 B의 **진단**에서 **TCP ACK 송신** 수를 확인합니다. 옵션과 데이터가 없고 ACK 플래그만 설정된 40바이트 IPv4 TCP 패킷을 집계합니다. 첫 송신이 완료되면 항목이 나타납니다.
+2. **동시 전송** · B에서 서로 다른 TCP 연결로 업로드와 다운로드를 30초 이상 동시에 진행합니다. 양쪽에서 **우선 송신** 수와 **이 기기의 ACK 송신 지연**을 기록합니다. 장거리 LE에서는 패킷 사이 또는 A의 분할 전송 도중에 다른 연결의 ACK를 한 레코드씩 먼저 보낼 수 있습니다. A는 같은 연결의 연속된 ACK를 최대 4개까지 묶고 B는 하나씩 보냅니다. 실제로 앞선 패킷을 추월한 ACK만 우선 송신으로 집계하므로 0개도 정상입니다.
+3. **지연과 안정성** · 송신 지연은 ACK를 대기열에 넣으려는 시점부터 이 기기에서 쓰기가 끝날 때까지의 시간입니다. 대기열에 자리가 날 때까지 기다린 시간도 포함하며 상대 기기와의 왕복 시간은 측정하지 않습니다. P95와 P99는 최근 최대 256개, 최대 지연과 송신 수는 이번 연결 시도 전체를 기준으로 합니다. 양쪽 **로그**에서도 확인하고, 재연결 후에는 새로 집계하는지 봅니다.
+4. **비교** · 같은 거리와 서버에서 우선 송신 적용 전후의 양방향 속도, 작은 HTTPS 페이지의 첫 응답 시간, 전송 정체와 끊김 횟수를 비교합니다. 두 파일의 해시도 대조합니다. 클래식과 Wi-Fi Aware로 전환하면 장거리 LE의 ACK 지연 항목이 사라져야 합니다. 무선 도달 거리는 앞의 4~5단계에서 별도로 확인합니다.
 
 ## 진단과 기록
 
@@ -149,3 +156,4 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 10. With A’s VPN on, try both Bluetooth methods with **Allow Wi-Fi Aware control links** enabled on A and **Wi-Fi Aware control link** selected on B. Check the control link, legacy Android connection status and HTTPS access separately on B. Reopen affected apps and compare playback. Disable Wi-Fi on B and verify that the Bluetooth tunnel and HTTPS access survive. Repeat with the option off.
 11. Start Shizuku on B, choose **Shizuku (experimental)** and grant WGNI permission. Disconnect B from other internet connections. Check the virtual network, legacy connectivity, HTTPS and app playback separately for both Bluetooth methods. Stop Shizuku and verify that the VPN and Bluetooth stream survive. Check the reason in history. Compare throughput with each option under the same conditions.
 12. Follow the [saved device and automatic switching tests](aware-test.md#10-test-classic-discovery-and-switching). Verify that B can move between Wi-Fi Aware and Classic after a disconnect and that a manual cancellation takes priority.
+13. On Long Range, check A’s **TCP ACKs sent** during uploads and B’s during downloads. Then run both for at least 30 seconds on separate TCP connections. Record **Prioritized**, local P95/P99 and maximum delay on both phones in **Diagnostics** and **Log**. A zero priority count is normal if no ACKs passed older traffic. Compare file hashes, throughput, first-response times and stalls at the same distance before and after the change. Reconnect to check that counters reset. Classic and Wi-Fi Aware should omit Long Range ACK delay.

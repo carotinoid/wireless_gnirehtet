@@ -15,7 +15,7 @@ internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_
         private const val PUSH_ACK = 0x18
     }
 
-    // One instance per relay reader. This limit includes the IP and TCP headers
+    // One instance per provider sender. This limit includes the IP and TCP headers
     // and has no effect on the VPN MTU, the CoC or other connections.
     private val segment = ByteArray(MTU)
     @Volatile var limit = MTU
@@ -57,7 +57,9 @@ internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_
      * synchronously and must not modify or retain the buffer. One scratch
      * buffer is reused across segments. Any send failure aborts the transfer.
      */
-    fun forward(packet: ByteArray, size: Int, send: (ByteArray, Int) -> Unit): Int {
+    fun forward(
+        packet: ByteArray, size: Int, betweenSegments: () -> Unit = {}, send: (ByteArray, Int) -> Unit
+    ): Int {
         require(size in 0..packet.size)
         if (size < MIN_SEGMENT || !eligible(packet, size)) {
             send(packet, size)
@@ -74,6 +76,8 @@ internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_
         var count = 0
         var start = HEADERS
         while (start < size) {
+            // Exclude intervening ACK writes from the segment's adaptive timing.
+            if (count > 0) betweenSegments()
             val end = minOf(size, start + limit - HEADERS)
             val length = HEADERS + (end - start)
             packet.copyInto(segment, HEADERS, start, end)

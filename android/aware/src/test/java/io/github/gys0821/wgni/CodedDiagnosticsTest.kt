@@ -131,6 +131,53 @@ class CodedDiagnosticsTest {
         }
     }
 
+    @Test fun localAckDelayAppearsOnBothCodedPeersAndSurvivesHistoryAndExport() {
+        val log = ConnectionLog(app)
+        val a = active.copy(traffic = TrafficSample(ackDelay = AckDelay(5_000_000_000, 12, 25, 43, 510)))
+        val b = active.copy(traffic = TrafficSample(ackDelay = AckDelay(1, 0, 0, 0, 0)))
+        log.record(true, true, LogEvent.STOPPED, snapshot = a)
+        log.record(false, true, LogEvent.STOPPED, snapshot = b)
+        val entries = ConnectionLog(app).entries()
+        assertEquals(listOf(b, a), entries.map { it.snapshot })
+        for (lang in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(lang))
+            })
+            val format = LogText(context)
+            for (entry in entries) {
+                val row = requireNotNull(entry.snapshot)
+                val counts = if (entry.host) context.getString(R.string.diag_coded_acks, 5_000_000_000, 12, 510)
+                    else context.getString(R.string.diag_coded_acks, 1, 0, 0)
+                val delay = if (entry.host) context.getString(R.string.diag_coded_ack_delay, 256, 25, 43)
+                    else context.getString(R.string.diag_coded_ack_delay, 1, 0, 0)
+                for (label in listOf(counts, delay)) {
+                    assertTrue(format.readings(row, entry.host, live = true).contains(label))
+                    assertTrue(format.export(listOf(entry)).contains(label))
+                    for (method in listOf(Transport.CLASSIC, Transport.AWARE)) {
+                        assertFalse(format.readings(row.copy(transport = method), entry.host).contains(label))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun missingAndInvalidAckDelaysLeaveOtherReadingsIntact() {
+        val legacy = active.copy(traffic = TrafficSample(sent = 80, ackSavedBytes = 18))
+        val row = legacy.json()
+        val traffic = row.getJSONObject("traffic")
+        assertFalse(traffic.has("ackDelay"))
+        assertEquals(legacy, Snapshot.read(row))
+        val delay = JSONObject().put("count", 2).put("prioritized", 1).put("p95Ms", 5).put("p99Ms", 8)
+        traffic.put("ackDelay", delay)
+        assertEquals(legacy, Snapshot.read(row))
+        delay.put("maxMs", 10)
+        for ((key, value) in listOf("count" to 0, "prioritized" to 3, "p95Ms" to -1, "p99Ms" to 4,
+            "maxMs" to 7, "count" to "private name", "p95Ms" to 1.5)) {
+            traffic.put("ackDelay", JSONObject(delay.toString()).put(key, value))
+            assertEquals(legacy, Snapshot.read(row))
+        }
+    }
+
     @Test fun tuningAndFallbackAreAdvisoryAndExportInTheSelectedLanguage() {
         val log = ConnectionLog(app)
         log.record(false, false, LogEvent.CODED_TUNING, snapshot = active)

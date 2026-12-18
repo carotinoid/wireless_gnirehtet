@@ -190,7 +190,15 @@ class TransferSessionTest {
                                 assertEquals(5 * bytes + tcp.size, guest.sample().received)
                                 assertNull(quality.poll())
                                 assertNull(tun.incoming.poll())
-                                if (round == 0) verifyRelayDownload(relay, tun, transport)
+                                if (round == 0) {
+                                    verifyRelayDownload(relay, tun, transport)
+                                    val delay = host.sample().ackDelay
+                                    if (transport == Transport.CODED) {
+                                        assertEquals(9L, delay?.count)
+                                        assertEquals(0L, delay?.prioritized)
+                                    } else assertNull(delay)
+                                } else assertNull(host.sample().ackDelay)
+                                assertNull(guest.sample().ackDelay)
                                 if (round == 1) host.requestStop()
                                 host.close()
                                 assertEquals(if (round == 1) "REMOTE_STOP" else "PEER_READ", b.next())

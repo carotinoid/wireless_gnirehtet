@@ -89,7 +89,8 @@ internal data class TrafficSample(
     val pongs: Int = 0,
     val tcpAttempts: Int = 0,
     val writeMs: Long = 0,
-    val ackSavedBytes: Long? = null
+    val ackSavedBytes: Long? = null,
+    val ackDelay: AckDelay? = null
 )
 
 internal class Transfer(
@@ -133,9 +134,9 @@ internal class Transfer(
     @Volatile private var codingHints = false
     @Volatile var companionCode: String? = null
         private set
-    @Volatile private var splitPackets = 0L
-    @Volatile private var codedDownload: CodedTcp? = null
-    val codedStats get() = coded?.stats?.copy(split = splitPackets, tcpLimit = codedDownload?.limit)
+    @Volatile private var codedSender: CodedSender? = null
+    val codedStats get() = coded?.stats?.copy(split = codedSender?.splitPackets ?: 0L, tcpLimit = codedSender?.tcpLimit)
+    internal fun pendingCodedPackets() = codedSender?.pending() ?: 0
 
     fun activateCoded(event: (LogEvent) -> Unit) {
         if (!ended) coded?.activate(codingHints, { wire?.requestCoding(it) == true }, event)
@@ -165,7 +166,7 @@ internal class Transfer(
         return TrafficSample(
             sent, received, filtered, dropped, peer?.lastResponseMs(), age(lastData),
             peer?.pings ?: 0, peer?.pongs ?: 0, tcpAttempts, age(writingSince) ?: 0L,
-            ackSavedBytes.takeIf { it >= 0 }
+            ackSavedBytes.takeIf { it >= 0 }, codedSender?.ackDelay()
         )
     }
 
@@ -190,6 +191,7 @@ internal class Transfer(
         if (ended) return
         ended = true
         batcher?.close()
+        codedSender?.close()
         wire?.requestStop()
     }
 
@@ -199,6 +201,7 @@ internal class Transfer(
         if (ended) return
         ended = true
         batcher?.close()
+        codedSender?.close()
         failure(fault, error)
     }
 
@@ -232,6 +235,7 @@ internal class Transfer(
         if (workers.isShutdown) return
         ended = true
         batcher?.close()
+        codedSender?.close()
         dnsMonitor?.close()
         attempt?.close()
         wire?.close()
@@ -254,20 +258,29 @@ internal class Transfer(
         codingHints = stream.codedHints
         // Publish the queue before the wire. A WG03 TUN reader can begin
         // producing as soon as it sees a non-null wire after READY.
-        if (bluetoothTransport == Transport.CLASSIC) batcher = ClassicBatcher(host, { buf, offset, size, saved ->
-            if (!ended) {
-                writingSince = nowMs()
-                try {
-                    val bytes = peer.writeBatch(buf, offset, size)
-                    if (bytes > 0) {
-                        sent += bytes
-                        if (saved > 0) ackSavedBytes += saved
-                    }
-                } finally {
-                    writingSince = Long.MIN_VALUE
+        fun sendBatch(buf: ByteArray, offset: Int, size: Int, saved: Int): Int {
+            if (ended) return 0
+            writingSince = nowMs()
+            try {
+                val bytes = peer.writeBatch(buf, offset, size)
+                if (bytes > 0) {
+                    sent += bytes
+                    if (saved > 0) ackSavedBytes += saved
                 }
+                return bytes
+            } finally {
+                writingSince = Long.MIN_VALUE
             }
-        }, { fail(Fault.PEER_WRITE, it) })
+        }
+        when (bluetoothTransport) {
+            Transport.CLASSIC -> batcher = ClassicBatcher(host, { buf, offset, size, saved ->
+                sendBatch(buf, offset, size, saved)
+            }, { fail(Fault.PEER_WRITE, it) })
+            Transport.CODED -> codedSender = CodedSender(host, { buf, size, saved ->
+                sendBatch(buf, 0, size, saved)
+            }, { fail(Fault.PEER_WRITE, it) })
+            else -> Unit
+        }
         wire = peer
         // PeerWire owns closure, including a pending STOP.
         resources.remove(stream.socket)
@@ -282,6 +295,7 @@ internal class Transfer(
 
     private fun PeerStream.write(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
         batcher?.let { return it.enqueue(packet, size, relay) }
+        codedSender?.let { return it.enqueue(packet, size, relay) }
         writingSince = nowMs()
         try {
             val peer = wire
@@ -289,10 +303,7 @@ internal class Transfer(
                 output.write(packet, 0, size)
                 sent += size
             } else {
-                val bytes = peer.write(packet, size, relay)
-                // Only a completed batch of equal-sized ACKs can exceed size.
-                if (bytes > size) ackSavedBytes += (bytes / size - 1) * BluetoothProtocol.RECORD_OVERHEAD
-                sent += bytes
+                sent += peer.write(packet, size)
             }
         } finally {
             writingSince = Long.MIN_VALUE
@@ -467,22 +478,15 @@ internal class Transfer(
         activate()
         runIo(Fault.RELAY_READ) {
             val cache = bluetooth?.let { BluetoothRelay(source, it) }
-            val download = if (bluetooth == Transport.CODED) CodedTcp().also { codedDownload = it } else null
             val incoming = DataInputStream(cache ?: source)
             val buf = ByteArray(65535)
             while (!ended) {
                 step = Fault.RELAY_READ
                 val n = Frames.read(incoming, buf)
                 step = Fault.PEER_WRITE
-                // gnirehtet can emit 16 KiB IP frames. On Coded, let B
-                // deliver each smaller TCP segment to TUN as it arrives and
-                // release the shared writer between authenticated frames.
-                if (download != null && n >= CodedTcp.MIN_SEGMENT) {
-                    val count = download.forward(buf, n) { segment, size ->
-                        if (!ended) peer.write(segment, size)
-                    }
-                    if (count > 1 && !ended) splitPackets++
-                } else peer.write(buf, n, cache)
+                // The Coded sender splits downstream TCP on its writer so
+                // this reader can queue ACKs behind a large relay packet.
+                peer.write(buf, n, cache)
             }
         }
         step = Fault.PEER_READ

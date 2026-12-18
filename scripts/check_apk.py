@@ -63,6 +63,7 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"CodedPolicy;",
         b"CodedProviderPhy;",
         b"CodedTcp;",
+        b"CodedSender;",
         b"readRemoteRssi",
         b"WGCOD1",
         b"WGAWR1",

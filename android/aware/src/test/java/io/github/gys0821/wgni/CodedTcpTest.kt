@@ -25,7 +25,7 @@ private fun tcpChecksum(bytes: ByteArray): Int {
     return checksum(input.array())
 }
 
-private fun seal(bytes: ByteArray): ByteArray {
+internal fun sealRelayPacket(bytes: ByteArray): ByteArray {
     val buffer = ByteBuffer.wrap(bytes)
     buffer.putShort(10, 0).putShort(36, 0)
     buffer.putShort(10, checksum(bytes.copyOf(20)).toShort())
@@ -41,7 +41,7 @@ internal fun relayTcpPacket(size: Int, flags: Int = 0x18, df: Boolean = true): B
         .putShort(443).putShort(55100.toShort()).putInt(0xffffff00.toInt()).putInt(0x89675522.toInt())
         .put(0x50).put(flags.toByte()).putShort(0xffff.toShort()).putShort(0).putShort(0)
     for (i in 40 until size) buffer.put(((i * 29 + 101) xor (i ushr 4)).toByte())
-    return seal(buffer.array())
+    return sealRelayPacket(buffer.array())
 }
 
 class CodedTcpTest {
@@ -116,6 +116,15 @@ class CodedTcpTest {
         assertArrayEquals(original, input)
     }
 
+    @Test fun timeSpentSendingOtherAcksDoesNotReduceTheSegmentLimit() {
+        val packet = relayTcpPacket(16_384)
+        var gaps = 0
+        val count = download.forward(packet, packet.size, { gaps++; now += 1_200 }) { _, _ -> now += 20 }
+        assertEquals(12, count)
+        assertEquals(count - 1, gaps)
+        assertEquals(1500, download.limit)
+    }
+
     @Test fun excludesTinyTailsAndIneligiblePacketsFromWriteHistory() {
         val udp = relayTcpPacket(1500).apply { this[9] = 17 }
         repeat(2) {
@@ -157,7 +166,7 @@ class CodedTcpTest {
                         .putShort(4, (0xfffe + index).toShort())
                         .putInt(24, (0xffffff00L + offset - 40).toInt())
                         .put(33, (if (end == size) flags else 0x10).toByte())
-                    assertArrayEquals(seal(expected), frame)
+                    assertArrayEquals(sealRelayPacket(expected), frame)
                     offset = end
                     index++
                 }
@@ -194,14 +203,14 @@ class CodedTcpTest {
     @Test fun skipsUdpFragmentsOptionsReservedBitsAndUnsupportedFlags() {
         val udp = relayTcpPacket(2001)
         ByteBuffer.wrap(udp).put(9, 17).putShort(24, 1981).putShort(26, 0)
-        unchanged(seal(udp))
+        unchanged(sealRelayPacket(udp))
         for ((at, value) in listOf(
             0 to 0x46, 0 to 0x65, 6 to 0x80, 6 to 0x20, 7 to 1,
             32 to 0x60, 32 to 0x51, 32 to 0x40, 39 to 1,
             33 to 0, 33 to 8, 33 to 0x12, 33 to 0x19, 33 to 0x14,
             33 to 0x30, 33 to 0x50, 33 to 0x90
         )) {
-            unchanged(seal(relayTcpPacket(2001).apply { this[at] = value.toByte() }))
+            unchanged(sealRelayPacket(relayTcpPacket(2001).apply { this[at] = value.toByte() }))
         }
     }
 

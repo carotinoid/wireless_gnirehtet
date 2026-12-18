@@ -302,7 +302,7 @@ internal class PeerWire(
         return writeFrames(buf, 0, total)
     }
 
-    // Validate the entire Classic group before exposing any of it to the
+    // Validate the entire Bluetooth group before exposing any of it to the
     // encrypted stream. A control byte can never be injected as a packet.
     fun writeBatch(buf: ByteArray, offset: Int, size: Int): Int {
         if (offset < 0 || size < 20 || offset > buf.size - size) throw IOException("Invalid IPv4 batch")

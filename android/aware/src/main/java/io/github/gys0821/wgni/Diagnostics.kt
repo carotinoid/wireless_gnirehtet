@@ -191,6 +191,23 @@ internal data class ClassicStats(
     }
 }
 
+private fun AckDelay.json() = JSONObject()
+    .put("count", count).put("prioritized", prioritized)
+    .put("p95Ms", p95Ms).put("p99Ms", p99Ms).put("maxMs", maxMs)
+
+// A partial or malformed reading must not discard the rest of a history entry.
+private fun readAckDelay(data: JSONObject): AckDelay? {
+    fun value(key: String) = when (val number = data.opt(key)) {
+        is Int -> number.toLong()
+        is Long -> number
+        else -> -1L
+    }
+    val delay = AckDelay(value("count"), value("prioritized"), value("p95Ms"), value("p99Ms"), value("maxMs"))
+    return delay.takeIf {
+        it.count > 0 && it.prioritized in 0..it.count && it.p95Ms in 0..it.p99Ms && it.p99Ms <= it.maxMs
+    }
+}
+
 internal data class Snapshot(
     val stage: Stage = Stage.PREPARE,
     val route: Route? = null,
@@ -238,7 +255,8 @@ internal data class Snapshot(
                 .put("peerAgeMs", it.peerAgeMs).put("dataAgeMs", it.dataAgeMs)
                 .put("pings", it.pings).put("pongs", it.pongs)
                 .put("tcpAttempts", it.tcpAttempts).put("writeMs", it.writeMs)
-                .put("ackSavedBytes", it.ackSavedBytes))
+                .put("ackSavedBytes", it.ackSavedBytes)
+                .put("ackDelay", it.ackDelay?.json()))
         }
         dns?.let {
             put("dns", JSONObject().put("pending", it.pending).put("slow", it.slow)
@@ -272,7 +290,8 @@ internal data class Snapshot(
                         peerAgeMs = it.millis("peerAgeMs"), dataAgeMs = it.millis("dataAgeMs"),
                         pings = it.getInt("pings"), pongs = it.getInt("pongs"),
                         tcpAttempts = it.getInt("tcpAttempts"), writeMs = it.getLong("writeMs"),
-                        ackSavedBytes = it.optLong("ackSavedBytes", -1L).takeIf { bytes -> bytes >= 0 }
+                        ackSavedBytes = it.optLong("ackSavedBytes", -1L).takeIf { bytes -> bytes >= 0 },
+                        ackDelay = it.optJSONObject("ackDelay")?.let(::readAckDelay)
                     )
                 },
                 dns = optJSONObject("dns")?.let {

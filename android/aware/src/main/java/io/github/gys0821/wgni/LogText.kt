@@ -389,6 +389,11 @@ internal class LogText(private val context: Context) {
             if (host && s.transport.isBluetooth && it.ackSavedBytes != null) {
                 add(text(R.string.diag_ack_savings, it.ackSavedBytes))
             }
+            if (s.transport == Transport.CODED) it.ackDelay?.let { delay ->
+                add(text(R.string.diag_coded_acks, delay.count, delay.prioritized, delay.maxMs))
+                add(text(R.string.diag_coded_ack_delay, minOf(delay.count, AckDelay.WINDOW.toLong()),
+                    delay.p95Ms, delay.p99Ms))
+            }
             if (host) add(text(R.string.diag_filtered, it.filtered))
             else add(text(R.string.diag_drops, it.dropped, it.filtered))
             if (it.peerAgeMs != null) add(text(R.string.diag_heartbeat, it.pings, it.pongs))
