@@ -146,8 +146,8 @@ internal class Transfer(
         if (!ended) coded?.tune(now, sample)
     }
 
-    // Each field has a single writer. The UI can sample without acquiring any
-    // socket or TUN locks, even if a packet has been blocked for several seconds.
+    // The UI can sample without acquiring any socket or TUN locks, even if a
+    // packet has been blocked for several seconds.
     @Volatile private var sent = 0L
     @Volatile private var received = 0L
     @Volatile private var filtered = 0L
@@ -158,6 +158,16 @@ internal class Transfer(
     @Volatile private var ackSavedBytes = -1L
     private var nextDropNotice = Long.MIN_VALUE
     private fun nowMs() = System.nanoTime() / 1_000_000L
+
+    // Both the peer reader and the local DNS cache can fill the TUN queue.
+    @Synchronized private fun recordDrop() {
+        dropped++
+        val now = nowMs()
+        if (now >= nextDropNotice) {
+            nextDropNotice = now + 5_000
+            checkQuality()
+        }
+    }
 
     fun sample(): TrafficSample {
         val peer = wire
@@ -568,10 +578,12 @@ internal class Transfer(
                 }
                 if (ended) return@attach
                 if (Frames.allowed(packet, size)) {
+                    var fault = Fault.PEER_WRITE
                     try {
                         when (val action = dnsCache?.onQuery(packet, size)) {
                             is DnsCache.QueryAction.Cached -> {
-                                if (!ended) runCatching { attempt.write(action.packet, action.packet.size) }
+                                fault = Fault.VPN_WRITE
+                                if (!ended && !attempt.write(action.packet, action.packet.size)) recordDrop()
                             }
                             DnsCache.QueryAction.Coalesced -> Unit
                             else -> {
@@ -580,7 +592,7 @@ internal class Transfer(
                             }
                         }
                     } catch (e: Exception) {
-                        fail(Fault.PEER_WRITE, e)
+                        fail(fault, e)
                     }
                 } else filtered++
             }
@@ -594,6 +606,11 @@ internal class Transfer(
             ready?.countDown()
         }
         activate(id, session)
+        fun deliver(packet: ByteArray, size: Int) {
+            if (attempt.write(packet, size)) {
+                dnsMonitor?.observe(packet, size, reply = true)
+            } else recordDrop()
+        }
         val buf = ByteArray(65535)
         while (!ended) {
             step = Fault.PEER_READ
@@ -601,21 +618,10 @@ internal class Transfer(
             if (ended) return
             val extras = dnsCache?.onReply(buf, n).orEmpty()
             step = Fault.VPN_WRITE
-            if (attempt.write(buf, n)) {
-                dnsMonitor?.observe(buf, n, reply = true)
-            } else {
-                dropped++
-                val now = nowMs()
-                if (now >= nextDropNotice) {
-                    nextDropNotice = now + 5_000
-                    checkQuality()
-                }
-            }
+            deliver(buf, n)
             for (extra in extras) {
                 if (ended) return
-                if (attempt.write(extra, extra.size)) {
-                    dnsMonitor?.observe(extra, extra.size, reply = true)
-                }
+                deliver(extra, extra.size)
             }
         }
     }
