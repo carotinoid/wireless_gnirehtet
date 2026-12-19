@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit.SECONDS
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -49,6 +50,49 @@ class CodedAckTransferTest {
     @Test fun uploadAckOvertakesAnUnrelatedDownloadBetweenSegments() = exchange(fromRelay = true)
     @Test fun downloadAckOvertakesAnUnrelatedQueuedUpload() = exchange(fromRelay = false)
 
+    @Test fun configuredDnsPassesQueuedUploadsAndRetriesOnlyAfterWrite() {
+        val now = AtomicLong()
+        val cache = DnsCache(listOf(InetAddress.getByName("8.8.8.8")), now::get)
+        exchange(false, cache) { sender, gate, relay, tun ->
+            val data = sealRelayPacket(relayTcpPacket(1500).apply {
+                ByteBuffer.wrap(this).putInt(12, 0x0a000002).putInt(16, 0xcb007105.toInt())
+            })
+            val other = codedDnsPacket(false).apply { ByteBuffer.wrap(this).putInt(16, 0x01010101) }
+            val query = codedDnsPacket(false)
+            val retry = codedDnsPacket(false, 0x1235)
+            val input = DataInputStream(relay.getInputStream())
+            fun expect(packet: ByteArray) = assertArrayEquals(packet, ByteArray(packet.size).also(input::readFully))
+
+            gate.remaining = 2
+            tun.send(data)
+            gate.expect(data)
+            tun.send(data)
+            tun.send(other)
+            tun.send(query)
+            await { sender.pendingCodedPackets() == 3 }
+            gate.release()
+            gate.expect(query)
+            // B has attempted a write but the record is still blocked.
+            now.set(9_000)
+            tun.send(retry)
+            await { cache.coalesced == 1L }
+            gate.release()
+            listOf(data, query, data, other).forEach(::expect)
+            // The later ordinary packet fences completion of the query.
+            now.addAndGet(6_000)
+            tun.send(retry)
+            expect(retry)
+            tun.dropNext = 1
+            val reply = codedDnsPacket(true)
+            relay.getOutputStream().write(reply)
+            assertArrayEquals(reply, tun.incoming.poll(3, SECONDS))
+            val copy = requireNotNull(tun.incoming.poll(3, SECONDS))
+            assertEquals(0x1235, ByteBuffer.wrap(copy).getShort(28).toInt())
+            assertEquals(0L, sender.sample().dropped)
+            assertTrue(tun.incoming.isEmpty())
+        }
+    }
+
     @Test fun matchedDnsAndSynAckPassDataOnEncryptedStream() = exchange(true) { sender, gate, relay, tun ->
         val body = relayTcpPacket(40 + 3 * 1460)
         val parts = mutableListOf<ByteArray>()
@@ -75,7 +119,7 @@ class CodedAckTransferTest {
         assertNull(sender.sample().ackDelay)
     }
 
-    private fun exchange(fromRelay: Boolean, verify: (Transfer, Gate, Socket, TestTun) -> Unit =
+    private fun exchange(fromRelay: Boolean, cache: DnsCache? = null, verify: (Transfer, Gate, Socket, TestTun) -> Unit =
         { sender, gate, relay, tun -> checkOrder(sender, gate, relay, tun, fromRelay) }) {
         val local = InetAddress.getByName("127.0.0.1")
         val code = "ABCDEFGHJKLMNPQR"
@@ -85,7 +129,7 @@ class CodedAckTransferTest {
         val failure: (Fault, Exception?) -> Unit = { fault, _ -> errors.add(fault) }
         fun transfer(session: TunnelSession? = null) = Transfer(
             protect = { true }, establish = { null }, active = active::countDown, failure = failure,
-            enhanced = true, window = 15L, tunnel = session
+            enhanced = true, window = 15L, tunnel = session, dnsCache = if (session != null) cache else null
         )
         TunnelSession(failure).use { session ->
             session.attempt().use { it.attach({ tun }) { _, _ -> } }

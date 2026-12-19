@@ -48,19 +48,25 @@ internal class CodedSender(
 ) : Closeable {
     private companion object {
         const val MAX_PENDING = 32
-        const val MAX_BYTES = 32 * 1024
-        const val MAX_REPLY_CREDIT = 256
+        const val MAX_CREDIT = CodedDnsQueries.MAX_PACKET + BluetoothProtocol.RECORD_OVERHEAD
+        const val MAX_SYN_CREDIT = 256
     }
 
-    private class Packet(val bytes: ByteArray, val acks: Int, val ready: Long, val reply: Boolean)
+    private enum class Kind { DATA, ACK, SYN_ACK, DNS }
+    private class Packet(val bytes: ByteArray, val kind: Kind, val ready: Long, val reserved: Boolean)
     private val lock = Object()
-    private val queue = ArrayList<Packet>(MAX_PENDING)
+    private val queue = ArrayList<Packet>(MAX_PENDING + 2)
+    private val budget = CodedQueueBudget()
+    // Count regular admissions separately from the two overflow slots.
+    private var queuedPackets = 0
     private var queuedBytes = 0
     @Volatile private var closed = false
     private val download = if (host) CodedTcp(maxTx, clock) else null
     private val queries = if (host) CodedDnsQueries(clock) else null
-    // Only the writer spends or earns credit, in encrypted stream bytes.
-    private var replyCredit = MAX_REPLY_CREDIT
+    // One shared budget for DNS and SYN-ACK, with the original SYN-ACK
+    // burst limit. Only the writer spends credit, in encrypted stream bytes.
+    private var credit = MAX_CREDIT
+    private var synCredit = MAX_SYN_CREDIT
     val tcpLimit get() = download?.limit
     @Volatile var splitPackets = 0L
         private set
@@ -88,7 +94,7 @@ internal class CodedSender(
         }
     }
 
-    fun enqueue(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
+    fun enqueue(packet: ByteArray, size: Int, relay: BluetoothRelay? = null, dnsQuery: Boolean = false) {
         if (size <= 0 || Frames.completeSize(packet, 0, size) != size) throw IOException("Invalid IPv4 frame")
         val ack = size == BluetoothRelay.ACK_SIZE && BluetoothRelay.isAck(packet, 0)
         val ready = if (ack) clock() else 0L
@@ -98,29 +104,42 @@ internal class CodedSender(
         synchronized(lock) {
             // Match at arrival, before backpressure can let a future query
             // retroactively qualify an unsolicited response.
-            val reply = queries != null && when (packet[9].toInt()) {
-                6 -> size == 40 && packet[32].toInt() == 0x50 && packet[33].toInt() == 0x12
-                17 -> queries.consume(packet, size)
-                else -> false
+            val kind = when {
+                ack -> Kind.ACK
+                queries == null -> if (dnsQuery && CodedDnsQueries.isQuery(packet, size)) Kind.DNS else Kind.DATA
+                packet[9].toInt() == 17 && queries.consume(packet, size) -> Kind.DNS
+                packet[9].toInt() == 6 && size == 40 && packet[32].toInt() == 0x50 &&
+                    packet[33].toInt() == 0x12 -> Kind.SYN_ACK
+                else -> Kind.DATA
             }
-            // Keep one extra slot (at most 160 bytes) for an ACK already
-            // read behind a full data queue. An oversized datagram can
-            // always enter an empty queue and is never split here.
+            // A full queue still accepts one ACK group (<=160 B) and one
+            // DNS packet (<=540 B), in either order. Even at the smallest
+            // budget an empty queue can accept a complete relay packet.
+            var reserved = false
             while (!closed && queue.isNotEmpty() &&
-                (queue.size >= MAX_PENDING || queuedBytes + n > MAX_BYTES)) {
-                if (ack && queue.size <= MAX_PENDING && queuedBytes <= MAX_BYTES) break
+                (queuedPackets >= MAX_PENDING || queuedBytes + n > budget.limit)) {
+                if ((ack || kind == Kind.DNS) && queue.none { it.reserved && it.kind == kind }) {
+                    reserved = true
+                    break
+                }
                 lock.wait()
             }
             if (closed) return
-            queue.add(Packet(packet.copyOf(n), if (ack) n / size else 0, ready, reply))
-            queuedBytes += n
+            queue.add(Packet(packet.copyOf(n), kind, ready, reserved))
+            if (!reserved) {
+                queuedPackets++
+                queuedBytes += n
+            }
             if (queue.size == 1) lock.notifyAll()
         }
     }
 
     private fun remove(index: Int): Packet {
         val packet = queue.removeAt(index)
-        queuedBytes -= packet.bytes.size
+        if (!packet.reserved) {
+            queuedPackets--
+            queuedBytes -= packet.bytes.size
+        }
         lock.notifyAll()
         return packet
     }
@@ -132,7 +151,7 @@ internal class CodedSender(
                 if (closed) return
                 remove(0)
             }
-            if (next.acks > 0) {
+            if (next.kind == Kind.ACK) {
                 writeAcks(next, false)
                 continue
             }
@@ -149,7 +168,9 @@ internal class CodedSender(
 
     private fun writeData(packet: ByteArray, n: Int) {
         write(packet, n)
-        replyCredit = minOf(MAX_REPLY_CREDIT, replyCredit + (n + BluetoothProtocol.RECORD_OVERHEAD) / 8)
+        val earned = (n + BluetoothProtocol.RECORD_OVERHEAD) / 8
+        credit = minOf(MAX_CREDIT, credit + earned)
+        synCredit = minOf(MAX_SYN_CREDIT, synCredit + earned)
     }
 
     private fun prioritize(active: ByteArray) {
@@ -161,21 +182,26 @@ internal class CodedSender(
                 // Unknown headers and fragments are FIFO barriers. For a
                 // split packet the original flow stays active until its tail.
                 if (!canIdentify(candidate.bytes)) break
-                if (candidate.acks == 0 && (reply >= 0 || !candidate.reply ||
-                    candidate.bytes.size + BluetoothProtocol.RECORD_OVERHEAD > replyCredit)) continue
+                if (candidate.kind != Kind.ACK) {
+                    if (reply >= 0 || candidate.kind == Kind.DATA) continue
+                    val cost = candidate.bytes.size + BluetoothProtocol.RECORD_OVERHEAD
+                    if (cost > credit || (candidate.kind == Kind.SYN_ACK && cost > synCredit)) continue
+                }
                 if (BluetoothRelay.sameFlow(active, candidate.bytes)) continue
                 if ((0 until i).any { BluetoothRelay.sameFlow(queue[it].bytes, candidate.bytes) }) continue
                 // Even a later eligible pure ACK wins this boundary.
-                if (candidate.acks > 0) return@synchronized remove(i)
+                if (candidate.kind == Kind.ACK) return@synchronized remove(i)
                 reply = i
             }
             if (reply < 0) return
             remove(reply)
         }
-        if (next.acks > 0) writeAcks(next, true)
+        if (next.kind == Kind.ACK) writeAcks(next, true)
         else {
             write(next.bytes, next.bytes.size)
-            replyCredit -= next.bytes.size + BluetoothProtocol.RECORD_OVERHEAD
+            val cost = next.bytes.size + BluetoothProtocol.RECORD_OVERHEAD
+            credit -= cost
+            synCredit = (synCredit - cost).coerceAtLeast(0)
         }
     }
 
@@ -189,16 +215,19 @@ internal class CodedSender(
     }
 
     private fun writeAcks(packet: Packet, priority: Boolean) {
-        write(packet.bytes, packet.bytes.size, (packet.acks - 1) * BluetoothProtocol.RECORD_OVERHEAD)
-        delays.record((clock() - packet.ready).coerceAtLeast(0), packet.acks, priority)
+        val count = packet.bytes.size / BluetoothRelay.ACK_SIZE
+        write(packet.bytes, packet.bytes.size, (count - 1) * BluetoothProtocol.RECORD_OVERHEAD)
+        delays.record((clock() - packet.ready).coerceAtLeast(0), count, priority)
     }
 
     private fun write(packet: ByteArray, n: Int, saved: Int = 0) {
+        val start = clock()
         if (closed || send(packet, n, saved) == 0) {
             // PeerWire returns zero when a stop races the sender.
             close()
             throw IOException("Closed")
         }
+        budget.wrote(n + BluetoothProtocol.RECORD_OVERHEAD, clock() - start)
     }
 
     override fun close() {
@@ -206,6 +235,7 @@ internal class CodedSender(
             closed = true
             queries?.clear()
             queue.clear()
+            queuedPackets = 0
             queuedBytes = 0
             lock.notifyAll()
         }

@@ -71,6 +71,58 @@ class CodedDiagnosticsTest {
         }
     }
 
+    @Test fun dnsLatencyBreakdownAndVpnDeliverySurviveHistoryForLongRangeReceivers() {
+        val dns = DnsSample(slow = 1, lastMs = 8300, p50Ms = 300, p95Ms = 8300, maxMs = 9700,
+            queueMs = 0, replyMs = 8300, tunDrops = 2)
+        val row = active.copy(coded = stats.copy(dnsRecovered = 3), dns = dns)
+        val log = ConnectionLog(app)
+        log.record(false, true, LogEvent.DNS_SLOW, snapshot = row)
+        val entry = ConnectionLog(app).entries().first()
+        assertEquals(row, entry.snapshot)
+        for (lang in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(lang))
+            })
+            val format = LogText(context)
+            val labels = listOf(
+                context.getString(R.string.diag_coded_dns_parts, 0L, 8300L),
+                context.getString(R.string.diag_coded_dns_times, DnsSample.WINDOW, 300L, 8300L, 9700L),
+                context.getString(R.string.diag_coded_dns_tun, 3L, 2L)
+            )
+            val live = format.readings(row, false, live = true)
+            val exported = format.export(listOf(entry))
+            assertEquals(context.getString(R.string.hint_coded_dns), format.hint(entry))
+            assertEquals(context.getString(R.string.hint_dns), format.hint(entry.copy(transport = Transport.AWARE)))
+            val host = format.readings(row, true)
+            val classic = format.readings(row.copy(transport = Transport.CLASSIC), false)
+            for (label in labels) {
+                assertTrue(live.contains(label))
+                assertTrue(exported.contains(label))
+                assertFalse(host.contains(label))
+                assertFalse(classic.contains(label))
+            }
+        }
+    }
+
+    @Test fun olderOrMalformedDnsEntriesKeepTheirOriginalCountersAndNoInventedTimings() {
+        val legacy = active.copy(dns = DnsSample(pending = 2, errors = 1, lastMs = 203, lastError = 5))
+        val raw = legacy.json()
+        val dns = raw.getJSONObject("dns")
+        val coded = raw.getJSONObject("coded")
+        assertFalse(coded.has("dnsRecovered"))
+        for (key in listOf("p50Ms", "p95Ms", "maxMs", "queueMs", "replyMs", "tunDrops")) {
+            assertFalse(dns.has(key))
+        }
+        assertEquals(legacy, Snapshot.read(raw))
+        dns.put("p50Ms", -1).put("p95Ms", 1.5).put("maxMs", "500").put("queueMs", "private.example")
+            .put("replyMs", -2).put("tunDrops", -1)
+        coded.put("dnsRecovered", -1)
+        assertEquals(legacy, Snapshot.read(raw))
+        val partial = legacy.copy(dns = legacy.dns!!.copy(queueMs = 0, p50Ms = 500, p95Ms = 105, maxMs = 700))
+        val format = LogText(app)
+        assertEquals(format.readings(legacy, false), format.readings(partial, false))
+    }
+
     @Test fun setupErrorsAreLocalizedInLiveDiagnosticsAndHistoryAfterRecovery() {
         val log = ConnectionLog(app)
         val scan = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CODED,

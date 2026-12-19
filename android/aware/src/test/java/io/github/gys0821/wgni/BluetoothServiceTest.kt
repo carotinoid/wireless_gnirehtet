@@ -570,7 +570,11 @@ class BluetoothServiceTest {
         }
         toB.write(response)
         toB.flush()
-        await { Link.message == R.string.active && tun.incoming.isNotEmpty() }
+        await { tun.incoming.isNotEmpty() && Link.inspect?.invoke()?.dns?.pending == 0 }
+        main.idle()
+        assertEquals(R.string.dns_delay, Link.message)
+        main.idleFor(Duration.ofSeconds(5))
+        await { Link.message == R.string.active }
         assertArrayEquals(response, tun.incoming.remove())
         val live = requireNotNull(Link.inspect?.invoke())
         assertEquals(Transport.CODED, live.transport)

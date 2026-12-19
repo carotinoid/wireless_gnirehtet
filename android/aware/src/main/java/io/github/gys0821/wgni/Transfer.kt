@@ -141,7 +141,8 @@ internal class Transfer(
     @Volatile private var udpDropped = 0L
     val codedStats get() = coded?.stats?.copy(
         split = codedSender?.splitPackets ?: 0L, tcpLimit = codedSender?.tcpLimit,
-        tcpRecovered = tunRetry?.recovered ?: 0L, tcpDropped = tunRetry?.exhausted ?: 0L, udpDropped = udpDropped)
+        tcpRecovered = tunRetry?.recovered ?: 0L, tcpDropped = tunRetry?.exhausted ?: 0L, udpDropped = udpDropped,
+        dnsRecovered = tunRetry?.dnsRecovered ?: 0L)
     internal fun pendingCodedPackets() = codedSender?.pending() ?: 0
 
     fun activateCoded(event: (LogEvent) -> Unit) {
@@ -298,7 +299,14 @@ internal class Transfer(
                 sendBatch(buf, offset, size, saved)
             }, { fail(Fault.PEER_WRITE, it) })
             Transport.CODED -> codedSender = CodedSender(host, { buf, size, saved ->
-                sendBatch(buf, 0, size, saved)
+                val written = sendBatch(buf, 0, size, saved)
+                // B writes one packet per record. Allow duplicate forwarding
+                // only after a completed write, even for a non-priority query.
+                if (!host && written > 0 && buf[9].toInt() == 17) {
+                    dnsMonitor?.sent(buf, size)
+                    dnsCache?.sent(buf, size)
+                }
+                written
             }, { fail(Fault.PEER_WRITE, it) }, maxTx = codedTx)
             else -> Unit
         }
@@ -316,7 +324,9 @@ internal class Transfer(
 
     private fun PeerStream.write(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
         batcher?.let { return it.enqueue(packet, size, relay) }
-        codedSender?.let { return it.enqueue(packet, size, relay) }
+        codedSender?.let {
+            return it.enqueue(packet, size, relay, dnsQuery = dnsCache?.isQuery(packet, size) == true)
+        }
         writingSince = nowMs()
         try {
             val peer = wire
@@ -587,6 +597,22 @@ internal class Transfer(
         if (methods.isNotEmpty() && !ended) onOffers(methods.toSet())
         val ready = if (session != null) CountDownLatch(1) else null
         if (ready == null) startWire(peer, false, methods, false)
+        // Network answers, cached answers and coalesced copies all use the
+        // same TUN attempt and retry budget. Only real replies update latency.
+        fun deliver(packet: ByteArray, size: Int, synthetic: Boolean = false) {
+            if (!attempt.write(packet, size)) {
+                val dns = dnsCache?.isReply(packet, size) == true
+                if (tunRetry?.retry(attempt, packet, size, dns = dns) != true) {
+                    if (!ended) {
+                        if (dns) dnsMonitor?.deliveryFailed(packet, size)
+                        recordDrop(packet)
+                    }
+                    return
+                }
+            }
+            if (synthetic) dnsMonitor?.satisfied(packet, size)
+            else dnsMonitor?.observe(packet, size, reply = true)
+        }
         try {
             attempt.attach({ establish()?.let(::AndroidTun) }) { packet, size ->
                 // The TUN reader can run as soon as attach installs this sender.
@@ -602,7 +628,7 @@ internal class Transfer(
                         when (val action = dnsCache?.onQuery(packet, size)) {
                             is DnsCache.QueryAction.Cached -> {
                                 fault = Fault.VPN_WRITE
-                                if (!ended && !attempt.write(action.packet, action.packet.size)) recordDrop(action.packet)
+                                if (!ended) deliver(action.packet, action.packet.size, synthetic = true)
                             }
                             DnsCache.QueryAction.Coalesced -> Unit
                             else -> {
@@ -625,11 +651,6 @@ internal class Transfer(
             ready?.countDown()
         }
         activate(id, session)
-        fun deliver(packet: ByteArray, size: Int) {
-            if (attempt.write(packet, size) || tunRetry?.retry(attempt, packet, size) == true) {
-                dnsMonitor?.observe(packet, size, reply = true)
-            } else if (!ended) recordDrop(packet)
-        }
         val buf = ByteArray(65535)
         while (!ended) {
             step = Fault.PEER_READ
@@ -640,7 +661,7 @@ internal class Transfer(
             deliver(buf, n)
             for (extra in extras) {
                 if (ended) return
-                deliver(extra, extra.size)
+                deliver(extra, extra.size, synthetic = true)
             }
         }
     }

@@ -38,6 +38,113 @@ class DnsMonitorTest {
 
     private fun observe(packet: ByteArray) = monitor.observe(packet, packet.size, packet[30] < 0)
 
+    private fun coded() = DnsMonitor(servers, Handler(Looper.getMainLooper()), coded = true) { changes.add(it) }
+
+    @Test fun staggeredCodedRepliesJustOverEightSecondsProduceOneWarningAndOneRecovery() {
+        val dns = coded()
+        repeat(4) {
+            if (it > 0) main.idleFor(Duration.ofSeconds(1))
+            dns.observe(packet(false, id = it), 40, false)
+        }
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(listOf(true), changes)
+        repeat(4) {
+            main.idleFor(Duration.ofMillis(if (it == 0) 300 else 1_000))
+            dns.observe(packet(true, id = it), 40, true)
+            main.idle()
+            assertEquals(listOf(true), changes)
+        }
+        assertEquals(4, dns.sample().slow)
+        assertEquals(8_300L, dns.sample().lastMs)
+        // A normal answer during recovery must not postpone it.
+        dns.observe(packet(false, id = 5), 40, false)
+        main.idleFor(Duration.ofMillis(250))
+        dns.observe(packet(true, id = 5), 40, true)
+        main.idleFor(Duration.ofMillis(4_749))
+        assertEquals(listOf(true), changes)
+        main.idleFor(Duration.ofMillis(1))
+        assertEquals(listOf(true, false), changes)
+    }
+
+    @Test fun firstCompletedWriteSplitsDelayAndSyntheticRepliesDoNotReplaceIt() {
+        val dns = coded()
+        val query = packet(false)
+        dns.observe(query, 40, false)
+        main.idleFor(Duration.ofMillis(500))
+        dns.sent(query, 40)
+        main.idleFor(Duration.ofMillis(7_501))
+        dns.observe(query, 40, false)
+        dns.sent(query, 40)
+        dns.observe(packet(false, id = 1), 40, false)
+        main.idleFor(Duration.ofMillis(299))
+        dns.observe(packet(true), 40, true)
+        dns.satisfied(packet(true, id = 1), 40)
+        dns.observe(packet(true, id = 1), 40, true)
+        assertEquals(DnsSample(slow = 1, lastMs = 8_300L, p50Ms = 8_300L, p95Ms = 8_300L,
+            maxMs = 8_300L, queueMs = 500L, replyMs = 7_800L), dns.sample())
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(listOf(true, false), changes)
+        // A response can race the local write callback. No invented split.
+        dns.observe(query, 40, false)
+        dns.observe(packet(true), 40, true)
+        dns.sent(query, 40)
+        assertNull(dns.sample().queueMs)
+        assertNull(dns.sample().replyMs)
+        assertEquals(0, dns.sample().pending)
+    }
+
+    @Test fun tunFailuresRetireRequestsAndOnlyRealAnswersCanClearWarnings() {
+        val dns = coded()
+        dns.observe(packet(false), 40, false)
+        main.idleFor(Duration.ofMillis(500))
+        dns.deliveryFailed(packet(true), 40)
+        dns.deliveryFailed(packet(true, InetAddress.getByName("8.8.8.8")), 40)
+        main.idleFor(Duration.ofSeconds(8))
+        assertEquals(DnsSample(tunDrops = 1), dns.sample())
+        assertTrue(changes.isEmpty())
+
+        dns.observe(packet(false), 40, false)
+        dns.observe(packet(false, id = 1), 40, false)
+        main.idleFor(Duration.ofSeconds(8))
+        dns.deliveryFailed(packet(true), 40)
+        dns.satisfied(packet(true, id = 1), 40)
+        main.idleFor(Duration.ofSeconds(30))
+        assertEquals(DnsSample(slow = 2, tunDrops = 2), dns.sample())
+        assertEquals(listOf(true), changes)
+        dns.observe(packet(false), 40, false)
+        dns.observe(packet(true, rcode = 2), 40, true)
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(listOf(true), changes)
+        dns.observe(packet(false), 40, false)
+        dns.observe(packet(true, rcode = 3), 40, true)
+        main.idleFor(Duration.ofSeconds(5))
+        assertEquals(listOf(true, false), changes)
+    }
+
+    @Test fun codedPercentilesAndMaximumUseOnlyTheLast128NetworkReplies() {
+        val dns = coded()
+        for (id in 0..128) {
+            dns.observe(packet(false, id = id), 40, false)
+            main.idleFor(Duration.ofMillis(if (id == 0) 4_000L else id.toLong()))
+            dns.observe(packet(true, id = id), 40, true)
+        }
+        assertEquals(DnsSample(lastMs = 128L, p50Ms = 64L, p95Ms = 122L, maxMs = 128L), dns.sample())
+        assertTrue(changes.isEmpty())
+    }
+
+    @Test fun closingDuringRecoveryCancelsThePendingNotice() {
+        val dns = coded()
+        dns.observe(packet(false), 40, false)
+        main.idleFor(Duration.ofSeconds(8))
+        dns.observe(packet(true), 40, true)
+        main.idle()
+        dns.close()
+        dns.deliveryFailed(packet(true), 40)
+        main.idleFor(Duration.ofSeconds(6))
+        assertEquals(0L, dns.sample().tunDrops)
+        assertEquals(listOf(true), changes)
+    }
+
     @Test fun retriesKeepTheDeadlineAndUnrelatedRepliesCannotClearIt() {
         observe(packet(false))
         main.idleFor(Duration.ofSeconds(7))

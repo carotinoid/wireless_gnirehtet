@@ -125,7 +125,7 @@ class CodedSenderTest {
     @Test fun promotedRepliesSpendTheirWholeRecordAndOnlyOrdinaryDataRestoresCredit() = blocked(true) {
         val query = codedDnsPacket(false)
         observeQuery(query, query.size)
-        val dns = codedDnsPacket(true, size = 238) // Uses all 256 bytes of credit.
+        val dns = codedDnsPacket(true, size = 238) // Uses all 256 bytes of SYN-ACK credit.
         val synAck = packet(40, 444, 0x12)
         repeat(7) { enqueue(first, first.size) }
         enqueue(dns, dns.size)
@@ -140,10 +140,27 @@ class CodedSenderTest {
         assertNull(ackDelay())
     }
 
+    @Test fun fullSizeClassicDnsReplySpendsAllCreditBeforeAnotherPromotion() = blocked(true) {
+        val full = codedDnsPacket(true, id = 1, size = 540)
+        val small = codedDnsPacket(true, id = 2)
+        repeat(9) { enqueue(first, first.size) }
+        for ((id, answer) in listOf(1 to full, 2 to small)) {
+            val query = codedDnsPacket(false, id)
+            observeQuery(query, query.size)
+            enqueue(answer, answer.size)
+        }
+        resume.release()
+        expect(full)
+        // At 14 bytes per ordinary write it takes seven writes for 69 + 18.
+        repeat(7) { expect(first) }
+        expect(small)
+        repeat(2) { expect(first) }
+    }
+
     @Test fun unmatchedLargeAndRepeatedResponsesAreOrdinaryData() = blocked(true) {
         val query = codedDnsPacket(false)
         observeQuery(query, query.size)
-        val packets = listOf(first, codedDnsPacket(true, id = 5), first, codedDnsPacket(true, size = 239),
+        val packets = listOf(first, codedDnsPacket(true, size = 541), first, codedDnsPacket(true, id = 5),
             first, codedDnsPacket(true), packet(41, 444, 0x12), packet(40, 445, 0x02))
         packets.forEach { enqueue(it, it.size) }
         resume.release()
@@ -168,6 +185,73 @@ class CodedSenderTest {
         packets.forEach { enqueue(it, it.size) }
         resume.release()
         packets.forEach { expect(it) }
+    }
+
+    @Test fun configuredQueryOnReceiverPassesUploadsButYieldsToAck() = blocked(false) {
+        val query = codedDnsPacket(false)
+        val ack = packet(40, 444)
+        repeat(2) { enqueue(first, first.size) }
+        enqueue(query, query.size, dnsQuery = true)
+        enqueue(ack, ack.size)
+        resume.release()
+        for (p in listOf(ack, first, query, first)) expect(p)
+        assertEquals(1L, ackDelay()?.prioritized)
+    }
+
+    @Test fun queryNeedsConfiguredResolverAndCannotPassSameFlow() = blocked(false) {
+        val other = codedDnsPacket(false, id = 1)
+        val matching = codedDnsPacket(false, id = 2)
+        val reply = codedDnsPacket(true)
+        enqueue(first, first.size)
+        enqueue(other, other.size)
+        enqueue(matching, matching.size, dnsQuery = true)
+        enqueue(reply, reply.size, dnsQuery = true)
+        resume.release()
+        for (p in listOf(first, other, matching, reply)) expect(p)
+    }
+
+    @Test fun fullPacketQueueAcceptsOneAckThenOneQuery() = blocked(false) {
+        val ack = packet(40, 444)
+        val query = codedDnsPacket(false)
+        repeat(32) { enqueue(first, first.size) }
+        val admitted = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        val producer = thread {
+            enqueue(ack, ack.size)
+            enqueue(query, query.size, dnsQuery = true)
+            admitted.countDown()
+            enqueue(query, query.size, dnsQuery = true)
+            done.countDown()
+        }
+        assertTrue(admitted.await(3, SECONDS))
+        assertEquals(34, pending())
+        assertFalse(done.await(50, MILLISECONDS))
+        resume.release()
+        for (p in listOf(ack, first, query, first)) expect(p)
+        assertTrue(done.await(3, SECONDS))
+        producer.join(3000)
+    }
+
+    @Test fun fullByteQueueAcceptsOneResponseThenOneAck() = blocked(true) {
+        val ack = packet(40, 444)
+        val query = codedDnsPacket(false)
+        val reply = codedDnsPacket(true, size = 540)
+        val large = relayTcpPacket(16_384)
+        val parts = mutableListOf<ByteArray>()
+        CodedTcp().forward(large, large.size) { buf, n -> parts.add(buf.copyOf(n)) }
+        repeat(2) { enqueue(large, large.size) }
+        observeQuery(query, query.size)
+        val admitted = CountDownLatch(1)
+        val producer = thread {
+            enqueue(reply, reply.size)
+            enqueue(ack, ack.size)
+            admitted.countDown()
+        }
+        assertTrue(admitted.await(3, SECONDS))
+        assertEquals(4, pending())
+        resume.release()
+        for (p in listOf(ack, parts[0], reply, parts[1])) expect(p)
+        producer.join(3000)
     }
 
     @Test fun fullByteQueueStillAcceptsOneAckBetweenSegments() {
@@ -195,6 +279,47 @@ class CodedSenderTest {
             producer.join(3000)
             assertEquals(1L, ackDelay()?.prioritized)
         }
+    }
+
+    @Test fun slowWritesLimitAdmissionButStillAllowOneWholeRelayPacketAndDns() {
+        val data = relayTcpPacket(1500)
+        val large = relayTcpPacket(16_384)
+        val query = codedDnsPacket(false)
+        val reply = codedDnsPacket(true, size = 540)
+        val writing = CountDownLatch(1)
+        val admitted = CountDownLatch(1)
+        val done = CountDownLatch(1)
+        var count = 0
+        CodedSender(true, { _, n, _ ->
+            // Two one-second writes shrink the ordinary budget to 4 KiB.
+            if (++count == 3) {
+                writing.countDown()
+                check(resume.tryAcquire(5, SECONDS))
+            } else now.addAndGet(1_000)
+            n
+        }, { errors.add(it) }, now::get).use { sender ->
+            repeat(2) { sender.enqueue(data, data.size) }
+            sender.enqueue(first, first.size)
+            assertTrue(writing.await(3, SECONDS))
+            sender.observeQuery(query, query.size)
+            val producer = thread {
+                sender.enqueue(large, large.size)
+                sender.enqueue(reply, reply.size)
+                admitted.countDown()
+                sender.enqueue(first, first.size)
+                done.countDown()
+            }
+            try {
+                assertTrue(admitted.await(3, SECONDS))
+                assertFalse(done.await(50, MILLISECONDS))
+                assertEquals(2, sender.pending())
+            } finally {
+                resume.release()
+            }
+            assertTrue(done.await(3, SECONDS))
+            producer.join(3000)
+        }
+        assertNull(errors.poll())
     }
 
     @Test fun shutdownDiscardsOversizedPacketAndWakesBlockedReader() = blocked(false) {

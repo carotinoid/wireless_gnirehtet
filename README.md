@@ -173,7 +173,7 @@ Before connecting on B, open **Settings → DNS settings** or tap **DNS settings
 
 On **LE Long Range**, 0.6.1 keeps a [DNS cache](docs/how-it-works.md#dns-server-selection-and-response-checks) in memory on B. It separates resolvers and drops the cache when the connection ends or switches.
 
-If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check internet access from Termux on A and B’s DNS selection. **Diagnostics** shows DNS delays and resolver errors. These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
+If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check internet access from Termux on A, B’s DNS selection and the wireless link. On Long Range, **Diagnostics** separates the latest DNS queue and write time on B from the remaining time to delivery. The warning clears after a valid answer and five seconds without overdue queries. [Test DNS under load](docs/bluetooth-test.md#장거리-le에서-dns-지연-확인). These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
 
 ## Stop and reconnect
 

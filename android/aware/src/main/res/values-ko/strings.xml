@@ -24,7 +24,7 @@
     <string name="active">연결됨</string>
     <string name="active_hint">B에서 인터넷 연결을 확인하세요.</string>
     <string name="dns_config_error">저장된 DNS 설정을 사용할 수 없습니다. B에서 설정을 확인하고 다시 저장하세요.</string>
-    <string name="dns_delay">연결됨 · DNS 응답 지연\nA의 인터넷 연결과 B의 DNS 설정을 확인하세요.</string>
+    <string name="dns_delay">연결됨 · DNS 응답 지연\n무선 연결 상태와 A의 인터넷 연결, B의 DNS 설정을 확인하세요.</string>
     <string name="relay_error">A의 Termux에서 릴레이를 실행한 후 다시 시도하세요.</string>
     <string name="timeout">연결 시간이 초과되었습니다. 두 기기를 가까이 두고 새 코드로 다시 시도하세요.</string>
     <string name="aware_session">Android에서 Wi-Fi Aware 세션을 종료했습니다. 두 기기의 Wi-Fi 상태를 확인하세요.</string>

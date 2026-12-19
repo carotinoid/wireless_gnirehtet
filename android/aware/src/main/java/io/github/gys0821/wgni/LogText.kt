@@ -129,7 +129,8 @@ internal class LogText(private val context: Context) {
             entry.event.advisory -> return null
             entry.event == LogEvent.UNFINISHED -> R.string.hint_unfinished
             entry.event == LogEvent.SERVICE_ENDED -> R.string.hint_service
-            entry.event == LogEvent.DNS_SLOW -> R.string.hint_dns
+            entry.event == LogEvent.DNS_SLOW ->
+                if (entry.transport == Transport.CODED) R.string.hint_coded_dns else R.string.hint_dns
             entry.event == LogEvent.DNS_ERROR -> R.string.hint_dns_error
             entry.event == LogEvent.VPN_DROP -> R.string.hint_drop
             entry.event == LogEvent.DATA_STALL -> R.string.hint_stall
@@ -413,6 +414,19 @@ internal class LogText(private val context: Context) {
             add("")
             add(text(R.string.diag_dns, it.pending, it.slow, it.errors))
             it.lastMs?.let { ms -> add(text(R.string.diag_dns_time, ms)) }
+            if (!host && s.transport == Transport.CODED) {
+                if (it.queueMs != null && it.replyMs != null) {
+                    add(text(R.string.diag_coded_dns_parts, it.queueMs, it.replyMs))
+                }
+                if (it.p50Ms != null && it.p95Ms != null && it.maxMs != null &&
+                    it.p50Ms <= it.p95Ms && it.p95Ms <= it.maxMs) {
+                    add(text(R.string.diag_coded_dns_times, DnsSample.WINDOW, it.p50Ms, it.p95Ms, it.maxMs))
+                }
+                val recovered = s.coded?.dnsRecovered ?: 0L
+                if (recovered > 0 || it.tunDrops > 0) {
+                    add(text(R.string.diag_coded_dns_tun, recovered, it.tunDrops))
+                }
+            }
             it.lastError?.let { code -> add(text(R.string.diag_dns_error, code)) }
         }
     }.joinToString("\n")

@@ -113,7 +113,7 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 
 직접 관리하는 DNS 서버 두 대를 B의 **사용자 지정** DNS로 설정합니다. 장거리 LE로 연결한 뒤 B에서 로컬 캐시를 거치지 않는 도구로 같은 이름을 UDP 53번 포트에 질의합니다. 각 서버의 질의 기록과 응답을 대조합니다.
 
-1. 첫 서버가 응답하기 전에 같은 질의를 다른 포트에서 보냅니다. 8초 안에 서버에는 질의가 한 번 도착하고 두 요청 모두 응답을 받아야 합니다.
+1. 첫 서버가 응답하기 전에 1초 간격으로 같은 질의를 다른 포트에서 보냅니다. 서버에는 질의가 한 번 도착하고 두 요청 모두 응답을 받아야 합니다. 전송이 막혀 있으면 중복 질의는 계속 합칩니다. 실제 송신 완료 후에는 최근 응답 속도에 따라 3~6초 뒤부터 앱의 재질의를 전달할 수 있습니다.
 2. TTL이 10초인 응답을 받은 뒤 같은 서버에 다시 질의합니다. TTL이 줄어드는지, 만료 뒤에는 서버에 새 질의가 도착하는지 확인합니다.
 3. 같은 이름을 두 번째 서버에 질의해 해당 서버의 응답이 오는지 확인합니다. 클래식으로 전환했다가 장거리 LE로 돌아온 뒤 첫 서버에도 새 질의가 도착해야 합니다.
 
@@ -142,6 +142,12 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 - A의 **자동**과 LE 단독을 번갈아 시험합니다. 첫 8초 동안 Classic 보조 탐색을 줄인 영향은 B의 첫 광고 감지 시간, 발견 시 신호 세기, Classic 첫 연결 시간으로 확인합니다. A의 광고 출력은 데이터 송신 출력과 구분합니다. B의 일시적인 PHY 오류 후에는 양방향 Coded 유지와 실제 데이터 진행을 확인합니다.
 - 16 KiB 이상의 TCP 응답을 계속 받으며 다른 연결에서 캐시되지 않은 UDP DNS 질의와 짧은 HTTPS 요청을 보냅니다. A의 CoC 최대 송신 크기와 분할 상한, 첫 응답 시간과 아래의 ACK 지연을 기록합니다. B의 VPN 대기열에 정체가 생기면 진단에서 TCP 복구, TCP 드롭, UDP 드롭을 구분해 확인합니다.
 - 자동 모드에서 B만 먼저 단절을 감지하는 경우를 시험합니다. A에서 50초 이상 무수신이고 이 기간에 PING 두 건 이상을 전송했다면 같은 세션으로 LE 재연결을 시도합니다. 기존 경로가 먼저 살아나는 경우, 실제 단절, 사용자 중지를 나눠 확인합니다. 구버전과 새 버전의 A·B 역할도 바꿔 반복합니다.
+
+### 장거리 LE에서 DNS 지연 확인
+
+1. B의 업로드와 다운로드를 각각 진행하며 캐시에 없는 이름을 조회합니다. 양쪽의 전송 속도와 ACK 지연을 기록하고 B에서 DNS 대기·쓰기와 송신 후 시간을 비교합니다. 전자는 로컬 송신 적체를 보여 주고 후자는 A의 인터넷과 돌아오는 무선 전송까지 포함합니다.
+2. 시험용 DNS 서버에서 첫 네 질의의 응답을 각각 약 8.3초 늦춥니다. 한 번씩만 조회하는 서로 다른 이름을 1초 간격으로 보냅니다. 네 건 모두 8초 이상 걸리고 응답 간격이 5초 미만이면 지연 건수는 네 건 늘고, 경고와 정상화는 한 번씩 표시되어야 합니다. 마지막 지연 해소 뒤 약 5초간 새 지연이 없어야 정상화됩니다.
+3. B의 VPN 전달 복구와 최종 드롭도 확인합니다. DNS 드롭은 전체 UDP 드롭에 포함됩니다. 두 값을 합산하지 마세요. 같은 거리에서 이전 빌드와 교대로 시험하며 최근 최대 128건의 P50·P95·최대 지연과 실제 페이지 열기 성공률을 비교합니다.
 
 ### 장거리 LE 양방향 TCP ACK 우선 송신 확인
 
@@ -173,4 +179,4 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 11. Start Shizuku on B, choose **Shizuku (experimental)** and grant WGNI permission. Disconnect B from other internet connections. Check the virtual network, legacy connectivity, HTTPS and app playback separately for both Bluetooth methods. Stop Shizuku and verify that the VPN and Bluetooth stream survive. Check the reason in history. Compare throughput with each option under the same conditions.
 12. Follow the [saved device and automatic switching tests](aware-test.md#10-test-classic-discovery-and-switching). Verify that B can move between Wi-Fi Aware and Classic after a disconnect and that a manual cancellation takes priority.
 13. On Long Range, check A’s **TCP ACKs sent** during uploads and B’s during downloads. Then run both for at least 30 seconds on separate TCP connections. Record **Prioritized**, local P95/P99 and maximum delay on both phones in **Diagnostics** and **Log**. A zero priority count is normal if no ACKs passed older traffic. Compare file hashes, throughput, first-response times and stalls at the same distance before and after the change. Reconnect to check that counters reset. Classic and Wi-Fi Aware should omit Long Range ACK delay.
-14. On Long Range, send matching UDP DNS queries from different ports on B to the same configured resolver before the first reply. Check that both receive answers from one upstream request. Verify that the remaining TTL decreases, then check that a new request goes upstream after expiry, when using a different resolver and after switching away and back.
+14. On Long Range, send matching UDP DNS queries from different ports on B to the same configured resolver one second apart before the first reply. Check that both receive answers from one upstream request. Verify that the remaining TTL decreases, then check that a new request goes upstream after expiry, when using a different resolver and after switching away and back.

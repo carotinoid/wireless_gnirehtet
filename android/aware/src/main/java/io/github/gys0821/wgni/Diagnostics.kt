@@ -80,6 +80,14 @@ internal data class TransferRate(val sent: Long, val received: Long)
 
 internal enum class CodingReason { START, STRONG, WEAK, STALL, RECOVERY, PEER, RANGE }
 
+// Accept only nonnegative integer readings. Missing or malformed optional
+// fields must not discard old log entries or introduce bogus zero timings.
+private fun JSONObject.measurement(key: String): Long? = when (val number = opt(key)) {
+    is Int -> number.toLong()
+    is Long -> number
+    else -> null
+}?.takeIf { it >= 0 }
+
 // Android accepts a local TX preference but does not report the actual S value.
 internal data class CodedStats(
     val coding: Int? = null,
@@ -106,7 +114,8 @@ internal data class CodedStats(
     val udpDropped: Long = 0,
     val advertisingDbm: Int? = null,
     val scanRssi: Int? = null,
-    val discoveryMs: Long? = null
+    val discoveryMs: Long? = null,
+    val dnsRecovered: Long = 0
 ) {
     fun json(): JSONObject = JSONObject()
         .put("coding", coding).put("rssi", rssi).put("mtu", mtu)
@@ -118,6 +127,7 @@ internal data class CodedStats(
         .put("tcpRecovered", tcpRecovered.takeIf { it > 0 })
         .put("tcpDropped", tcpDropped.takeIf { it > 0 })
         .put("udpDropped", udpDropped.takeIf { it > 0 })
+        .put("dnsRecovered", dnsRecovered.takeIf { it > 0 })
         .put("advertisingDbm", advertisingDbm).put("scanRssi", scanRssi).put("discoveryMs", discoveryMs)
 
     companion object {
@@ -140,7 +150,8 @@ internal data class CodedStats(
                 udpDropped = optLong("udpDropped").coerceAtLeast(0),
                 advertisingDbm = (opt("advertisingDbm") as? Int)?.takeIf { it in -127..20 },
                 scanRssi = (opt("scanRssi") as? Int)?.takeIf { it in -127..-1 },
-                discoveryMs = (opt("discoveryMs") as? Number)?.toLong()?.takeIf { it >= 0 }
+                discoveryMs = (opt("discoveryMs") as? Number)?.toLong()?.takeIf { it >= 0 },
+                dnsRecovered = measurement("dnsRecovered") ?: 0L
             )
         }
     }
@@ -276,7 +287,10 @@ internal data class Snapshot(
         }
         dns?.let {
             put("dns", JSONObject().put("pending", it.pending).put("slow", it.slow)
-                .put("errors", it.errors).put("lastMs", it.lastMs).put("lastError", it.lastError))
+                .put("errors", it.errors).put("lastMs", it.lastMs).put("lastError", it.lastError)
+                .put("p50Ms", it.p50Ms).put("p95Ms", it.p95Ms).put("maxMs", it.maxMs)
+                .put("queueMs", it.queueMs).put("replyMs", it.replyMs)
+                .put("tunDrops", it.tunDrops.takeIf { count -> count > 0 }))
         }
         if (replyTimeouts != 0) put("replyTimeouts", replyTimeouts)
         put("error", error?.json())
@@ -312,7 +326,10 @@ internal data class Snapshot(
                 },
                 dns = optJSONObject("dns")?.let {
                     DnsSample(it.getInt("pending"), it.getInt("slow"), it.getInt("errors"),
-                        it.millis("lastMs"), if (it.isNull("lastError")) null else it.getInt("lastError"))
+                        it.millis("lastMs"), if (it.isNull("lastError")) null else it.getInt("lastError"),
+                        p50Ms = it.measurement("p50Ms"), p95Ms = it.measurement("p95Ms"),
+                        maxMs = it.measurement("maxMs"), queueMs = it.measurement("queueMs"),
+                        replyMs = it.measurement("replyMs"), tunDrops = it.measurement("tunDrops") ?: 0L)
                 },
                 replyTimeouts = optInt("replyTimeouts"),
                 error = optJSONObject("error")?.let(ErrorInfo::read),

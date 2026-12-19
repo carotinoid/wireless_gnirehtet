@@ -480,12 +480,20 @@ class TransferSessionTest {
                             assertArrayEquals(upAck + udp, forwarded)
                             assertEquals(1L, guest.sample().ackDelay?.count)
 
-                            // A local reply can also hit a full TUN queue.
+                            // Retry the same cached response without another wire query.
                             tun.dropNext = 1
+                            tun.send(q3)
+                            val retried = requireNotNull(tun.incoming.next())
+                            assertArrayEquals(cached.copyOfRange(20, cached.size), retried.copyOfRange(20, retried.size))
+                            assertEquals(0L, guest.sample().dropped)
+                            assertNull(quality.poll())
+                            // Persistent backpressure still counts as one final drop.
+                            tun.dropNext = 4
                             tun.send(q3)
                             assertEquals(true, quality.next())
                             assertEquals(1L, guest.sample().dropped)
-                            assertEquals(2L, cache.hits)
+                            assertEquals(3L, cache.hits)
+                            assertEquals((received.size + forwarded.size).toLong(), guest.sample().sent)
                             assertNull(tun.incoming.poll())
                             host.requestStop()
                             host.close()

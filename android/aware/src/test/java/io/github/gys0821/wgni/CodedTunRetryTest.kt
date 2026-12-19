@@ -48,6 +48,79 @@ class CodedTunRetryTest {
         }
     }
 
+    @Test fun dnsSharesTcpBudgetButHasIndependentRecoveryCounts() {
+        val policy = policy()
+        val reply = codedDnsPacket(true)
+        TunnelSession { _, _ -> fail() }.use { session ->
+            val attempt = session.attempt()
+            attempt.attach({ tun }) { _, _ -> }
+            tun.dropNext = 2
+            assertTrue(policy.retry(attempt, reply, reply.size, dns = true))
+            assertEquals(listOf(1L, 4L, 12L), waits)
+            assertArrayEquals(reply, tun.incoming.poll())
+            assertEquals(1L, policy.dnsRecovered)
+            assertEquals(0L, policy.recovered)
+            tun.dropNext = 3
+            assertFalse(policy.retry(attempt, reply, reply.size, dns = true))
+            assertEquals(0L, policy.exhausted)
+            assertFalse(policy.retry(attempt, packet, packet.size))
+            assertEquals(1L, policy.exhausted)
+            assertEquals(24L, now)
+            assertTrue(tun.incoming.isEmpty())
+        }
+    }
+
+    @Test fun dnsRequiresOptInAndACompleteUnfragmentedUdpReply() {
+        val policy = policy()
+        val reply = codedDnsPacket(true)
+        TunnelSession { _, _ -> fail() }.use { session ->
+            val attempt = session.attempt()
+            attempt.attach({ tun }) { _, _ -> }
+            assertFalse(policy.retry(attempt, reply, reply.size))
+            assertFalse(policy.retry(attempt, packet, packet.size, dns = true))
+            for (index in listOf(0, 3, 6, 7, 9, 20, 21, 24, 25, 30)) {
+                val mask = if (index == 30) 128 else 1
+                val bad = reply.clone().apply { this[index] = (this[index].toInt() xor mask).toByte() }
+                assertFalse(policy.retry(attempt, bad, bad.size, dns = true))
+            }
+            assertTrue(waits.isEmpty())
+            assertTrue(tun.incoming.isEmpty())
+        }
+    }
+
+    @Test fun cacheAndPeerReadersReserveBeforeSleepingWithoutHoldingEachOtherUp() {
+        val waiting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val reply = codedDnsPacket(true)
+        val policy = policy {
+            if (now == 13L) {
+                waiting.countDown()
+                check(resume.await(3, SECONDS))
+            }
+        }
+        TunnelSession { _, _ -> fail() }.use { session ->
+            val attempt = session.attempt()
+            attempt.attach({ tun }) { _, _ -> }
+            tun.dropNext = 3
+            assertFalse(policy.retry(attempt, packet, packet.size)) // 12 ms left.
+            tun.dropNext = 2
+            val task = FutureTask { policy.retry(attempt, reply, reply.size, dns = true) }
+            thread { task.run() }
+            try {
+                assertTrue(waiting.await(3, SECONDS))
+                // The other reader reserved one ms, so only two slots fit.
+                assertFalse(policy.retry(attempt, reply, reply.size, dns = true))
+                assertEquals(listOf(1L, 4L, 12L, 13L, 14L, 17L), waits)
+            } finally {
+                resume.countDown()
+            }
+            assertTrue(task.get(3, SECONDS))
+            assertEquals(1L, policy.dnsRecovered)
+            assertArrayEquals(reply, tun.incoming.poll())
+            assertTrue(tun.incoming.isEmpty())
+        }
+    }
+
     @Test fun skippedSlotsAndOversleepDoNotTriggerARetryBurst() {
         val policy = policy { now += 25 }
         TunnelSession { _, _ -> fail() }.use { session ->

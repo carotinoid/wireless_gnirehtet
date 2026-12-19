@@ -73,4 +73,21 @@ class CodedDnsQueriesTest {
         queries.clear()
         assertFalse(consume(codedDnsPacket(true, 128)))
     }
+
+    @Test fun priorityWindowCovers512DnsBytesAndLargerRepliesConsumeTheMatch() {
+        val query = codedDnsPacket(false, size = 540)
+        assertTrue(CodedDnsQueries.isQuery(query, 540))
+        assertFalse(CodedDnsQueries.isQuery(query, 539))
+        assertFalse(CodedDnsQueries.isQuery(codedDnsPacket(false, size = 541), 541))
+        assertFalse(CodedDnsQueries.isQuery(codedDnsPacket(true, size = 540), 540))
+        for (byte in listOf(0, 6, 9, 22, 23, 25, 30)) {
+            val bad = query.clone().apply { this[byte] = (this[byte].toInt() xor 128).toByte() }
+            assertFalse(CodedDnsQueries.isQuery(bad, bad.size))
+        }
+        observe(query)
+        assertTrue(consume(codedDnsPacket(true, size = 540)))
+        observe(query)
+        assertFalse(consume(codedDnsPacket(true, size = 541)))
+        assertFalse(consume(codedDnsPacket(true)))
+    }
 }

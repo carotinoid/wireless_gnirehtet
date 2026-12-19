@@ -24,7 +24,7 @@
     <string name="active">Connected</string>
     <string name="active_hint">Check internet access on B.</string>
     <string name="dns_config_error">Cannot use the saved DNS settings. Check the settings on B and save them again.</string>
-    <string name="dns_delay">Connected · DNS response delayed\nCheck internet access on A and DNS settings on B.</string>
+    <string name="dns_delay">Connected · DNS response delayed\nCheck the wireless link, internet access on A and DNS settings on B.</string>
     <string name="relay_error">Start the relay in Termux on A and try again.</string>
     <string name="timeout">Connection timed out. Move the devices closer and try again with a new code.</string>
     <string name="aware_session">Android ended the Wi-Fi Aware session. Check Wi-Fi on both devices.</string>

@@ -1256,7 +1256,7 @@ class LinkService : VpnService() {
 
         private fun open(network: Network?): Transfer {
             val servers = dnsServers
-            monitor = DnsMonitor(servers, main) { delayed ->
+            monitor = DnsMonitor(servers, main, coded = method == Transport.CODED) { delayed ->
                 if (live()) reportDns(delayed)
             }
             return Transfer(
@@ -1477,7 +1477,7 @@ class LinkService : VpnService() {
         val servers = dnsServers
         var acceptedWindow: Long? = null
         var acceptedStandby: StandbySession? = null
-        dnsMonitor = if (host) null else DnsMonitor(servers, main) { delayed ->
+        dnsMonitor = if (host) null else DnsMonitor(servers, main, coded = transport == Transport.CODED) { delayed ->
             if (current(attempt) && active) reportDns(delayed)
         }
         return Transfer(
