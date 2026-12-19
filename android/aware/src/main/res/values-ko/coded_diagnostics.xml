@@ -29,4 +29,8 @@
     <string name="diag_coded_ack_delay">이 기기의 ACK 송신 지연(최근 %1$d개) · P95 %2$dms · P99 %3$dms</string>
     <string name="diag_coded_high">요청한 연결 우선순위 · 높음</string>
     <string name="diag_coded_balanced">요청한 연결 우선순위 · 균형</string>
+    <string name="diag_coded_tun">VPN 대기열 · TCP 복구 %1$d개, TCP 드롭 %2$d개, UDP 드롭 %3$d개</string>
+    <string name="diag_coded_ad_power">LE 광고 송신 출력 · %1$d dBm</string>
+    <string name="diag_coded_discovery">첫 광고 감지까지 · %1$d ms</string>
+    <string name="diag_coded_scan_signal">발견 시 신호 세기 · %1$d dBm</string>
 </resources>

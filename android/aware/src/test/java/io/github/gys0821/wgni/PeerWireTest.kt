@@ -485,6 +485,46 @@ class PeerWireTest {
         wire.writerLock().withLock { assertEquals(count, wire.pings) }
     }
 
+    @Test fun onlyCodedHostCanOfferRecoveryAfterTwoWrittenPingsAndFiftySecondsOfSilence() {
+        for (host in listOf(true, false)) {
+            val data = packet()
+            val peer = Peer(data)
+            PeerWire(PeerStream(peer), { fail() }, { fail() }, { peer.timer.now }, peer.timer,
+                host = host, coded = true).use { wire ->
+                wire.start()
+                peer.timer.advance(20_000)
+                peer.expectCompletedPing(wire, 1)
+                peer.timer.advance(15_000)
+                peer.expectCompletedPing(wire, 2)
+                peer.timer.advance(14_999)
+                assertFalse(wire.needsCodedStandby())
+                peer.timer.advance(1)
+                peer.expectCompletedPing(wire, 3)
+                assertEquals(host, wire.needsCodedStandby())
+                assertEquals(data.size, wire.read(ByteArray(40)))
+                assertFalse(wire.needsCodedStandby())
+                // Total pings from the previous quiet period don't count.
+                peer.timer.advance(50_000)
+                peer.expectCompletedPing(wire, 4)
+                assertFalse(wire.needsCodedStandby())
+                peer.timer.advance(15_000)
+                peer.expectCompletedPing(wire, 5)
+                assertEquals(host, wire.needsCodedStandby())
+                wire.requestStop()
+                assertFalse(wire.needsCodedStandby())
+            }
+        }
+    }
+
+    @Test fun coalescedPingsBehindABlockedWriterCannotOpenAnEarlyListener() {
+        val peer = Peer()
+        PeerWire(PeerStream(peer), { fail() }, { fail() }, { peer.timer.now }, peer.timer,
+            host = true, coded = true).use { wire ->
+            peer.delayFirstPing(wire)
+            assertFalse(wire.needsCodedStandby())
+        }
+    }
+
     private fun Peer.delayFirstPing(wire: PeerWire, coded: Boolean = true, firstWakeMs: Long = 20_000L) {
         wire.start()
         wire.writerLock().withLock {

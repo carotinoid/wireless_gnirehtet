@@ -27,6 +27,46 @@ class CodedPolicyTest {
         for (code in listOf(0, 1, 4, 99)) assertFalse(CodedPolicy.transientScan(code))
     }
 
+    @Test fun retryPreferenceOnceFromFirstTransientUpdateDuringHealthyTraffic() {
+        for (status in listOf(BluetoothGatt.GATT_CONNECTION_CONGESTED, BluetoothGatt.GATT_FAILURE)) {
+            val policy = CodedPolicy()
+            policy.watchPreference()
+            policy.preferenceUpdate(100, status)
+            policy.preferenceUpdate(4_000, status)
+            assertFalse(policy.retryPreference(5_099, TrafficSample()))
+            assertFalse(policy.retryPreference(5_100, TrafficSample(writeMs = 5_000)))
+            assertFalse(policy.retryPreference(5_100, TrafficSample(peerAgeMs = 20_000)))
+            assertTrue(policy.retryPreference(5_100, TrafficSample(writeMs = 4_999, peerAgeMs = 19_999)))
+            assertFalse(policy.pollSignal(5_101, TrafficSample()))
+            policy.preferenceUpdate(6_000, status)
+            assertFalse(policy.retryPreference(11_000, TrafficSample()))
+        }
+    }
+
+    @Test fun preferenceExpiresAfterThirtySecondsOrAnyDefinitiveUpdate() {
+        val policy = CodedPolicy()
+        fun failure(now: Long) = policy.preferenceUpdate(now, BluetoothGatt.GATT_FAILURE)
+        failure(0)
+        assertFalse(policy.retryPreference(5_000, TrafficSample()))
+        for (status in listOf(BluetoothGatt.GATT_SUCCESS, BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED,
+                BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION)) {
+            policy.watchPreference()
+            failure(0)
+            policy.preferenceUpdate(1_000, status)
+            failure(2_000)
+            assertFalse(policy.retryPreference(7_000, TrafficSample()))
+        }
+        policy.watchPreference()
+        failure(0)
+        failure(29_999)
+        assertFalse(policy.retryPreference(30_000, TrafficSample()))
+        failure(31_000)
+        assertFalse(policy.retryPreference(36_000, TrafficSample()))
+        policy.watchPreference()
+        failure(0)
+        assertTrue(policy.retryPreference(29_999, TrafficSample()))
+    }
+
     @Test fun signalPollingYieldsToStallsAndIgnoresCallbackBursts() {
         val policy = CodedPolicy()
         assertTrue(policy.pollSignal(0, TrafficSample()))

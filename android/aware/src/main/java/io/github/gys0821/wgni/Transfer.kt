@@ -136,7 +136,12 @@ internal class Transfer(
     @Volatile var companionCode: String? = null
         private set
     @Volatile private var codedSender: CodedSender? = null
-    val codedStats get() = coded?.stats?.copy(split = codedSender?.splitPackets ?: 0L, tcpLimit = codedSender?.tcpLimit)
+    private var codedTx: Int? = null
+    private var tunRetry: CodedTunRetry? = null
+    @Volatile private var udpDropped = 0L
+    val codedStats get() = coded?.stats?.copy(
+        split = codedSender?.splitPackets ?: 0L, tcpLimit = codedSender?.tcpLimit,
+        tcpRecovered = tunRetry?.recovered ?: 0L, tcpDropped = tunRetry?.exhausted ?: 0L, udpDropped = udpDropped)
     internal fun pendingCodedPackets() = codedSender?.pending() ?: 0
 
     fun activateCoded(event: (LogEvent) -> Unit) {
@@ -161,7 +166,8 @@ internal class Transfer(
     private fun nowMs() = System.nanoTime() / 1_000_000L
 
     // Both the peer reader and the local DNS cache can fill the TUN queue.
-    @Synchronized private fun recordDrop() {
+    @Synchronized private fun recordDrop(packet: ByteArray) {
+        if (tunRetry != null && packet[9].toInt() == 17) udpDropped++
         dropped++
         val now = nowMs()
         if (now >= nextDropNotice) {
@@ -182,6 +188,8 @@ internal class Transfer(
     }
 
     fun lastResponseMs(): Long? = wire?.lastResponseMs()
+
+    fun needsCodedStandby() = !ended && wire?.needsCodedStandby() == true
 
     fun boost(): Boolean = !ended && wire?.boost() == true
 
@@ -291,7 +299,7 @@ internal class Transfer(
             }, { fail(Fault.PEER_WRITE, it) })
             Transport.CODED -> codedSender = CodedSender(host, { buf, size, saved ->
                 sendBatch(buf, 0, size, saved)
-            }, { fail(Fault.PEER_WRITE, it) })
+            }, { fail(Fault.PEER_WRITE, it) }, maxTx = codedTx)
             else -> Unit
         }
         wire = peer
@@ -411,6 +419,9 @@ internal class Transfer(
         check(radio == null || transport == Transport.CODED)
         bluetoothTransport = transport
         coded = radio
+        // Snapshot the socket size on the radio owner's thread.
+        if (host) codedTx = radio?.stats?.tx
+        else if (transport == Transport.CODED) tunRetry = CodedTunRetry({ ended })
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
             val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed,
@@ -513,6 +524,8 @@ internal class Transfer(
             if (ended) return
             if (Frames.allowed(buf, n)) {
                 step = Fault.RELAY_WRITE
+                // A fast loopback reply can arrive before write() returns.
+                codedSender?.observeQuery(buf, n)
                 out.write(buf, 0, n)
             } else filtered++
         }
@@ -589,7 +602,7 @@ internal class Transfer(
                         when (val action = dnsCache?.onQuery(packet, size)) {
                             is DnsCache.QueryAction.Cached -> {
                                 fault = Fault.VPN_WRITE
-                                if (!ended && !attempt.write(action.packet, action.packet.size)) recordDrop()
+                                if (!ended && !attempt.write(action.packet, action.packet.size)) recordDrop(action.packet)
                             }
                             DnsCache.QueryAction.Coalesced -> Unit
                             else -> {
@@ -613,9 +626,9 @@ internal class Transfer(
         }
         activate(id, session)
         fun deliver(packet: ByteArray, size: Int) {
-            if (attempt.write(packet, size)) {
+            if (attempt.write(packet, size) || tunRetry?.retry(attempt, packet, size) == true) {
                 dnsMonitor?.observe(packet, size, reply = true)
-            } else recordDrop()
+            } else if (!ended) recordDrop(packet)
         }
         val buf = ByteArray(65535)
         while (!ended) {

@@ -3,7 +3,10 @@ package io.github.gys0821.wgni
 // gnirehtet can return 16 KiB TCP packets. On LE Coded that can hold up
 // IPv4 delivery and peer controls for seconds. Split only the relay's plain
 // data packets, before framing and encryption on the A-to-B path.
-internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_000_000L }) {
+internal class CodedTcp(
+    maxTx: Int? = null,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
     companion object {
         const val MTU = 1500
         private const val MEDIUM = 1024
@@ -13,7 +16,11 @@ internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_
         private const val TCP = 6
         private const val ACK = 0x10
         private const val PUSH_ACK = 0x18
+        private const val MAX_TRIM = 32
     }
+
+    // The LE CoC peer's maximum SDU size, independent of ATT and the link-layer PDU.
+    private val transmitSize = maxTx?.takeIf { it in 23..0xffff }
 
     // One instance per provider sender. This limit includes the IP and TCP headers
     // and has no effect on the VPN MTU, the CoC or other connections.
@@ -52,6 +59,23 @@ internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_
         quickWrites = 0
     }
 
+    // Android can divide a single encrypted write into multiple CoC SDUs.
+    // Trim a small overflow only when the tail still fits in the same number
+    // of TCP packets and the whole remaining packet needs fewer socket writes.
+    private fun payloadLimit(remaining: Int, cap: Int): Int {
+        val normal = cap - HEADERS
+        val tx = transmitSize ?: return normal
+        val trim = (cap + BluetoothProtocol.RECORD_OVERHEAD) % tx
+        if (remaining <= normal || trim !in 1..MAX_TRIM || cap - trim < MIN_SEGMENT) return normal
+        val aligned = normal - trim
+        val full = (remaining - 1) / normal // All records except the last.
+        if (remaining > (full + 1) * aligned) return normal
+
+        fun writes(payload: Int) = (payload + HEADERS + BluetoothProtocol.RECORD_OVERHEAD + tx - 1) / tx
+        fun total(payload: Int) = full * writes(payload) + writes(remaining - full * payload)
+        return if (total(aligned) < total(normal)) aligned else normal
+    }
+
     /**
      * Returns the number of packets sent. [send] consumes the first n bytes
      * synchronously and must not modify or retain the buffer. One scratch
@@ -75,10 +99,16 @@ internal class CodedTcp(private val clock: () -> Long = { System.nanoTime() / 1_
         val sequence = (packet.word(24) shl 16) or packet.word(26)
         var count = 0
         var start = HEADERS
+        var cap = limit
+        var payload = payloadLimit(size - start, cap)
         while (start < size) {
             // Exclude intervening ACK writes from the segment's adaptive timing.
             if (count > 0) betweenSegments()
-            val end = minOf(size, start + limit - HEADERS)
+            if (cap != limit) {
+                cap = limit
+                payload = payloadLimit(size - start, cap)
+            }
+            val end = minOf(size, start + payload)
             val length = HEADERS + (end - start)
             packet.copyInto(segment, HEADERS, start, end)
 

@@ -95,6 +95,81 @@ class CodedSenderTest {
         assertEquals(AckDelay(5, 4, 80, 80, 80), ackDelay())
     }
 
+    @Test fun pureAckBeatsOlderRepliesAndTheOriginalDownloadKeepsItsTurn() {
+        val large = relayTcpPacket(16_384)
+        val parts = mutableListOf<ByteArray>()
+        CodedTcp().forward(large, large.size) { buf, n -> parts.add(buf.copyOf(n)) }
+        blocked(true, large, parts.first()) {
+            val query = codedDnsPacket(false)
+            observeQuery(query, query.size)
+            val dns = codedDnsPacket(true)
+            val synAck = packet(40, 444, 0x12)
+            val other = packet(40, 445)
+            val same = packet(40, 443)
+            for (p in listOf(dns, synAck, other, same)) enqueue(p, p.size)
+            now.set(12)
+            resume.release()
+            expect(other)
+            expect(parts[1])
+            expect(dns)
+            expect(parts[2])
+            expect(synAck)
+            parts.drop(3).forEach { expect(it) }
+            expect(same)
+            enqueue(first, first.size)
+            expect(first)
+            assertEquals(AckDelay(2, 1, 12, 12, 12), ackDelay())
+        }
+    }
+
+    @Test fun promotedRepliesSpendTheirWholeRecordAndOnlyOrdinaryDataRestoresCredit() = blocked(true) {
+        val query = codedDnsPacket(false)
+        observeQuery(query, query.size)
+        val dns = codedDnsPacket(true, size = 238) // Uses all 256 bytes of credit.
+        val synAck = packet(40, 444, 0x12)
+        repeat(7) { enqueue(first, first.size) }
+        enqueue(dns, dns.size)
+        enqueue(synAck, synAck.size)
+        resume.release()
+        expect(dns)
+        // Each 100-byte data packet gives floor(118 / 8) = 14 bytes.
+        // Four packets provide 56, just short of the 58 needed by SYN-ACK.
+        repeat(5) { expect(first) }
+        expect(synAck)
+        repeat(2) { expect(first) }
+        assertNull(ackDelay())
+    }
+
+    @Test fun unmatchedLargeAndRepeatedResponsesAreOrdinaryData() = blocked(true) {
+        val query = codedDnsPacket(false)
+        observeQuery(query, query.size)
+        val packets = listOf(first, codedDnsPacket(true, id = 5), first, codedDnsPacket(true, size = 239),
+            first, codedDnsPacket(true), packet(41, 444, 0x12), packet(40, 445, 0x02))
+        packets.forEach { enqueue(it, it.size) }
+        resume.release()
+        packets.forEach { expect(it) }
+    }
+
+    @Test fun earlierUdpOfSameFlowAndMalformedFramesBlockReplies() = blocked(true) {
+        val query = codedDnsPacket(false)
+        observeQuery(query, query.size)
+        val barrier = codedDnsPacket(true, id = 6).apply { this[25] = 0 }
+        val packets = listOf(first, codedDnsPacket(true, id = 5), codedDnsPacket(true),
+            barrier, packet(40, 444, 0x12))
+        packets.forEach { enqueue(it, it.size) }
+        resume.release()
+        packets.forEach { expect(it) }
+    }
+
+    @Test fun receiverNeverPromotesReplies() = blocked(false) {
+        val query = codedDnsPacket(false)
+        observeQuery(query, query.size)
+        val packets = listOf(first, codedDnsPacket(true), packet(40, 444, 0x12))
+        packets.forEach { enqueue(it, it.size) }
+        resume.release()
+        packets.forEach { expect(it) }
+    }
+
     @Test fun fullByteQueueStillAcceptsOneAckBetweenSegments() {
         val large = relayTcpPacket(16384)
         val parts = mutableListOf<ByteArray>()

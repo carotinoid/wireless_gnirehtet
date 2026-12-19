@@ -29,4 +29,8 @@
     <string name="diag_coded_ack_delay">Local ACK send delay (last %1$d) · P95 %2$d ms · P99 %3$d ms</string>
     <string name="diag_coded_high">Requested connection priority · High</string>
     <string name="diag_coded_balanced">Requested connection priority · Balanced</string>
+    <string name="diag_coded_tun">VPN queue · TCP recovered %1$d, TCP dropped %2$d, UDP dropped %3$d</string>
+    <string name="diag_coded_ad_power">LE advertising power · %1$d dBm</string>
+    <string name="diag_coded_discovery">Time to first matching advertisement · %1$d ms</string>
+    <string name="diag_coded_scan_signal">Signal at discovery · %1$d dBm</string>
 </resources>

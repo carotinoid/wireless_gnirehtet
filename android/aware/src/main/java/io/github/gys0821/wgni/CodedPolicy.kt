@@ -43,6 +43,8 @@ internal class CodedPolicy {
     }
 
     private var retried = false
+    private var awaitingPreference = false
+    private var preferenceFailureAt: Long? = null
     private var nextSignal = 0L
     private var misses = 0
 
@@ -55,10 +57,48 @@ internal class CodedPolicy {
         return true
     }
 
+    // PHY updates can also originate at the peer. Watch only the initial
+    // request on this GATT, never move the window on repeated errors.
+    fun watchPreference() {
+        awaitingPreference = true
+        preferenceFailureAt = null
+    }
+
+    fun cancelPreference() {
+        awaitingPreference = false
+        preferenceFailureAt = null
+    }
+
+    fun preferenceUpdate(now: Long, status: Int) {
+        if (status != BluetoothGatt.GATT_CONNECTION_CONGESTED && status != BluetoothGatt.GATT_FAILURE) {
+            cancelPreference()
+        } else if (awaitingPreference) {
+            awaitingPreference = false
+            preferenceFailureAt = now
+        }
+    }
+
+    private fun stalled(traffic: TrafficSample) =
+        traffic.writeMs >= 5_000 || (traffic.peerAgeMs ?: 0L) >= 20_000
+
+    // Consume the one opportunity before calling Android, including on
+    // permission loss or rejection. Leave a gap before another RSSI read.
+    fun retryPreference(now: Long, traffic: TrafficSample): Boolean {
+        val age = now - (preferenceFailureAt ?: return false)
+        if (age >= 30_000) {
+            cancelPreference()
+            return false
+        }
+        if (age < 5_000 || stalled(traffic)) return false
+        cancelPreference()
+        nextSignal = maxOf(nextSignal, now + 4_000)
+        return true
+    }
+
     // RSSI is diagnostic only. Skip optional reads during a stall and limit
     // polls even if traffic or DNS callbacks arrive between scheduled checks.
     fun pollSignal(now: Long, traffic: TrafficSample): Boolean {
-        if (now < nextSignal || traffic.writeMs >= 5_000 || (traffic.peerAgeMs ?: 0L) >= 20_000) return false
+        if (now < nextSignal || stalled(traffic)) return false
         nextSignal = now + 4_000
         return true
     }

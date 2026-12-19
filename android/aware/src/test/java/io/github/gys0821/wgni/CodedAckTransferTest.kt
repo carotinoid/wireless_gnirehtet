@@ -49,7 +49,34 @@ class CodedAckTransferTest {
     @Test fun uploadAckOvertakesAnUnrelatedDownloadBetweenSegments() = exchange(fromRelay = true)
     @Test fun downloadAckOvertakesAnUnrelatedQueuedUpload() = exchange(fromRelay = false)
 
-    private fun exchange(fromRelay: Boolean) {
+    @Test fun matchedDnsAndSynAckPassDataOnEncryptedStream() = exchange(true) { sender, gate, relay, tun ->
+        val body = relayTcpPacket(40 + 3 * 1460)
+        val parts = mutableListOf<ByteArray>()
+        CodedTcp().forward(body, body.size) { buf, n -> parts.add(buf.copyOf(n)) }
+        gate.remaining = 1
+        relay.getOutputStream().write(body)
+        gate.expect(parts.first())
+
+        val query = codedDnsPacket(false)
+        tun.send(query)
+        val input = DataInputStream(relay.getInputStream())
+        assertArrayEquals(query, ByteArray(query.size).also(input::readFully))
+        val reply = codedDnsPacket(true)
+        val synAck = sealRelayPacket(relayTcpPacket(40, flags = 0x12).apply {
+            ByteBuffer.wrap(this).putShort(20, 444)
+        })
+        relay.getOutputStream().write(reply + synAck)
+        await { sender.pendingCodedPackets() == 2 }
+        gate.release()
+
+        for (packet in listOf(parts[0], reply, parts[1], synAck, parts[2])) {
+            assertArrayEquals(packet, tun.incoming.poll(3, SECONDS))
+        }
+        assertNull(sender.sample().ackDelay)
+    }
+
+    private fun exchange(fromRelay: Boolean, verify: (Transfer, Gate, Socket, TestTun) -> Unit =
+        { sender, gate, relay, tun -> checkOrder(sender, gate, relay, tun, fromRelay) }) {
         val local = InetAddress.getByName("127.0.0.1")
         val code = "ABCDEFGHJKLMNPQR"
         val tun = TestTun()
@@ -74,8 +101,8 @@ class CodedAckTransferTest {
                             relay.soTimeout = 3000
                             DataOutputStream(relay.getOutputStream()).writeInt(1)
                             assertTrue(active.await(3, SECONDS))
-                            if (fromRelay) checkOrder(host, a, relay, tun, true)
-                            else checkOrder(guest, b, relay, tun, false)
+                            if (fromRelay) verify(host, a, relay, tun)
+                            else verify(guest, b, relay, tun)
                             assertNull((if (fromRelay) guest else host).sample().ackDelay)
                             assertTrue(errors.toString(), errors.isEmpty())
                         }

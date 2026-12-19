@@ -55,6 +55,10 @@ internal class CodedAdvertiser(
     private var desired = AdvertisingSetParameters.INTERVAL_LOW
     private var submitted = desired
     private val timeout = Runnable { failed() }
+    // Last controller-selected advertising power, retained after CoC opens.
+    // The HCI range excludes 127 (unavailable).
+    var advertisingDbm: Int? = null
+        private set
 
     fun start(advertiser: BluetoothLeAdvertiser, data: AdvertiseData) {
         if (state != State.IDLE) return
@@ -104,6 +108,7 @@ internal class CodedAdvertiser(
         if (state != State.STARTING) return
         if (status != ADVERTISE_SUCCESS || set == null) return failed()
         current = set
+        if (txPower in -127..20) advertisingDbm = txPower
         active()
     }
 
@@ -118,6 +123,7 @@ internal class CodedAdvertiser(
     override fun onAdvertisingParametersUpdated(set: AdvertisingSet?, txPower: Int, status: Int) {
         if (set == null || set !== current || state != State.UPDATING) return
         if (status != ADVERTISE_SUCCESS) return failed()
+        if (txPower in -127..20) advertisingDbm = txPower
         disabled(set)
     }
 
@@ -159,6 +165,7 @@ internal class CodedLink(
     private var closed = false
     private val advertising = CodedAdvertiser(main, fail)
     private var scanner: BluetoothLeScanner? = null
+    private var scanStartedAt = 0L
     private val scans = Executors.newSingleThreadExecutor()
     private var gatt: BluetoothGatt? = null
     private var psm = 0
@@ -180,6 +187,7 @@ internal class CodedLink(
     // Freeze the age at snapshot time, even if disconnection or a stalled
     // transfer prevented the next poll. A stale sample is never a live RSSI.
     val stats: CodedStats get() {
+        if (host) return details.copy(advertisingDbm = advertising.advertisingDbm)
         val last = details.lastRssi ?: return details
         val age = SystemClock.elapsedRealtime() - lastRssiAt
         return details.copy(rssi = last.takeIf { age <= 15_000 }, rssiAgeMs = age)
@@ -275,13 +283,14 @@ internal class CodedLink(
         event?.invoke(LogEvent.CODED_TUNING)
     }
 
-    private fun prefer(link: BluetoothGatt) {
+    private fun prefer(link: BluetoothGatt, retry: Boolean = false) {
         try {
+            if (!retry) policy.watchPreference()
             link.setPreferredPhy(PHY_LE_CODED_MASK, PHY_LE_CODED_MASK, PHY_OPTION_S8)
             requested(CodedPolicy.CODING)
-        } catch (e: SecurityException) {
-            throw e
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            policy.cancelPreference()
+            if (e is SecurityException && !retry) throw e
             // An optional S=8 preference can be unsupported on a Coded link.
             limited()
         }
@@ -294,8 +303,13 @@ internal class CodedLink(
 
     fun tune(now: Long, traffic: TrafficSample) {
         val link = gatt ?: return
-        if (!active || !confirmed || closed) return
-        if (readingRssi || !policy.pollSignal(now, traffic)) return
+        if (!active || !confirmed || closed || readingRssi) return
+        // Reuse authenticated traffic samples. No extra timer or setup time.
+        if (policy.retryPreference(now, traffic)) {
+            if (context.hasTransportPermissions(Transport.CODED, false)) prefer(link, retry = true)
+            return
+        }
+        if (!policy.pollSignal(now, traffic)) return
         readingRssi = true
         main.postDelayed(rssiTimeout, 4_000)
         if (!runCatching { link.readRemoteRssi() }.getOrDefault(false)) {
@@ -315,6 +329,8 @@ internal class CodedLink(
             }
         } else guarded(Fault.BT_SCAN) {
             val radio = checkNotNull(adapter.bluetoothLeScanner)
+            // Include scanner registration, excluding any scan-budget wait.
+            scanStartedAt = SystemClock.elapsedRealtime()
             scanner = radio
             val filter = ScanFilter.Builder().setServiceUuid(service).build()
             // Android may wait for scanner registration. Serialize start/stop
@@ -341,8 +357,8 @@ internal class CodedLink(
             if (scanner == null) return
             psm = CodedDiscovery.channel(service, result) ?: return
             val signal = result.rssi.takeIf { it in -127..-1 }
-            details = details.copy(lastRssi = signal)
             lastRssiAt = SystemClock.elapsedRealtime()
+            details = details.copy(lastRssi = signal, scanRssi = signal, discoveryMs = lastRssiAt - scanStartedAt)
             stopScan()
             progress()
             connect(result.device)
@@ -428,6 +444,7 @@ internal class CodedLink(
     }
 
     private fun releaseGatt(link: BluetoothGatt) {
+        policy.cancelPreference()
         gatt = null
         runCatching { link.disconnect() }
         runCatching { link.close() }
@@ -469,12 +486,13 @@ internal class CodedLink(
 
         override fun onPhyUpdate(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
             if (link !== gatt) return
+            policy.preferenceUpdate(SystemClock.elapsedRealtime(), status)
             val coded = status == BluetoothGatt.GATT_SUCCESS && txPhy == PHY_LE_CODED && rxPhy == PHY_LE_CODED
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 // A rejected preference does not establish that Coded was lost.
                 details = details.copy(phyStatus = status)
                 limited()
-                if (confirmed) runCatching { link.readPhy() }
+                if (confirmed) runCatching { link.readPhy() }.onFailure { policy.cancelPreference() }
             } else if (confirmed && !coded) report(Fault.BT_PHY)
             else if (coded && phyReads == 0 && main.hasCallbacks(readPhy)) {
                 main.removeCallbacks(readPhy)
@@ -485,7 +503,12 @@ internal class CodedLink(
         override fun onPhyRead(link: BluetoothGatt, txPhy: Int, rxPhy: Int, status: Int) {
             if (link !== gatt) return
             if (status != BluetoothGatt.GATT_SUCCESS) details = details.copy(phyStatus = status)
+            val denied = status == BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED ||
+                status == BluetoothGatt.GATT_READ_NOT_PERMITTED ||
+                status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION ||
+                status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION
             if (confirmed) {
+                if (denied) policy.cancelPreference()
                 if (status == BluetoothGatt.GATT_SUCCESS && (txPhy != PHY_LE_CODED || rxPhy != PHY_LE_CODED)) {
                     report(Fault.BT_PHY)
                 }
@@ -493,10 +516,7 @@ internal class CodedLink(
             }
             if (!main.hasCallbacks(phyTimeout)) return
             if (status != BluetoothGatt.GATT_SUCCESS) {
-                if (status == BluetoothGatt.GATT_REQUEST_NOT_SUPPORTED ||
-                    status == BluetoothGatt.GATT_READ_NOT_PERMITTED ||
-                    status == BluetoothGatt.GATT_INSUFFICIENT_AUTHENTICATION ||
-                    status == BluetoothGatt.GATT_INSUFFICIENT_ENCRYPTION) return report(Fault.BT_PHY)
+                if (denied) return report(Fault.BT_PHY)
                 return retryRead()
             }
             stopPhyCheck()

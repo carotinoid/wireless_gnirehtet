@@ -599,6 +599,118 @@ class BluetoothServiceTest {
         }
     }
 
+    @Test fun silentCodedProviderOffersSameSessionAndKeepsOldRelayUntilReady() {
+        val service = controller.get()
+        val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+        val caps = ShadowNetworkCapabilities.newInstance()
+        shadowOf(caps).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        shadowOf(caps).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+        shadowOf(cm).setNetworkCapabilities(requireNotNull(cm.activeNetwork), caps)
+        shadowOf(app).grantPermissions(BLUETOOTH_ADVERTISE)
+        intent.putExtra("host", true).putExtra("transport", "AUTO")
+
+        fun listener(field: String = "standbyProvider"): CodedLink? {
+            val provider = getField<AutoProvider>(service, field)
+            val candidate = getField<Map<Transport, Any>>(provider, "candidates")[Transport.CODED] ?: return null
+            return getField<CodedLink>(candidate, "link").also {
+                // Substitute the hardware accept while keeping the real candidate and admission gate.
+                getField<BluetoothConnector>(it, "connector").close()
+            }
+        }
+        fun authenticate(link: CodedLink, key: String): PeerStream {
+            val socket = device.createInsecureL2capChannel(0x81)
+            socket.connect()
+            getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
+            val raw = shadowOf(socket)
+            await { raw.outputStreamSink.available() > 0 }
+            return BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
+                false, Transport.CODED, key, false)
+        }
+        fun PeerStream.sendControl(value: Int) {
+            output.writeByte(value)
+            output.flush()
+        }
+        fun PeerStream.readNumber(): Int {
+            val raw = shadowOf(socket as BluetoothSocket)
+            await { raw.outputStreamSink.available() > 0 }
+            return input.readInt()
+        }
+
+        ServerSocket(31416, 2, InetAddress.getByName("127.0.0.1")).use { relay ->
+            relay.soTimeout = 3000
+            start()
+            val first = authenticate(requireNotNull(listener("link")), code)
+            assertEquals(0x57473033, first.readNumber())
+            val window = first.input.readLong()
+            assertEquals(6, first.input.readUnsignedByte())
+            val token = ByteArray(StandbySession.SIZE).also(first.input::readFully)
+            first.sendControl(1)
+            relay.accept().use { old ->
+                DataOutputStream(old.getOutputStream()).writeInt(42)
+                assertEquals(42, first.readNumber())
+                first.sendControl(2)
+                await { Link.message == R.string.active }
+                val task = getField<Transfer>(service, "transfer")
+                val wire = getField<PeerWire>(task, "wire")
+                fun poll() = ReflectionHelpers.callInstanceMethod<Unit>(service, "checkQuality")
+                fun silent() {
+                    synchronized(wire) {
+                        val clock = getField<() -> Long>(wire, "clock")
+                        ReflectionHelpers.setField(wire, "lastReceived", clock() - 51_000)
+                        ReflectionHelpers.setField(wire, "unansweredPings", 2)
+                    }
+                    poll()
+                }
+                assertNull(listener())
+                silent()
+                val early = requireNotNull(listener())
+                assertEquals(false, Link.standbyFast)
+                val key = StandbySession(token).secret(Transport.CODED)
+                assertEquals(BluetoothProtocol.serviceId(Transport.CODED, key, false),
+                    getField<ParcelUuid>(early, "service").uuid)
+                // Failure to advertise concurrently must not churn listeners.
+                getField<(Fault, Exception?) -> Unit>(early, "fail")(Fault.BT_ADVERTISE, null)
+                main.idleFor(Duration.ofSeconds(5))
+                assertNull(listener())
+                assertSame(task, getField<Transfer>(service, "transfer"))
+                fun received(pongs: Int) {
+                    first.sendControl(2)
+                    await { wire.pongs == pongs }
+                    poll()
+                    assertNull(listener())
+                }
+                received(1)
+                silent()
+                val cancelled = requireNotNull(listener())
+                received(2)
+                assertTrue(getField<Boolean>(cancelled, "closed"))
+                silent()
+                val next = authenticate(requireNotNull(listener()), key)
+                assertEquals(0x57473033, next.readNumber())
+                assertEquals(window, next.input.readLong())
+                assertEquals(6, next.input.readUnsignedByte())
+                assertArrayEquals(token, ByteArray(token.size).also(next.input::readFully))
+                next.sendControl(1)
+                relay.accept().use { fresh ->
+                    DataOutputStream(fresh.getOutputStream()).writeInt(43)
+                    assertEquals(43, next.readNumber())
+                    main.idle()
+                    assertSame(task, getField<Transfer>(service, "transfer"))
+                    old.soTimeout = 150
+                    assertThrows(java.net.SocketTimeoutException::class.java) { old.getInputStream().read() }
+                    next.sendControl(2)
+                    await { getField<Transfer>(service, "transfer") !== task }
+                    old.soTimeout = 3000
+                    assertEquals(-1, old.getInputStream().read())
+                    assertEquals(Transport.CODED, Link.transport)
+                    assertEquals(R.string.active, Link.message)
+                    assertNull(listener())
+                }
+            }
+        }
+    }
+
     @Test fun autoStandbyRestartsDiscoveryWithSameCodeAfterRadioReturns() {
         val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
         val caps = ShadowNetworkCapabilities.newInstance()

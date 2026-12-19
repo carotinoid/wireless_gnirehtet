@@ -238,6 +238,12 @@ internal class LogText(private val context: Context) {
     }
 
     private fun MutableList<String>.addCoded(c: CodedStats, host: Boolean, active: Boolean) {
+        if (host) {
+            c.advertisingDbm?.let { add(text(R.string.diag_coded_ad_power, it)) }
+        } else {
+            c.discoveryMs?.let { add(text(R.string.diag_coded_discovery, it)) }
+            c.scanRssi?.let { add(text(R.string.diag_coded_scan_signal, it)) }
+        }
         c.scanError?.let { add(text(R.string.diag_coded_scan_error, it)) }
         c.gattStatus?.let { add(text(R.string.diag_coded_gatt_error, it)) }
         c.phyStatus?.let { add(text(R.string.diag_coded_phy_error, it)) }
@@ -272,8 +278,11 @@ internal class LogText(private val context: Context) {
         if (host) {
             c.tcpLimit?.let { add(text(R.string.diag_coded_tcp_limit, it)) }
             if (active || c.split > 0) add(text(R.string.diag_coded_split, c.split))
-        } else c.high?.let {
-            add(text(if (it) R.string.diag_coded_high else R.string.diag_coded_balanced))
+        } else {
+            if (c.tcpRecovered > 0 || c.tcpDropped > 0 || c.udpDropped > 0) {
+                add(text(R.string.diag_coded_tun, c.tcpRecovered, c.tcpDropped, c.udpDropped))
+            }
+            c.high?.let { add(text(if (it) R.string.diag_coded_high else R.string.diag_coded_balanced)) }
         }
     }
 

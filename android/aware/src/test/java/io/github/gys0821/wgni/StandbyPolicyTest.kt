@@ -6,6 +6,17 @@ import org.junit.Test
 class StandbyPolicyTest {
     private val policy = StandbyPolicy()
 
+    @Test fun codedStallsOnlyAccelerateListenerRetriesUnlessAHandoverIsRequested() {
+        policy.update(0, TrafficSample(writeMs = 10_000), emptyList(), coded = true)
+        assertEquals(2_000L, policy.retryMs)
+        assertFalse(policy.fastDiscovery(Transport.CODED, requested = false))
+        assertTrue(policy.fastDiscovery(Transport.CODED, requested = true))
+        assertFalse(policy.fastDiscovery(Transport.CODED, requested = false))
+        assertTrue(policy.fastDiscovery(Transport.CLASSIC, requested = false))
+        assertTrue(policy.fastDiscovery(Transport.AWARE, requested = false))
+        assertTrue(StandbyPolicy().fastDiscovery(Transport.CODED, requested = true))
+    }
+
     @Test fun codedToleratesOneLongWriteButKeepsRecoveryForAStallOrLostPeer() {
         val watch = QualityWatch(coded = true)
         fun update(now: Long, sample: TrafficSample): Boolean {

@@ -89,9 +89,17 @@ class CodedTcpTest {
     }
 
     @Test fun limitChangesWithinOneRelayPacketPreservePayloadSequenceFlagsAndChecksums() {
+        checkChangingLimits(download, 1024)
+    }
+
+    @Test fun recomputesAlignmentWhenTheAdaptiveLimitFallsOrRecoversMidPacket() {
+        checkChangingLimits(CodedTcp(maxTx = 1024) { now }, 1006)
+    }
+
+    private fun checkChangingLimits(download: CodedTcp, medium: Int) {
         val input = relayTcpPacket(32_767)
         val original = input.clone()
-        val caps = listOf(1500, 1500, 1024, 1024) + List(8) { 768 } + List(8) { 1024 }
+        val caps = listOf(1500, 1500, medium, medium) + List(8) { 768 } + List(8) { medium }
         var offset = 40
         var index = 0
         val count = download.forward(input, input.size) { segment, size ->
@@ -114,6 +122,51 @@ class CodedTcpTest {
         assertEquals(input.size, offset)
         assertEquals(1500, download.limit)
         assertArrayEquals(original, input)
+    }
+
+    private fun segments(maxTx: Int?, size: Int = 16_384, cap: Int = 1500): List<Int> {
+        val sender = CodedTcp(maxTx) { now }
+        val slow = relayTcpPacket(768)
+        repeat(when (cap) { 1500 -> 0; 1024 -> 2; else -> 4 }) {
+            sender.forward(slow, slow.size) { _, _ -> now += 1_000 }
+        }
+        val packet = relayTcpPacket(size)
+        val sizes = mutableListOf<Int>()
+        sender.forward(packet, size) { _, n ->
+            sizes.add(n)
+            now += 500 // Neither raise nor lower the adaptive limit.
+        }
+        assertEquals(cap, sender.limit)
+        return sizes
+    }
+
+    @Test fun fitsEncryptedRecordsToCocWithoutAddingHeadersOrChangingTheAdaptiveLimit() {
+        val before = segments(null, cap = 1024)
+        val after = segments(1024, cap = 1024)
+        assertEquals(List(16) { 1024 } + 640, before)
+        assertEquals(List(16) { 1006 } + 928, after)
+        assertEquals(after, segments(512, cap = 1024))
+        assertEquals(17_330, after.sumOf { it + BluetoothProtocol.RECORD_OVERHEAD })
+        fun writes(sizes: List<Int>) = sizes.sumOf { (it + BluetoothProtocol.RECORD_OVERHEAD + 1023) / 1024 }
+        assertEquals(33, writes(before))
+        assertEquals(17, writes(after))
+    }
+
+    @Test fun skipsAlignmentForInvalidSizesLargeTrimsAndTheMinimumSegment() {
+        val before = segments(null)
+        for (tx in listOf(Int.MIN_VALUE, -1, 0, 16, 512, 1485, 1518, 65535, Int.MAX_VALUE)) {
+            assertEquals("maxTx=$tx", before, segments(tx))
+        }
+        assertEquals(1468, segments(1486).first()) // Exactly 32 bytes can be trimmed.
+        assertEquals(segments(null, cap = 768), segments(768, cap = 768))
+        assertEquals(listOf(1500), segments(1500, size = 1500))
+    }
+
+    @Test fun rejectsExtraTcpRecordsAndSavingsCancelledByTheTail() {
+        // Trimming the 18-byte overflow would turn two full packets into three.
+        assertEquals(listOf(1500, 1500), segments(1500, size = 2960))
+        // 1518 + 125 becomes 1500 + 143. Both need 14 underlying writes.
+        assertEquals(listOf(1500, 107), segments(125, size = 1567))
     }
 
     @Test fun timeSpentSendingOtherAcksDoesNotReduceTheSegmentLimit() {

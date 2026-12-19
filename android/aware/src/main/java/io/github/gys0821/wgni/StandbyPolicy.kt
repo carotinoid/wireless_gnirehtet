@@ -7,6 +7,12 @@ internal class StandbyPolicy {
         private set
     val retryMs: Long get() = if (fast) 2_000L else 30_000L
 
+    // Keep prompt retries for failed listeners, but avoid extra Classic
+    // beacon airtime while a live Coded link is struggling. An explicit
+    // request (including a peer's legacy BOOST) or loss takes precedence.
+    fun fastDiscovery(transport: Transport, requested: Boolean) =
+        requested || (fast && transport != Transport.CODED)
+
     private var previous = TrafficSample()
     private var dataStalled = false
     private var lastSample: Long? = null

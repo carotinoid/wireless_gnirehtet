@@ -100,7 +100,13 @@ internal data class CodedStats(
     // Keep the last observation for outages even when rssi is no longer fresh.
     val lastRssi: Int? = null,
     val rssiAgeMs: Long? = null,
-    val tcpLimit: Int? = null
+    val tcpLimit: Int? = null,
+    val tcpRecovered: Long = 0,
+    val tcpDropped: Long = 0,
+    val udpDropped: Long = 0,
+    val advertisingDbm: Int? = null,
+    val scanRssi: Int? = null,
+    val discoveryMs: Long? = null
 ) {
     fun json(): JSONObject = JSONObject()
         .put("coding", coding).put("rssi", rssi).put("mtu", mtu)
@@ -109,6 +115,10 @@ internal data class CodedStats(
         .put("failed", failed).put("split", split).put("reason", reason?.name)
         .put("scanError", scanError).put("gattStatus", gattStatus).put("phyStatus", phyStatus)
         .put("lastRssi", lastRssi).put("rssiAgeMs", rssiAgeMs).put("tcpLimit", tcpLimit)
+        .put("tcpRecovered", tcpRecovered.takeIf { it > 0 })
+        .put("tcpDropped", tcpDropped.takeIf { it > 0 })
+        .put("udpDropped", udpDropped.takeIf { it > 0 })
+        .put("advertisingDbm", advertisingDbm).put("scanRssi", scanRssi).put("discoveryMs", discoveryMs)
 
     companion object {
         fun read(data: JSONObject): CodedStats = with(data) {
@@ -124,7 +134,13 @@ internal data class CodedStats(
                 phyStatus = errorCode("phyStatus"),
                 lastRssi = (opt("lastRssi") as? Int)?.takeIf { it in -127..-1 },
                 rssiAgeMs = (opt("rssiAgeMs") as? Number)?.toLong()?.takeIf { it >= 0 },
-                tcpLimit = (opt("tcpLimit") as? Int)?.takeIf { it in 41..65535 }
+                tcpLimit = (opt("tcpLimit") as? Int)?.takeIf { it in 41..65535 },
+                tcpRecovered = optLong("tcpRecovered").coerceAtLeast(0),
+                tcpDropped = optLong("tcpDropped").coerceAtLeast(0),
+                udpDropped = optLong("udpDropped").coerceAtLeast(0),
+                advertisingDbm = (opt("advertisingDbm") as? Int)?.takeIf { it in -127..20 },
+                scanRssi = (opt("scanRssi") as? Int)?.takeIf { it in -127..-1 },
+                discoveryMs = (opt("discoveryMs") as? Number)?.toLong()?.takeIf { it >= 0 }
             )
         }
     }

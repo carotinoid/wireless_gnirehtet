@@ -59,6 +59,8 @@ class LinkService : VpnService() {
     // The direct handover identity lives only for this authenticated receiver.
     private var direct: StandbySession? = null
     private var standbyProvider: AutoProvider? = null
+    private var earlyCoded = false
+    private var earlyCodedFailed = false
     private var standbyPolicy = StandbyPolicy()
     private var boostedUntil = 0L
     private var nextBoost = 0L
@@ -123,9 +125,13 @@ class LinkService : VpnService() {
         val events = quality.update(now, !host, traffic, dns)
         for (event in events) record(event, snapshot = snapshot().copy(traffic = traffic, dns = dns))
         if (direct == null) return
+        val wasFast = standbyPolicy.fast
         val fast = standbyPolicy.update(now, traffic, events, coded = transport == Transport.CODED)
-        if (host) updateStandby()
-        else if ((fast || requested != null) && now >= nextBoost) {
+        if (host) {
+            // A Coded warning leaves the beacon mode unchanged. Still wake
+            // a failed listener once instead of waiting out a slow retry.
+            updateStandby(refresh = !wasFast && fast && main.hasCallbacks(standbyRetry))
+        } else if (standbyPolicy.fastDiscovery(transport, requested != null) && now >= nextBoost) {
             // Advisory only. Discovery never waits for this byte or its acknowledgement.
             transfer?.boost()
             nextBoost = now + 15_000L
@@ -712,9 +718,15 @@ class LinkService : VpnService() {
     private fun updateStandby(refresh: Boolean = false) {
         val session = direct ?: return
         if (!host || !running || stopping) return
-        val fast = !active || standbyPolicy.fast || SystemClock.elapsedRealtime() < boostedUntil
+        val fast = standbyPolicy.fastDiscovery(transport, !active || SystemClock.elapsedRealtime() < boostedUntil)
+        // Only a WG03 host has this listener and its session-specific secret.
+        // Start at the normal standby interval without boosting Classic.
+        val silent = active && transport == Transport.CODED && transfer?.needsCodedStandby() == true
+        if (!silent) earlyCodedFailed = false
+        val listenEarly = silent && !earlyCodedFailed
         val changed = Link.standbyFast != fast
-        if (!changed && !refresh) return
+        if (!changed && !refresh && earlyCoded == listenEarly) return
+        earlyCoded = listenEarly
         if (changed) {
             val first = Link.standbyFast == null
             Link.standbyFast = fast
@@ -722,7 +734,7 @@ class LinkService : VpnService() {
         }
         main.removeCallbacks(standbyRetry)
         val all = availableMethods()
-        val methods = if (active) all - transport else all
+        val methods = if (active && !earlyCoded) all - transport else all
         if (methods.isEmpty() && !active) main.postDelayed(standbyRetry, 5_000)
         val provider = standbyProvider ?: standbyListeners(session, eligibleMethods()).also { standbyProvider = it }
         provider.setStandby(fast)
@@ -793,6 +805,12 @@ class LinkService : VpnService() {
                     if (fault != null) disconnected(fault, error) else directLoss(reason, null, error)
                 } else if (pending()) {
                     // A failed alternate must not take down the current relay.
+                    // Some controllers cannot advertise alongside a live CoC.
+                    // Don't repeatedly restart one until recovery or real loss.
+                    if (earlyCoded && method == Transport.CODED &&
+                        (fault == Fault.BT_ADVERTISE || fault == Fault.BT_LISTEN || fault == Fault.BT_PERMISSION)) {
+                        earlyCodedFailed = true
+                    }
                     if (provider.chosen != null) {
                         // B may have cancelled between ACK and READY. Do not
                         // leave every alternate closed for the slow interval.
@@ -1813,6 +1831,8 @@ class LinkService : VpnService() {
 
     private fun closeAttempt(keepDirect: Boolean = false, keepRoute: Boolean = false) {
         generation++
+        earlyCoded = false
+        earlyCodedFailed = false
         // A handover may already have applied the next VPN route.
         stopControlLink(clearUnderlying = false)
         main.removeCallbacks(poll)

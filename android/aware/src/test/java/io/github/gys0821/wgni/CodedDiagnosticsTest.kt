@@ -37,6 +37,40 @@ class CodedDiagnosticsTest {
         assertFalse(safe.json().toString().contains("private name"))
     }
 
+    @Test fun advertisingPowerAndDiscoveryAreSeparateFromTheConnectedSignal() {
+        val row = active.copy(coded = stats.copy(advertisingDbm = 6, scanRssi = -94, discoveryMs = 314L))
+        assertEquals(row, Snapshot.read(JSONObject(row.json().toString())))
+        val bad = stats.json().put("advertisingDbm", 127).put("scanRssi", 127).put("discoveryMs", -1)
+        assertEquals(stats, CodedStats.read(bad))
+        val format = LogText(app)
+        val ad = app.getString(R.string.diag_coded_ad_power, 6)
+        val discovery = app.getString(R.string.diag_coded_discovery, 314L)
+        val host = format.readings(row, true)
+        val guest = format.readings(row, false)
+        assertTrue(host.contains(ad) && !host.contains(discovery))
+        assertTrue(guest.contains(discovery) && !guest.contains(ad))
+        assertTrue(guest.contains(app.getString(R.string.diag_coded_scan_signal, -94)))
+        assertTrue(guest.contains(app.getString(R.string.diag_coded_rssi, -66)))
+    }
+
+    @Test fun onlyReceiverReportsTunPressureAndOldEntriesStayQuiet() {
+        val old = stats.json()
+        assertFalse(old.has("tcpRecovered") || old.has("tcpDropped") || old.has("udpDropped"))
+        assertEquals(stats, CodedStats.read(old))
+        val row = active.copy(coded = stats.copy(tcpRecovered = 4, tcpDropped = 2, udpDropped = 3))
+        assertEquals(row, Snapshot.read(JSONObject(row.json().toString())))
+        for (lang in listOf("en", "ko", "zh-CN")) {
+            val context = app.createConfigurationContext(Configuration().apply {
+                setLocale(Locale.forLanguageTag(lang))
+            })
+            val label = context.getString(R.string.diag_coded_tun, 4L, 2L, 3L)
+            val format = LogText(context)
+            assertTrue(format.readings(row, false).contains(label))
+            assertFalse(format.readings(row, true).contains(label))
+            assertFalse(format.readings(active, false).contains(context.getString(R.string.diag_coded_tun, 0L, 0L, 0L)))
+        }
+    }
+
     @Test fun setupErrorsAreLocalizedInLiveDiagnosticsAndHistoryAfterRecovery() {
         val log = ConnectionLog(app)
         val scan = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CODED,

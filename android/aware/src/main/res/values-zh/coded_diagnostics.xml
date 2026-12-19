@@ -29,4 +29,8 @@
     <string name="diag_coded_ack_delay">本机 ACK 发送延迟（最近 %1$d 个）· P95 %2$d 毫秒 · P99 %3$d 毫秒</string>
     <string name="diag_coded_high">请求的连接优先级 · 高</string>
     <string name="diag_coded_balanced">请求的连接优先级 · 均衡</string>
+    <string name="diag_coded_tun">VPN 队列 · TCP 已恢复 %1$d，TCP 已丢弃 %2$d，UDP 已丢弃 %3$d</string>
+    <string name="diag_coded_ad_power">LE 广告发射功率 · %1$d dBm</string>
+    <string name="diag_coded_discovery">首次发现匹配广播用时 · %1$d ms</string>
+    <string name="diag_coded_scan_signal">发现时的信号强度 · %1$d dBm</string>
 </resources>

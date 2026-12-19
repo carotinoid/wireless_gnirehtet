@@ -111,6 +111,7 @@ internal class PeerWire(
     private var nextCoding = lastReceived
     private var deadline = lastReceived + IDLE_MS
     @Volatile private var probes = 0
+    private var unansweredPings = 0
     @Volatile var pings = 0
         private set
     @Volatile var pongs = 0
@@ -123,6 +124,12 @@ internal class PeerWire(
     }
 
     @Synchronized fun lastResponseMs(): Long = (clock() - lastReceived).coerceAtLeast(0)
+
+    // Give a receiver that lost its CoC first a chance to find A before
+    // its own WG03 recovery deadline. A blocked writer alone is insufficient.
+    @Synchronized fun needsCodedStandby(): Boolean =
+        coded && host && started && state == State.OPEN && unansweredPings >= 2 &&
+            clock() - lastReceived >= IDLE_MS + 2 * CODED_RESPONSE_MS
 
     // The sole reader consumes every control locally. Only an explicit STOP
     // returns -1. An EOF, including mid-frame, remains a transport failure.
@@ -334,6 +341,7 @@ internal class PeerWire(
         lastReceived = clock()
         deadline = lastReceived + IDLE_MS
         probes = 0
+        unansweredPings = 0
         if (first == PING) enqueue(PONG)
         if (first == PONG) pongs++
         return true
@@ -375,6 +383,9 @@ internal class PeerWire(
     // the writer. The existing timer rechecks this deadline. A blocked writer
     // alone buys no time, and outgoing traffic never resets the peer's clock.
     @Synchronized private fun pingWritten(queuedAt: Long) {
+        // Responses can race the socket write. Ignore completions from
+        // a previous quiet period, even in the same clock tick.
+        if (queuedAt > lastReceived) unansweredPings++
         if (coded && state == State.OPEN && probes == maxMisses && queuedAt >= lastReceived) {
             val sentAt = clock()
             if (sentAt - queuedAt >= CODED_PING_DELAY_MS) {

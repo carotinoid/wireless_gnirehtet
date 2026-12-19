@@ -64,6 +64,8 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"CodedProviderPhy;",
         b"CodedTcp;",
         b"CodedSender;",
+        b"CodedDnsQueries;",
+        b"CodedTunRetry;",
         b"readRemoteRssi",
         b"WGCOD1",
         b"WGAWR1",

@@ -80,6 +80,26 @@ class CodedStandbyTest {
 
     @After fun close() = link.close()
 
+    @Test fun advertisingPowerTracksOnlyValidCallbacksForTheCurrentSet() {
+        val events = start()
+        assertNull(link.stats.advertisingDbm)
+        events.onAdvertisingSetStarted(set, -4, 0)
+        assertEquals(-4, link.stats.advertisingDbm)
+        link.setStandby(false)
+        events.onAdvertisingEnabled(set, false, 0)
+        events.onAdvertisingParametersUpdated(Shadow.newInstanceOf(AdvertisingSet::class.java), 12, 0)
+        assertEquals(-4, link.stats.advertisingDbm)
+        events.onAdvertisingParametersUpdated(set, 0, 0)
+        assertEquals(0, link.stats.advertisingDbm)
+        events.onAdvertisingEnabled(set, true, 0)
+        link.setStandby(true)
+        events.onAdvertisingEnabled(set, false, 0)
+        events.onAdvertisingParametersUpdated(set, 127, 0)
+        link.close()
+        events.onAdvertisingParametersUpdated(set, -15, 0)
+        assertEquals(0, link.stats.advertisingDbm)
+    }
+
     @Test fun intervalChangesWaitForDisableAndReuseTheCodedSet() {
         link.setStandby(false)
         val events = start()
