@@ -1,8 +1,8 @@
-# WGNI Aware 0.6.1 · How it works
+# WGNI Aware 0.6.2 · How it works
 
 [Setup](../README.md) · [DNS](#dns-server-selection-and-response-checks) · [Reconnection](#standby-and-reconnection) · [Sharing timer](#sharing-timer) · [Diagnostics](#connection-log) · [Source](#source)
 
-The Bluetooth sections describe this branch. See the [v0.6.0 release guide](https://github.com/gys0821/wireless_gnirehtet/blob/v0.6.0/docs/how-it-works.md) for the previous Classic search and batching behavior and adaptive LE coding.
+See the [v0.6.0 release guide](https://github.com/gys0821/wireless_gnirehtet/blob/v0.6.0/docs/how-it-works.md) for the previous Classic search and batching behavior and adaptive LE coding.
 
 **When B opens a web page, the Termux relay on A connects to the web server.** The selected wireless link carries packets between the devices. Android routes the outbound sockets according to the network settings for Termux. The diagram shows Wi-Fi Aware, the initial method on B. [Bluetooth setup](#bluetooth-setup) changes how A and B establish the stream before exchanging the session ID.
 
@@ -35,11 +35,11 @@ sequenceDiagram
     end
 ```
 
-The diagram assumes both devices run the **0.6.1 APK** (version code 15). WGNI [checks idle connections](#idle-link-checks) and [automatically retries](#standby-and-reconnection) after an unexpected disconnection. The [sharing timer](#sharing-timer) adds a local control connection on A. B’s [DNS settings](#dns-server-selection-and-response-checks) still apply.
+The diagram assumes both devices run the **0.6.2 APK** (version code 16). WGNI [checks idle connections](#idle-link-checks) and [automatically retries](#standby-and-reconnection) after an unexpected disconnection. The [sharing timer](#sharing-timer) adds a local control connection on A. B’s [DNS settings](#dns-server-selection-and-response-checks) still apply.
 
 Open [**Settings → Language**](../README.md#language-settings) to choose **System default**, English, Simplified Chinese or Korean. Android 13 and later sync this choice with the system’s per-app language settings. On Android 11 and 12, WGNI saves it locally. A and B can use different languages. The **Receiver DNS** section on the same screen lets you configure DNS for the next VPN connection on B.
 
-This branch uses only the **fixed code** introduced in 0.3.0. If the other device offers a choice, select **Fixed code** on it. Once both devices save a code, A can accept future sessions without generating another one. Tap **Allow connections** on A before B can join. [Fixed code setup](../README.md#fixed-code) · [Standby and reconnection](#standby-and-reconnection)
+WGNI Aware 0.6.2 uses only the **fixed code** introduced in 0.3.0. If the other device offers a choice, select **Fixed code** on it. Once both devices save a code, A can accept future sessions without generating another one. Tap **Allow connections** on A before B can join. [Fixed code setup](../README.md#fixed-code) · [Standby and reconnection](#standby-and-reconnection)
 
 ## 1. How the devices find each other
 
@@ -74,7 +74,7 @@ A displays **Connected** after sending the client ID and, with WG03, receiving B
 
 ### Receiver selection and switching
 
-Set A to **Auto · B chooses** on the new build. Manual selection on A continues to use WG01 and older Wi-Fi Aware peers can still use the original unframed session. The new receiver also understands WG02 providers and their older request and reply controls. Direct switching requires WG03 on both devices.
+Set A to **Auto · B chooses**. Manual selection on A continues to use WG01 and older Wi-Fi Aware peers can still use the original unframed session. B also understands WG02 providers and their older request and reply controls. Direct switching requires WG03 on both devices.
 
 1. A accepts initial discovery using the shared code. Each candidate gets an independent 32-byte token. The first four bytes identify support for assisted search (ASCII `WGP1`). The remaining 28 bytes are cryptographically random. Over the encrypted connection A sends the WG03 marker, the 8-byte sharing window, a method bitmask (Aware 1, Classic 2, LE Coded 4) and that candidate’s token. B acknowledges with byte 1. Only one authenticated candidate can claim the initial relay. Only that candidate’s token can be used for handovers.
 2. A opens standby listeners for the other permitted radios. Each method uses a distinct credential derived from the token with HMAC-SHA256 over `WG03/standby/<method>`, encoded as unpadded URL-safe Base64. The token stays in memory. The discovery identifiers omit the token, window and sharing code.
@@ -84,7 +84,7 @@ Set A to **Auto · B chooses** on the new build. Manual selection on A continues
 
 **Cancellation and scan limits.** B can cancel until the main thread accepts the new VPN route. The service closes the candidate, its helpers and pending retries, then keeps the existing connection or resumes recovery on its original method. Late callbacks cannot replace a newer selection. On a WG02 peer, an ACK already in flight can require reconnecting on the original method with the negotiated rollback secret.
 
-Helper attempts time out after 28 seconds or end when the selection ends. If both Bluetooth modes need discovery, the selected mode has a three-second head start. The other Bluetooth search stops when socket setup starts. On this branch, B shares its LE scan budget across Long Range discovery, fixed-code recovery, switches and Bluetooth helpers. B limits scan starts to five in 30.5 seconds and defers optional helpers sooner to reserve slots for the selected method. If Android reports that B is scanning too often during Long Range setup, B waits 30.5 seconds before scanning again.
+Helper attempts time out after 28 seconds or end when the selection ends. If both Bluetooth modes need discovery, the selected mode has a three-second head start. The other Bluetooth search stops when socket setup starts. B shares its LE scan budget across Long Range discovery, fixed-code recovery, switches and Bluetooth helpers. B limits scan starts to five in 30.5 seconds and defers optional helpers sooner to reserve slots for the selected method. If Android reports that B is scanning too often during Long Range setup, B waits 30.5 seconds before scanning again.
 
 **Standby cost.** Wi-Fi Aware uses solicited publishing. Classic keeps its RFCOMM listener open and can advertise and scan over BLE at reduced power. A starts an outgoing Classic search only when it receives a matching reverse advertisement. LE Coded requests a 1 s advertising interval during low-power standby and 100 ms during fast standby. A retries failed standby listeners after 30 s or 2 s respectively. Android may briefly suspend advertising to change its parameters.
 
@@ -92,7 +92,7 @@ Each phone checks the current transfer about every five seconds. A blocked write
 
 **Recovery.** Each device counts up to 90 seconds from local detection of an unexpected disconnection. A keeps the same credentials for available radios, including the previous method. By default B retries the previous method until the user chooses another. A manually requested target has up to 45 seconds for discovery and negotiation within the remaining recovery period. If the old link is healthy, failed discovery leaves it in use. When recovery expires, A returns to normal standby and B resumes normal retries. A deliberate stop, VPN revocation or sharing deadline can end the session earlier.
 
-**Switch automatically on disconnect.** This optional setting on B applies after an authenticated WG03 connection drops. If the original method is usable, B gives it an eight-second head start. On this branch, if a Long Range retry has already found A, B can wait up to 12 seconds from the start of negotiation for the PHY check and socket setup. A scan without a match gets no extension. B also lets an authentication handshake in progress finish within its deadline.
+**Switch automatically on disconnect.** This optional setting on B applies after an authenticated WG03 connection drops. If the original method is usable, B gives it an eight-second head start. If a Long Range retry has already found A, B can wait up to 12 seconds from the start of negotiation for the PHY check and socket setup. A scan without a match gets no extension. B also lets an authentication handshake in progress finish within its deadline.
 
 B tries other methods in order of preference — Wi-Fi Aware, Bluetooth Classic, Bluetooth LE Long Range. It allows up to 35 seconds for the first alternative when another one is usable and up to 45 seconds for the last one. Each candidate must be in A’s offer and available with B’s existing permissions. Classic can use a [saved device](#reusing-a-classic-device). B checks the same sharing window and token as for a manual switch. A manual choice or cancellation takes priority. All attempts share the original 90-second recovery period.
 
@@ -107,7 +107,7 @@ At sharing start, A requests up to five minutes of visibility if needed. **Start
 1. **B searches for A.** B checks existing Android bonds for matching cached service UUIDs. A bond alone does not qualify a device. B waits for other Bluetooth inquiries to finish before requesting its own. It prioritizes service hints, phone or computer class and signal strength. Devices initially reported as LE-only can become candidates if Android subsequently reports Classic support.
 2. **The searching phone checks services.** Service Discovery Protocol (SDP) requests are spaced at least 1.5 seconds apart, with up to four outstanding. A request times out after seven seconds. A later exact match for a device queried in the current attempt can still count. If SDP returns stale or incomplete data, a cached current service, a corroborated BLE hint or a previous service returned during a switch can justify trying the current RFCOMM UUID. The credential still has to pass authentication.
 3. **A can connect back.** When supported, A advertises a role-specific UUID using ordinary BLE 1M and scans for B’s reverse advertisement. B normally searches for 14 seconds first, with up to five extra seconds for the first inquiry or pending replies. If B is discoverable and can advertise, it opens a reverse RFCOMM listener and announces it over BLE. A can then search for B for up to 24 seconds while keeping its own listener open.
-4. **Both directions remain available on this branch.** B pauses new inquiries and SDP requests during its 24-second reverse window. A pending or late reply can still trigger a forward dial if it comes from a device B queried in this attempt and contains the exact current service UUID. B keeps its reverse listener and advertisement active while dialing, so A can still connect if B’s dial stalls or fails. B tries one outbound socket at a time, with the existing limit of three attempts. No reply restarts the reverse window. If time remains after the window, B can resume its forward search.
+4. **Both directions remain available.** B pauses new inquiries and SDP requests during its 24-second reverse window. A pending or late reply can still trigger a forward dial if it comes from a device B queried in this attempt and contains the exact current service UUID. B keeps its reverse listener and advertisement active while dialing, so A can still connect if B’s dial stalls or fails. B tries one outbound socket at a time, with the existing limit of three attempts. No reply restarts the reverse window. If time remains after the window, B can resume its forward search.
 
 The first connected socket ends the competing attempts. Both sides must still authenticate before sharing traffic. A remains the relay provider and B keeps the VPN in either direction.
 
@@ -125,9 +125,9 @@ With **Connect to saved device** enabled, B can try the selected address at the 
 
 #### Bluetooth LE Long Range
 
-**Discovery.** A advertises its service UUID and dynamic channel number (PSM) using connectable extended advertising. It requests high transmit power and LE Coded on both the primary and secondary advertising channels. On this branch, the initial advertising interval is nominally 100 ms (`INTERVAL_LOW`), compared with 250 ms in v0.6.0. The [standby intervals](#receiver-selection-and-switching) stay the same. More frequent advertisements give B more chances to discover A and can use more power while waiting. When Auto initially offers both Bluetooth methods, A opens RFCOMM immediately and runs the Classic BLE helper at low power for the first eight seconds or until the Coded listener fails. This can delay discovery by Classic peers.
+**Discovery.** A advertises its service UUID and dynamic channel number (PSM) using connectable extended advertising. It requests high transmit power and LE Coded on both the primary and secondary advertising channels. In 0.6.2, the initial advertising interval is nominally 100 ms (`INTERVAL_LOW`), compared with 250 ms in v0.6.0. The [standby intervals](#receiver-selection-and-switching) stay the same. More frequent advertisements give B more chances to discover A and can use more power while waiting. When Auto initially offers both Bluetooth methods, A opens RFCOMM immediately and runs the Classic BLE helper at low power for the first eight seconds or until the Coded listener fails. This can delay discovery by Classic peers.
 
-**Connection checks on this branch.** Each stage is subject to the remaining setup or recovery time.
+**Connection checks.** Each stage is subject to the remaining setup or recovery time.
 
 1. B checks both advertising PHYs and allows up to 15 seconds per GATT connection attempt. For a timeout or certain transient errors before PHY confirmation, including Android status 147, B retries the same device once after 800 ms without scanning again.
 2. B has ten seconds to verify the negotiated transmit and receive PHY. B retries once after 1.5 seconds for a transient read error or after three seconds for a missing response, within the same deadline. When two reads overlap, a late failure from one can still be followed by a valid response from the other. Both directions must report LE Coded.
@@ -135,7 +135,7 @@ With **Connect to saved device** enabled, B can try the selected address at the 
 
 B can restart discovery after transient failures before the socket opens. It reads the channel number from a fresh advertisement. The [scan limits](#receiver-selection-and-switching) still apply. Retries and scan delays count toward the original two-minute initial setup deadline. Authentication and the sharing window checks still apply to every connection.
 
-**Transmit coding.** The 0.6.1 base build adjusts its requests between S=2 and S=8. On this branch, both phones request **S=8** regardless of signal strength or traffic. B sets its preference during GATT setup and sends an encrypted S=8 hint when both peers support hints. Once the peer authenticates, acknowledges the sharing window and wins admission, A starts the S=8 request asynchronously before opening the relay. Activation also triggers the request if it has yet to start. A keeps its S=8 preference even when an older B sends no hint or requests S=2. These rules also apply after a switch through Auto.
+**Transmit coding.** The [0.6.1 base build](https://github.com/gys0821/wireless_gnirehtet/tree/87e113e122270b458ee792d9b67fa60cccf1f7d8) adjusts its requests between S=2 and S=8. In 0.6.2, both phones request **S=8** regardless of signal strength or traffic. B sets its preference during GATT setup and sends an encrypted S=8 hint when both peers support hints. Once the peer authenticates, acknowledges the sharing window and wins admission, A starts the S=8 request asynchronously before opening the relay. Activation also triggers the request if it has yet to start. A keeps its S=8 preference even when an older B sends no hint or requests S=2. These rules also apply after a switch through Auto.
 
 A uses a GATT server on the existing connection. If Android omits the peer notification, A tries the preference after five seconds and can reapply it when the notification arrives. A can retry a transient registration or preference failure once after five seconds. A blocked registration does not start a second worker. Failure to apply this optional preference does not relax B’s mandatory PHY check.
 
@@ -163,7 +163,7 @@ After authentication the devices continue at step 3 with the same session, relay
 
 RFCOMM and LE CoC sockets have no Android `Network`. A VPN can carry working internet traffic while [getActiveNetworkInfo](https://developer.android.com/reference/android/net/ConnectivityManager#getActiveNetworkInfo()) reports no connected underlying network. One example of a client using this check is [AndroidX Media3](https://github.com/androidx/media/blob/release/libraries/common/src/main/java/androidx/media3/common/util/NetworkTypeObserver.java). Other clients can use different criteria. WGNI samples its own VPN ownership, Android internet and validation capabilities, and legacy connectivity independently. The optional HTTPS test measures actual access to one site.
 
-Before connecting, B can select **Wi-Fi Aware control link** or **Off**. The selection applies to both Bluetooth methods, including sessions with Auto on A.
+On a fresh install of 0.6.2, the control link is off on both devices. To enable it before connecting, turn on **Allow Wi-Fi Aware control links** on A and select **Wi-Fi Aware control link** on B. The selection applies to both Bluetooth methods, including sessions with Auto on A.
 
 ##### Wi-Fi Aware control link
 
@@ -206,13 +206,13 @@ The diagram above follows a browser on B making an HTTPS connection over TCP por
 3. **A contacts the server.** The relay identifies each flow by protocol, source and destination addresses, and both ports. For a new TCP flow it opens a socket from A to the web server. It reuses that socket for subsequent data in the flow. UDP flows use UDP sockets. With HTTPS, TLS protects the data all the way from the browser to the web server.
 4. **B receives the response.** The relay builds IPv4 packets for B’s original flow. A sends them back to B, which writes them to TUN. Android delivers the response to the browser.
 
-**Bluetooth uploads and TCP acknowledgements.** When B uploads data, gnirehtet writes it to the destination socket and returns TCP acknowledgements (ACKs) to B. A can pack consecutive 40-byte ACKs already in its loopback read buffer into a single encrypted record. Classic limits a group to eight. On this branch, Long Range groups up to four from the same TCP connection and sends an ACK at the start of a fresh buffer in its own record. Neither method waits for another ACK to complete a group. WGNI preserves every ACK, including duplicates and window updates. Only unfragmented IPv4 packets with just the TCP ACK flag, no options and no payload qualify.
+**Bluetooth uploads and TCP acknowledgements.** When B uploads data, gnirehtet writes it to the destination socket and returns TCP acknowledgements (ACKs) to B. A can pack consecutive 40-byte ACKs already in its loopback read buffer into a single encrypted record. Classic limits a group to eight. Long Range groups up to four from the same TCP connection and sends an ACK at the start of a fresh buffer in its own record. Neither method waits for another ACK to complete a group. WGNI preserves every ACK, including duplicates and window updates. Only unfragmented IPv4 packets with just the TCP ACK flag, no options and no payload qualify.
 
 Each extra ACK in a group saves one two-byte length and one 16-byte authentication tag. Eight ACKs use 338 bytes instead of 464 on the encrypted stream. This saving applies to those ACKs only. The effect on overall speed depends on how often they arrive together and how busy the Bluetooth link is. B still reads packets by IPv4 length and writes each separately to the VPN. This works with earlier WGB2 receivers.
 
 **Classic uploads and downloads.** Each phone can queue up to 65,535 bytes while the previous buffer goes out over RFCOMM. At the start of a new burst, the sender can wait up to 1.5 ms to group complete IPv4 packets. It preserves their order and sends groups of up to 3,942 plaintext bytes in one encrypted record. A larger packet travels alone. Queued control signals can run between groups. On A, a pure ACK ends the wait immediately. It can share a record with data already queued in either order. The limit of eight applies to each consecutive run of pure ACKs. After a successful write, A counts 18 bytes saved for each ACK after the first in each run within the record. The counter excludes savings from combining data with ACKs.
 
-**Long Range downloads.** A checks headers and checksums before splitting large TCP packets from gnirehtet. Only ordinary ACK or PSH+ACK data without options or fragmentation qualifies. On this branch, the limit per resulting IPv4 packet starts at 1,500 bytes including headers. Repeated slow writes can lower it to 1,024 and then 768 bytes. Sustained faster writes raise it again.
+**Long Range downloads.** A checks headers and checksums before splitting large TCP packets from gnirehtet. Only ordinary ACK or PSH+ACK data without options or fragmentation qualifies. The limit per resulting IPv4 packet starts at 1,500 bytes including headers. Repeated slow writes can lower it to 1,024 and then 768 bytes. Sustained faster writes raise it again.
 
 A can trim the current limit by up to 32 bytes to fit the encrypted record, including 18 bytes of WGB2 overhead, to a multiple of the CoC transmit size. It keeps at least 768 bytes and requires fewer estimated socket writes with the same number of TCP segments across the remaining data. The displayed limit is the adaptive upper bound.
 
@@ -230,9 +230,9 @@ For example, during a download A can return an ACK for a separate upload before 
 
 ## Idle link checks
 
-WGNI enables TCP keepalive (`SO_KEEPALIVE`) on Wi-Fi Aware sockets. With 0.4.2 or later on both devices, either side queues a `PING` after **20 seconds without receiving anything**. The peer replies with a `PONG`. Ordinary packets and heartbeat signals from the peer both reset the idle timer. With 0.6.1 on both devices, Long Range allows four 15-second waits for a reply. Classic and Wi-Fi Aware allow three 10-second waits. If Android reports a lost data path first, WGNI acts immediately.
+WGNI enables TCP keepalive (`SO_KEEPALIVE`) on Wi-Fi Aware sockets. With 0.4.2 or later on both devices, either side queues a `PING` after **20 seconds without receiving anything**. The peer replies with a `PONG`. Ordinary packets and heartbeat signals from the peer both reset the idle timer. With 0.6.2 on both devices, Long Range allows four 15-second waits for a reply. Classic and Wi-Fi Aware allow three 10-second waits. If Android reports a lost data path first, WGNI acts immediately.
 
-A `HEARTBEAT` failure normally occurs about 80 seconds after the last incoming packet on Long Range and 50 seconds on Classic or Wi-Fi Aware. On this branch, if a Long Range `PING` takes at least a second to leave the local sender and finishes during the last wait, the peer can still get up to 15 seconds to reply. This allowance ends by 95 seconds after the last incoming frame under normal scheduling. A write that stays blocked gets no extension.
+A `HEARTBEAT` failure normally occurs about 80 seconds after the last incoming packet on Long Range and 50 seconds on Classic or Wi-Fi Aware. If a Long Range `PING` takes at least a second to leave the local sender and finishes during the last wait, the peer can still get up to 15 seconds to reply. This allowance ends by 95 seconds after the last incoming frame under normal scheduling. A write that stays blocked gets no extension.
 
 During an active WG03 Long Range connection, after 50 seconds without input and at least two completed unanswered PING writes, A can reopen a low-power Long Range standby listener using the same session credential. Input on the original link retires an unclaimed listener at the next check. A keeps the original relay until the admitted replacement sends READY. Controllers that cannot listen or advertise concurrently fall back to regular recovery. Heartbeat and recovery deadlines stay unchanged.
 
@@ -244,7 +244,7 @@ WGNI inserts heartbeat, switch, coding and stop signals only between IPv4 packet
 
 ## Standby and reconnection
 
-A accepts one receiver at a time. The table below assumes both devices run this 0.6.1 build.
+A accepts one receiver at a time. The table below assumes both devices run 0.6.2.
 
 | Action or event | What the app does |
 | --- | --- |
@@ -261,7 +261,7 @@ A accepts one receiver at a time. The table below assumes both devices run this 
 
 **Automatic recovery.** After a successful connection, B can retry if the link drops. With Auto on A, the 90-second recovery period described above allows switching before normal retries resume.
 
-On this branch, Long Range retries wait 1, 2, 4, 8 and then 10 seconds between attempts. Further retries stay at 10 seconds. Other methods wait 1, 2, 4, 8, 15 and then 30 seconds. Each recovery attempt allows up to two minutes for discovery and setup. Scan limits, device sleep and Android power saving can delay recovery. Restart sharing manually after process termination or a reboot.
+Long Range retries wait 1, 2, 4, 8 and then 10 seconds between attempts. Further retries stay at 10 seconds. Other methods wait 1, 2, 4, 8, 15 and then 30 seconds. Each recovery attempt allows up to two minutes for discovery and setup. Scan limits, device sleep and Android power saving can delay recovery. Restart sharing manually after process termination or a reboot.
 
 **VPN during recovery.** B keeps TUN and the DNS settings active and drops packets it cannot forward. Traffic resumes through the same TUN once a new path is ready. Apps may have to restart interrupted TCP or UDP sessions. Tap **Disconnect** to use B’s own internet connection.
 
