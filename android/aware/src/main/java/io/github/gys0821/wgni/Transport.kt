@@ -43,7 +43,7 @@ internal fun Context.hasTransportPermissions(transport: Transport, host: Boolean
 
 internal fun Context.companionEnabled() =
     packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) &&
-        getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean("bt_app_network", true)
+        getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean("bt_app_network", false)
 
 internal enum class AppNetworkMode { OFF, AWARE }
 

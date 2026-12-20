@@ -99,9 +99,9 @@ The v0.6.0 release adjusts its S=2 or S=8 request based on signal and traffic. A
 
 ### Apps on B report being offline over Bluetooth
 
-On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support an optional Wi-Fi Aware control link. WGNI requests the link only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
+On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support an optional Wi-Fi Aware control link. On a fresh install of this branch, the link is off on both A and B. In-place updates preserve saved choices, including the older setting shared by both roles. WGNI requests the link only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
 
-* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A. This is the default on supported devices for new installations.
+* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A.
 * **Off** skips the control link. An in-place update also uses **Off** if B’s previous selection is no longer available.
 
 Check **Diagnostics** on B. Compare control status, the legacy Android connection result and **Check internet**. Reopen the affected app after the control connects. Android validation, app playback and speed depend on the device and the app. See [how the control link works](docs/how-it-works.md#app-connectivity-on-b) and [device tests](docs/bluetooth-test.md#b-앱의-오프라인-표시-확인).

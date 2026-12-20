@@ -56,15 +56,24 @@ class SettingsUiTest {
         home.pause().stop().destroy()
     }
 
-    @Test fun bluetoothControlLinkDefaultsOnAndRemembersOptOut() {
+    @Test fun bluetoothControlLinksDefaultOffAndRememberIndependentChoices() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        assertFalse(app.companionEnabled())
+        assertEquals(AppNetworkMode.OFF, app.appNetworkMode())
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         fun toggle() = settings.get().findViewById<CheckBox>(R.id.bt_app_network)
         assertEquals(View.VISIBLE, settings.get().findViewById<View>(R.id.bt_app_settings).visibility)
-        assertTrue(toggle().isChecked)
+        assertFalse(toggle().isChecked)
         assertTrue(toggle().isEnabled)
         fun receiver() = settings.get().findViewById<RadioGroup>(R.id.bt_receiver_network)
-        assertEquals(R.id.bt_receiver_aware, receiver().checkedRadioButtonId)
+        assertEquals(R.id.bt_receiver_off, receiver().checkedRadioButtonId)
+        toggle().performClick()
+        assertTrue(app.companionEnabled())
+        assertEquals(AppNetworkMode.OFF, app.appNetworkMode())
+        settings.recreate()
+        assertTrue(toggle().isChecked)
+        assertEquals(R.id.bt_receiver_off, receiver().checkedRadioButtonId)
+        settings.get().findViewById<View>(R.id.bt_receiver_aware).performClick()
         toggle().performClick()
         assertFalse(options.getBoolean("bt_app_network", true))
         assertFalse(app.companionEnabled())
@@ -116,6 +125,8 @@ class SettingsUiTest {
 
     @Test fun bluetoothControlLinkLocksUntilSharingOrReceivingEnds() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        options.edit().putBoolean("bt_app_network", true).apply()
+        assertEquals(AppNetworkMode.AWARE, app.appNetworkMode())
         Link.show(R.string.fixed_waiting, true)
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         val toggle = settings.get().findViewById<CheckBox>(R.id.bt_app_network)

@@ -759,7 +759,14 @@ class TransportUiTest {
 
     @Test fun awareControlPermissionIsOptionalForAllBluetoothReceivers() {
         enableAware()
-        for (method in listOf(Transport.CLASSIC, Transport.CODED)) {
+        val methods = listOf(Transport.CLASSIC, Transport.CODED)
+        for (method in methods) {
+            assertFalse(NEARBY_WIFI_DEVICES in app.setupPermissions(method, false))
+            assertFalse(NEARBY_WIFI_DEVICES in app.setupPermissions(method, true))
+        }
+        val options = app.getSharedPreferences("choices", 0)
+        options.edit().putBoolean("bt_app_network", true).putString("bt_receiver_network", AppNetworkMode.AWARE.name).apply()
+        for (method in methods) {
             assertTrue(NEARBY_WIFI_DEVICES in app.setupPermissions(method, false))
             assertTrue(NEARBY_WIFI_DEVICES in app.setupPermissions(method, true))
         }
@@ -770,7 +777,7 @@ class TransportUiTest {
         permissionResult(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
         assertEquals("CODED", requireNotNull(shadowOf(app).nextStartedService).getStringExtra("transport"))
         assertFalse(app.companionAvailable(false))
-        app.getSharedPreferences("choices", 0).edit().putBoolean("bt_app_network", false).apply()
+        options.edit().putBoolean("bt_app_network", false).putString("bt_receiver_network", AppNetworkMode.OFF.name).apply()
         assertFalse(NEARBY_WIFI_DEVICES in app.setupPermissions(Transport.CLASSIC, false))
         assertFalse(NEARBY_WIFI_DEVICES in app.setupPermissions(Transport.CODED, true))
     }

@@ -899,6 +899,7 @@ class BluetoothServiceTest {
 
     @Test @Config(shadows = [Routes::class, AwareTest.Messages::class])
     fun providerOpensCompanionOnlyOnEncryptedRequestAndStopsItWithClassic() {
+        app.getSharedPreferences("choices", 0).edit().putBoolean("bt_app_network", true).apply()
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
         shadowOf(app).grantPermissions(NEARBY_WIFI_DEVICES)
         val manager = requireNotNull(app.getSystemService(WifiAwareManager::class.java))

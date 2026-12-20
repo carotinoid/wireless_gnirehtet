@@ -585,9 +585,23 @@ class DirectServiceTest {
         }
     }
 
-    @Test fun onlineReceiverDefersDiscoveryUntilTheDefaultNetworkDisappears() {
+    private fun enableCompanion() {
         enableAware()
         allowCompanion = true
+        app.getSharedPreferences("choices", 0).edit().putString("bt_receiver_network", AppNetworkMode.AWARE.name).apply()
+    }
+
+    @Test fun receiverDoesNotNegotiateCompanionByDefaultEvenWithAwarePermission() {
+        enableAware()
+        allowCompanion = true
+        val peer = classic()
+        assertNull(peer.companionCode)
+        assertEquals(AppNetworkMode.OFF, Link.inspect?.invoke()?.apps?.mode)
+        ping(peer)
+    }
+
+    @Test fun onlineReceiverDefersDiscoveryUntilTheDefaultNetworkDisappears() {
+        enableCompanion()
         val cm = requireNotNull(service.getSystemService(ConnectivityManager::class.java))
         assertEquals(true, AppConnectivity.legacyConnected(cm))
         val peer = classic()
@@ -603,8 +617,7 @@ class DirectServiceTest {
     }
 
     @Test fun companionAdvertisesOnlyAfterPeerCheckAndLossLeavesBluetoothWorking() {
-        enableAware()
-        allowCompanion = true
+        enableCompanion()
         shadowOf(requireNotNull(service.getSystemService(ConnectivityManager::class.java))).setActiveNetworkInfo(null)
         val peer = classic()
         val key = requireNotNull(peer.companionCode)
@@ -642,8 +655,7 @@ class DirectServiceTest {
     }
 
     @Test fun companionYieldsToHandoverAndCannotReplaceCodedRoute() {
-        enableAware()
-        allowCompanion = true
+        enableCompanion()
         shadowOf(requireNotNull(service.getSystemService(ConnectivityManager::class.java))).setActiveNetworkInfo(null)
         val peer = classic()
         main.idleFor(Duration.ofSeconds(2))
