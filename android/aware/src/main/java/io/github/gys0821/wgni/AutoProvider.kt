@@ -12,7 +12,6 @@ internal class AutoProvider(
     private val context: Context,
     private val main: Handler,
     private val code: String,
-    private val fixed: Boolean,
     private val window: Long,
     offers: Set<Transport>,
     private val listening: (Set<Transport>) -> Unit,
@@ -51,7 +50,19 @@ internal class AutoProvider(
     var offered: Set<Transport> = emptySet()
         private set
 
-    fun start(methods: Set<Transport>) = refresh(methods)
+    // During initial discovery give Coded the first eight seconds with
+    // Classic's 1M helper at low power. RFCOMM always listens immediately.
+    // This is one window per provider, even if Classic has to reopen.
+    private val boostClassic = Runnable {
+        if (!closed && winner == null) candidates[Transport.CLASSIC]?.setStandby(true)
+    }
+
+    fun start(methods: Set<Transport>) {
+        if (!direct && !closed && reported == null && Transport.CLASSIC in methods && Transport.CODED in methods) {
+            main.postDelayed(boostClassic, 8_000L)
+        }
+        refresh(methods)
+    }
 
     fun setStandby(fast: Boolean) {
         if (!direct || closed) return
@@ -95,7 +106,7 @@ internal class AutoProvider(
         private var issued: StandbySession? = null
         private var channels = emptyList<Int>()
         private var methods = emptySet<Transport>()
-        private val timeout = Runnable { stop(if (fixed) R.string.fixed_timeout else R.string.timeout) }
+        private val timeout = Runnable { stop(R.string.fixed_timeout) }
 
         // Identity, not just method, distinguishes callbacks from a prior retry.
         private fun current() = candidates[method] === this && (winner == null || winner === this)
@@ -109,7 +120,7 @@ internal class AutoProvider(
             if (!current()) return
             try {
                 if (method == Transport.AWARE) {
-                    val aware = AwareLink(context, main, true, credential, fixed,
+                    val aware = AwareLink(context, main, true, credential,
                         frequencies = {
                             channels = it
                             if (current() && chosen == method) frequencies(it)
@@ -126,12 +137,12 @@ internal class AutoProvider(
                     link = aware
                     aware.start()
                 } else {
-                    val id = BluetoothProtocol.serviceId(method, credential, fixed)
+                    val id = BluetoothProtocol.serviceId(method, credential)
                     if (method == Transport.CLASSIC) {
                         val classic = ClassicLink(context, main, true, id, ::negotiating, ::ready, ::fault)
                         link = classic
-                        classic.assist(credential, fixed)
-                        classic.setStandby(!direct || fastStandby)
+                        classic.assist(credential)
+                        classic.setStandby(if (direct) fastStandby else !main.hasCallbacks(boostClassic))
                         classic.start(null)
                     } else {
                         val coded = CodedLink(context, main, true, id, ::negotiating, ::ready, ::fault)
@@ -162,7 +173,7 @@ internal class AutoProvider(
                 // Bluetooth has no socket read timeout during the mutual proof.
                 main.postDelayed(timeout, method.handshakeTimeoutMs)
                 val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
-                newTransfer(true).bluetooth(peer, true, method, credential, fixed, radio = link as? CodedLink)
+                newTransfer(true).bluetooth(peer, true, method, credential, radio = link as? CodedLink)
             } catch (e: Exception) {
                 runCatching { socket.close() }
                 fault(if (e is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, e)
@@ -222,6 +233,7 @@ internal class AutoProvider(
 
         private fun select() {
             if (closed || chosen != null || winner !== this) return
+            main.removeCallbacks(boostClassic)
             val others = synchronized(gate) {
                 candidates.values.filter { it !== this }.also { losing ->
                     losing.forEach { candidates.remove(it.method) }
@@ -257,6 +269,11 @@ internal class AutoProvider(
 
         override fun close() {
             main.removeCallbacks(timeout)
+            // A failed or removed Coded listener no longer needs airtime.
+            if (method == Transport.CODED && !direct && main.hasCallbacks(boostClassic)) {
+                main.removeCallbacks(boostClassic)
+                boostClassic.run()
+            }
             transfer?.close()
             link?.close()
         }
@@ -268,6 +285,7 @@ internal class AutoProvider(
             closed = true
             candidates.values.toList().also { candidates.clear() }
         }
+        main.removeCallbacks(boostClassic)
         remaining.forEach { it.close() }
     }
 }

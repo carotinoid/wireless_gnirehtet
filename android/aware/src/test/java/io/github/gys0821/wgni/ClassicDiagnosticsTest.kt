@@ -37,8 +37,8 @@ class ClassicDiagnosticsTest {
         val provider = scan.copy(classicVisible = true, classic = ClassicStats(host = true, listening = true,
             estimated = true, bleAdvertising = true, bleFailed = true, reverseScans = 3))
         val history = ConnectionLog(app)
-        history.record(false, true, LogEvent.CLASSIC_SEARCH, snapshot = receiver)
-        history.record(true, true, LogEvent.CLASSIC_VISIBLE, snapshot = provider)
+        history.record(false, LogEvent.CLASSIC_SEARCH, snapshot = receiver)
+        history.record(true, LogEvent.CLASSIC_VISIBLE, snapshot = provider)
         val entries = ConnectionLog(app).entries().reversed()
         assertEquals(listOf(receiver, provider), entries.map { it.snapshot })
         for (locale in locales) {
@@ -112,7 +112,7 @@ class ClassicDiagnosticsTest {
         for (visible in listOf(false, true)) for (estimated in listOf(false, true)) {
             val stats = ClassicStats(host = true, estimated = estimated)
             val snapshot = scan.copy(classic = stats, classicVisible = visible)
-            history.record(true, false, if (visible) LogEvent.CLASSIC_VISIBLE else LogEvent.CLASSIC_HIDDEN,
+            history.record(true, if (visible) LogEvent.CLASSIC_VISIBLE else LogEvent.CLASSIC_HIDDEN,
                 snapshot = snapshot)
             val entry = history.entries().first()
             val id = when {

@@ -1,10 +1,12 @@
-# WGNI Aware 0.6.1
+# WGNI Aware 0.6.2
 
-Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
+Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Save the same 16-character fixed code on both devices once. A can then allow repeat connections and set an optional sharing timer.
 
-[**Download the signed 0.6.0 release**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+[**Download the signed 0.6.2 release**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.2) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
-**0.6.1 source build (Android version code 15).** Long Range allows more time for Bluetooth setup and idle checks. B can combine duplicate DNS queries and reuse short-lived answers on the same Long Range connection. [Build 0.6.1 locally](#build) to try these changes.
+**New in 0.6.2.** Long Range prioritizes TCP acknowledgments and DNS traffic on busy links. Bluetooth Classic can use an earlier service match while waiting for a reverse connection. [Bluetooth app connectivity](#apps-on-b-report-being-offline-over-bluetooth) defaults to **Off** on both devices for new installations.
+
+**Upgrading from 0.6.1?** WGNI now uses [fixed codes](#fixed-code) only. Save the same code on both devices if you previously used one-time codes. The experimental Shizuku test network has been removed. You can keep the existing Termux relay.
 
 B can [manage saved Classic devices](#fixed-code) and [switch automatically after a disconnect](#switch-while-connected). Open **Diagnostics** directly from the main screen.
 
@@ -19,11 +21,11 @@ flowchart LR
 
 ## Requirements
 
-Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). Regular sharing requires no root access, wireless debugging or separate Gnirehtet APK. The optional Shizuku experiment on B requires a running Shizuku service.
+Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). Sharing requires no root access, wireless debugging or separate Gnirehtet APK.
 
 | Device | What to install | What it does |
 | --- | --- | --- |
-| **A · Provider** | WGNI Aware 0.6.0 APK, [Termux](https://f-droid.org/packages/com.termux/) and the relay in `wgni-aware-0.6.0.zip` | Opens connections using the network available to the Termux relay. Requires 64-bit ARM. Check that `uname -m` in Termux prints `aarch64`. |
+| **A · Provider** | WGNI Aware 0.6.2 APK, [Termux](https://f-droid.org/packages/com.termux/) and the relay in `wgni-aware-0.6.2.zip` | Opens connections using the network available to the Termux relay. Requires 64-bit ARM. Check that `uname -m` in Termux prints `aarch64`. |
 | **B · Receiver** | The same APK as A | Sends IPv4 TCP and UDP traffic to A through a local Android VPN. |
 
 **Share codes only with trusted devices.** B can reach private and carrier-grade NAT (CGNAT) destinations on any TCP or UDP port accessible to A’s relay, including internal services exposed through A’s VPN.
@@ -34,37 +36,35 @@ Tap **Settings** at the top of the main screen. Under **Language**, choose **Sys
 
 ## Install or update
 
-The steps below use the signed 0.6.0 downloads. For a [local 0.6.1 build](#build), install the same debug APK on both devices. Use the existing relay or substitute `wgni-0.6.1` in the paths if you extract the new bundle. Android requires matching signing keys for in-place updates.
-
-Download the files from the [v0.6.0 release page](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0). GitHub’s **Code → Download ZIP** contains source files only.
+Download the files from the [v0.6.2 release page](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.2). GitHub’s **Code → Download ZIP** contains source files only.
 
 | Release file | Use |
 | --- | --- |
-| `WGNI-Aware-0.6.0-release.apk` | Install on both devices. The Android version code is **14**. |
-| `wgni-aware-0.6.0.zip` | Use on A for the ARM64 relay, the same APK, guides and licenses. |
-| `SHA256SUMS-0.6.0` | Verify both downloads with `sha256sum -c SHA256SUMS-0.6.0` in the folder containing all three files. |
+| `WGNI-Aware-0.6.2-release.apk` | Install on both devices. The Android version code is **16**. |
+| `wgni-aware-0.6.2.zip` | Use on A for the ARM64 relay, the same APK, guides and licenses. |
+| `SHA256SUMS-0.6.2` | Verify both downloads with `sha256sum -c SHA256SUMS-0.6.2` in the folder containing all three files. |
 
-**Upgrading from 0.2.0 or later?** Disconnect B and stop sharing on A. The 0.6.0 release uses the same signing certificate as the 0.5.0 release and the 0.6.0 preview with version code 14. An in-place update with a matching signature keeps saved codes, the relay PIN and DNS settings. If you installed a local build, check the signing key before updating. For 0.1.0, follow the [migration guide](docs/clean-install.md) first.
+**Upgrading from 0.2.0 or later?** Disconnect B and stop sharing on A. The signed 0.6.2 APK uses the same signing certificate as 0.6.1. An in-place update with a matching signature keeps saved codes, the relay PIN and DNS settings. If you installed a local build, check the signing key before updating. For 0.1.0, follow the [migration guide](docs/clean-install.md) first.
 
-1. Install `WGNI-Aware-0.6.0-release.apk` on **both devices**. If A already has the 0.5.0 Termux relay, you can skip to step 4. Use `wgni-0.5.0` in place of `wgni-0.6.0` in all relay commands when keeping that installation.
-2. On A, install Termux, save `wgni-aware-0.6.0.zip` in Downloads and run this command in Termux. Grant file access when prompted.
+1. Install `WGNI-Aware-0.6.2-release.apk` on **both devices**. If A already has a relay from 0.5.0, 0.6.0 or 0.6.1, skip to step 4. Use the existing folder name in all relay commands.
+2. On A, install Termux, save `wgni-aware-0.6.2.zip` in Downloads and run this command in Termux. Grant file access when prompted.
 
    ```sh
    test -d "$HOME/storage/downloads" || termux-setup-storage
    ```
 
-3. Extract the ZIP into the Termux home directory on A. Running it from shared storage can cause permission errors. If a `wgni-0.6.0` folder already exists, check its contents before extracting. The `-n` option skips existing files.
+3. Extract the ZIP into the Termux home directory on A. Running it from shared storage can cause permission errors. If a `wgni-0.6.2` folder already exists, check its contents before extracting. The `-n` option skips existing files.
 
    ```sh
    pkg install unzip
    cd "$HOME"
-   unzip -n "$HOME/storage/downloads/wgni-aware-0.6.0.zip"
+   unzip -n "$HOME/storage/downloads/wgni-aware-0.6.2.zip"
    ```
 
 4. For the regular relay, run this command and leave Termux open after `gnirehtet: OK` and **Starting relay** appear. For [timer controls](#sharing-timer), skip this command and set a [fixed code](#fixed-code) on both devices first.
 
    ```sh
-   bash "$HOME/wgni-0.6.0/relay.sh"
+   bash "$HOME/wgni-0.6.2/relay.sh"
    ```
 
 ## Connect the devices
@@ -75,7 +75,7 @@ Keep the devices nearby and turn off hotspots and Wi-Fi Direct. On A, WGNI’s d
 
 1. Select **A · Provider** and keep **Auto · B chooses**. Turn on the radios you want to offer and grant the relevant permissions. A lists the available methods while waiting. Denying temporary Bluetooth visibility excludes Classic for this session if another method is available.
 2. Select **B · Receiver** on B and choose **Wi-Fi Aware**, **Bluetooth Classic** or **Bluetooth LE Long Range**. Wi-Fi Aware is the initial receiver choice. Each role remembers its own selection.
-3. Choose the same code type under **Pairing method** on both devices and follow the [one-time](#one-time-code) or [fixed code](#fixed-code) steps. A accepts one receiver and keeps the other methods available for that receiver with separate session credentials. To restrict A to one method, choose it explicitly on both devices.
+3. Follow the [fixed code setup](#fixed-code) on both devices. A accepts one receiver and keeps the other methods available for that receiver with separate session credentials. To restrict A to one method, choose it explicitly on both devices.
 
 | Connection method | Setup |
 | --- | --- |
@@ -83,23 +83,26 @@ Keep the devices nearby and turn off hotspots and Wi-Fi Direct. On A, WGNI’s d
 | Bluetooth Classic | Allow temporary visibility on A when starting sharing. B searches for the service matching the code. If prompted, B can also allow temporary visibility so A can connect to B. Declining on B still lets B search for A. |
 | Bluetooth LE Long Range | Both devices need LE Coded PHY and extended advertising. A advertises the service for this code. B scans automatically and verifies LE Coded in both directions before opening a channel. |
 
-For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, enable Location services and grant **Precise location** on B and on A if you want A to scan for B. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. No manual Bluetooth pairing is required. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
+For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, enable Location services and grant **Precise location** on B and on A if you want A to scan for B. Wi-Fi can remain off. Tap **Allow connections** on A and **Connect** on B. No manual Bluetooth pairing is required. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
 
-**Classic visibility** lets other nearby devices discover the phone you make visible. WGNI requests up to five minutes and Android controls the duration. With a fixed code on A, choose **Start without visibility (saved B)** for a known device. This keeps the Classic listener available in both Auto and Classic modes. B may ask when you first connect over Classic or choose Classic during a switch. Existing connections continue when visibility expires. If A is hidden, B can still try a known device or let A find it. You can also tap **Make A visible again** on A.
+**Classic visibility** lets other nearby devices discover the phone you make visible. WGNI requests up to five minutes and Android controls the duration. On A, choose **Start without visibility (saved B)** for a known device. This keeps the Classic listener available in both Auto and Classic modes. B may ask when you first connect over Classic or choose Classic during a switch. Existing connections continue when visibility expires. If A is hidden, B can still try a known device or let A find it. You can also tap **Make A visible again** on A.
 
 Classic can use ordinary Bluetooth LE advertisements to help the phones find each other. Internet traffic uses Classic RFCOMM. Both phones can group [complete packets](docs/how-it-works.md#3-one-round-trip-to-a-website) before sending them to reduce overhead during uploads and downloads.
 
-**Long Range** adapts automatically whether A offers only Long Range or uses Auto. B initially requests S=2 for a strong signal and S=8 for a weak or unknown signal. During use, B adjusts its preference as signal and traffic change and can ask A to do the same. The phones stay on LE Coded. Android confirms the PHY in each direction but does not reveal which coding scheme the controller actually uses. Speed and range vary by device and environment.
+**Classic discovery.** If B gets an exact service match from an earlier lookup while waiting for A to connect back, B can try A without closing its own listener. Either direction can succeed. Both still require the same authentication.
+
+**Long Range.** Both phones request **S=8** at all distances. A advertises more often during initial discovery. B can repeat discovery after a temporary connection failure within the original two-minute setup period. For automatic recovery after a disconnect with **Bluetooth LE Long Range** selected on both phones, leave sharing enabled on A.
+
+Android can confirm LE Coded in both directions but cannot report the actual coding scheme. S=8 can reduce throughput and does not guarantee a longer working distance. [Compare range, throughput and recovery on two phones](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads).
 
 ### Apps on B report being offline over Bluetooth
 
-On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support these options. WGNI starts a control network only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
+On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support an optional Wi-Fi Aware control link. On a fresh install, the link is off on both A and B. In-place updates preserve saved choices, including the older setting shared by both roles. WGNI requests the link only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
 
-* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A. This is the default on supported devices unless previously disabled.
-* **Shizuku (experimental)** creates a temporary test network on B only. [Install and start Shizuku](https://shizuku.rikka.app/guide/setup/) with API 13 or later on B, then tap **Request Shizuku permission** in WGNI. Grant this powerful shell permission only to trusted builds. No Aware control link is requested. Restart Shizuku after reboot if using ADB.
-* **Off** skips both controls. To revoke Shizuku access, remove WGNI in Shizuku’s authorized apps.
+* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A.
+* **Off** skips the control link. An in-place update also uses **Off** if B’s previous selection is no longer available.
 
-Check **Diagnostics** on B. Compare control status, the legacy Android connection result and **Check internet**. Reopen the affected app after the control connects. Android validation, app playback and speed depend on the device and the app. See [how the controls work](docs/how-it-works.md#app-connectivity-on-b) and [device tests](docs/bluetooth-test.md#shizuku-설치와-확인).
+Check **Diagnostics** on B. Compare control status, the legacy Android connection result and **Check internet**. Reopen the affected app after the control connects. Android validation, app playback and speed depend on the device and the app. See [how the control link works](docs/how-it-works.md#app-connectivity-on-b) and [device tests](docs/bluetooth-test.md#b-앱의-오프라인-표시-확인).
 
 ### Switch while connected
 
@@ -111,40 +114,36 @@ A keeps lower-power listeners on unused methods. When the link stalls or B asks 
 
 Tap **Cancel switch** on B during discovery or authentication to keep the current connection. If the link has already dropped, B resumes recovery on the original method within its remaining time. The button disappears when Android commits the VPN route to the authenticated target. **Disconnect** still ends the entire session. Android hardware and radio coexistence limit which methods can run together.
 
-B keeps the VPN, DNS settings and sharing deadline. During discovery the current connection can still carry traffic. A successful handover opens a new relay connection, so open TCP sessions may need to reconnect. If a manual switch fails, B stays on the working method or resumes recovery on the previous one after at most 45 seconds. After 90 seconds without recovery, a one-time session ends and fixed mode resumes normal retries. Check **Log** on both devices.
-
-### One-time code
-
-1. Select **One-time code** on both devices. Tap **Start sharing** on A.
-2. Enter A’s 16-character code on B, tap **Connect** and approve the VPN request. If setup takes more than two minutes, stop on both devices and try again with a new code.
-3. When B shows **Connected**, open a fresh HTTPS page on B. WGNI filters ICMP, loopback traffic and fragmented IPv4 packets, so `ping` cannot verify the connection.
+B keeps the VPN, DNS settings and sharing deadline. During discovery the current connection can still carry traffic. A successful handover opens a new relay connection, so open TCP sessions may need to reconnect. If a manual switch fails, B stays on the working method or resumes recovery on the previous one after at most 45 seconds. After 90 seconds without recovery, B resumes normal retries. Check **Log** on both devices.
 
 ### Fixed code
 
-1. On A, select **Fixed code → Set code → Generate → Save**. Tap **Show** to read the code. You can also enter 16 letters or digits from A–Z and 0–9. The app ignores spaces and letter case.
-2. On B, select **Fixed code → Set code**. Enter the same code and tap **Save**. Android Keystore protects the key used to encrypt each role’s code with AES-GCM.
+WGNI 0.6.2 accepts fixed codes only. If an older build offers a choice, select **Fixed code** there. If both devices already have the same code saved for their roles, start at step 3.
+
+1. On A, tap **Set code → Generate → Save**. Tap **Show** to read the code. You can also enter 16 letters or digits from A–Z and 0–9. The app ignores spaces and letter case.
+2. On B, tap **Set code**. Enter the same code and tap **Save**. Android Keystore protects the key used to encrypt each role’s code with AES-GCM.
 3. To control the timer, follow [Sharing timer](#sharing-timer). For the regular relay, leave **Use --timer relay** off and tap **Allow connections** on A. By default A waits indefinitely and accepts one receiver at a time.
-4. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout.
+4. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout. WGNI filters ICMP, loopback traffic and fragmented IPv4 packets, so `ping` cannot verify the connection.
 
 To revoke a shared code, tap **Stop allowing → Change** on A and save a new code. Update only trusted receivers. **Delete** clears the code for the selected role on the current device.
 
-**Saved Classic devices.** On B, choose **Bluetooth Classic** and **Fixed code**. Once you save the code, connect over Classic to save A automatically or tap **Save** to enter an address. Tap the current device to open **Saved A devices** and select a provider. Use **Alias** or **Delete** to edit or remove the selected entry. **Connect to saved device** is on by default. If that direct attempt fails, B searches by code. Turn it off to search for a new provider. Every connection still requires authentication.
+**Saved Classic devices.** On B, choose **Bluetooth Classic**. Once you save the code, connect over Classic to save A automatically or tap **Save** to enter an address. Tap the current device to open **Saved A devices** and select a provider. Use **Alias** or **Delete** to edit or remove the selected entry. **Connect to saved device** is on by default. If that direct attempt fails, B searches by code. Turn it off to search for a new provider. Every connection still requires authentication.
 
-B encrypts up to 32 addresses and aliases and excludes them from backups. Each entry expires seven days after addition or the latest successful connection. Changing or deleting B’s fixed code clears the list. One-time connections keep device information only for the session.
+B encrypts up to 32 addresses and aliases and excludes them from backups. Each entry expires seven days after addition or the latest successful connection. Changing or deleting B’s fixed code clears the list.
 
 ### Sharing timer
 
-Use the [installed relay](#install-or-update) on **A**. Use the actual Termux folder name in the timer command, including `wgni-0.5.0` if you kept the earlier relay. Save the same [fixed code](#fixed-code) on A and B. Launching the relay with `--timer` lets you start, change or cancel a countdown during sharing. You can also start with no time limit.
+Use the [installed relay](#install-or-update) on **A**. Use the actual Termux folder name in the timer command, such as `wgni-0.6.1` if you kept the earlier relay. Save the same [fixed code](#fixed-code) on A and B. Launching the relay with `--timer` lets you start, change or cancel a countdown during sharing. You can also start with no time limit.
 
 1. Stop any previous relay in Termux on A with **Ctrl+C**. Install Python once with `pkg install python`.
 2. Run this command before each session and leave Termux open.
 
    ```sh
-   bash "$HOME/wgni-0.6.0/relay.sh" --timer
+   bash "$HOME/wgni-0.6.2/relay.sh" --timer
    ```
 
 3. The first time, choose an **8-digit Relay PIN** and enter it twice in Termux. The digits stay hidden as you type. Keep this PIN on A. B uses only the 16-character fixed code.
-4. On A, select **A · Provider → Fixed code → Use --timer relay**. Enter the PIN in **Relay PIN** once. The app saves it encrypted. Next time, leave the field blank to reuse it.
+4. On A, select **A · Provider → Use --timer relay**. Enter the PIN in **Relay PIN** once. The app saves it encrypted. Next time, leave the field blank to reuse it.
 5. For timed sharing, enable **Sharing timer** and select **15 min**, **30 min** or **60 min**, or enter 1–1440 whole minutes. Leave the timer off for unlimited sharing.
 6. Tap **Allow connections**. On Android 12 or later, grant **Alarms & reminders** access if prompted, return and retry. Check the countdown or **Timer off** on A, then tap **Connect** on B.
 
@@ -159,32 +158,36 @@ If pairing times out after five minutes or fails five times, rerun the command w
 
 Make changes before expiry and wait for the updated status on A. Standby, screen-off time and reconnection attempts all count. If notifications are enabled, the countdown also appears in the notification. If B missed the stop signal while out of range, tap **Disconnect** on B.
 
-**Change or reset the PIN.** Stop sharing. In Termux run `bash "$HOME/wgni-0.6.0/relay.sh" --set-pin` and enter the new PIN twice. Run `--timer` again and type the new PIN in the app to replace the saved one. **Forget PIN in app** clears only the app’s copy. It leaves the Termux PIN and the fixed code intact.
+**Change or reset the PIN.** Stop sharing. In Termux run `bash "$HOME/wgni-0.6.2/relay.sh" --set-pin` and enter the new PIN twice. Run `--timer` again and type the new PIN in the app to replace the saved one. **Forget PIN in app** clears only the app’s copy. It leaves the Termux PIN and the fixed code intact.
 
 ### DNS settings
 
 Before connecting on B, open **Settings → DNS settings** or tap **DNS settings** on the receiver screen. Choose **Default** (`8.8.8.8`), Google, Cloudflare, Quad9, AdGuard or **Custom** and tap **Save**. For custom DNS, enter one or two IPv4 addresses reachable from Termux on A. Private and CGNAT resolvers require 0.4.1 or later on both devices.
 
-On **LE Long Range**, 0.6.1 keeps a [DNS cache](docs/how-it-works.md#dns-server-selection-and-response-checks) in memory on B. It separates resolvers and drops the cache when the connection ends or switches.
+On **LE Long Range**, WGNI keeps a [DNS cache](docs/how-it-works.md#dns-server-selection-and-response-checks) in memory on B. It separates resolvers and drops the cache when the connection ends or switches.
 
-If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check internet access from Termux on A and B’s DNS selection. **Diagnostics** shows DNS delays and resolver errors. These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
+If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least eight seconds for a matching reply. Check internet access from Termux on A, B’s DNS selection and the wireless link. On Long Range, **Diagnostics** separates the latest DNS queue and write time on B from the remaining time to delivery. The warning clears after a valid answer and five seconds without overdue queries. [Test DNS under load](docs/bluetooth-test.md#장거리-le에서-dns-지연-확인). These checks cover plain UDP port 53 only. WGNI keeps the VPN open. Disconnect B to change the settings.
 
 ## Stop and reconnect
 
-- **End sharing.** In one-time mode, tap **Disconnect**. In fixed mode, tap **Stop allowing** on A. If you started the regular relay without `--timer`, also press **Ctrl+C** in Termux on A to stop the relay.
-- **Pause only B.** In fixed mode, tap **Disconnect** on B. A returns to standby. Tap **Connect** on B when you want to resume.
-- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption in fixed mode, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network. One-time mode in Auto can recover for up to 90 seconds with the existing session. Once that session ends, start again with a new code.
-- **Restart the regular relay.** Run `bash "$HOME/wgni-0.6.0/relay.sh"` on A.
+- **End sharing.** Tap **Stop allowing** on A. If you started the regular relay without `--timer`, also press **Ctrl+C** in Termux on A to stop the relay.
+- **Pause only B.** Tap **Disconnect** on B. A returns to standby. Tap **Connect** on B when you want to resume.
+- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network.
+- **Restart the regular relay.** Run `bash "$HOME/wgni-0.6.2/relay.sh"` on A.
 
 ## Connection log
 
 The main screen has separate **Log** and **Diagnostics** buttons next to **Settings**. Both views and text exports identify the connection method. Older entries without a recorded method appear as Wi-Fi Aware. For Classic, compare A’s visibility and listening socket with B’s Android search events, candidates, service queries and connection attempts. Both devices can also report BLE assistance and the direction of a reverse connection. A switch records the selected method, assisting radios and any user cancellation.
 
-For Long Range, compare B’s signal strength and coding requests with the traffic counters. B’s received bytes include downloads and its sent bytes include uploads. Check [both directions separately](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads). The initial bidirectional LE Coded check confirms the radio mode only.
+For Long Range, compare B’s signal strength and coding requests with the traffic counters. B’s received bytes include downloads and its sent bytes include uploads. Check [both directions separately](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads). Note the latest Android scan, GATT and PHY error numbers when available. An earlier error can remain visible after a successful retry.
+
+Both phones can prioritize Long Range TCP ACKs across connections while preserving packet order within each connection. Compare [local ACK send delays](docs/bluetooth-test.md#english-checklist) during simultaneous uploads and downloads.
 
 - **Log** lists the latest events first. Tap an event to see its details. After a disconnect, compare the first warning or failure before the retries on **both devices**. Match the local times and device roles. Session numbers are local to each device.
 - **Diagnostics** shows the current connection and the latest problem with suggested checks. If a page stalls while WGNI still shows **Connected**, compare the last peer response with the last data received. A peer can answer a heartbeat while internet traffic is stalled. Check A’s internet access and relay, then B’s DNS and VPN counters.
 - **Diagnostics → Check internet** is optional while connected. Confirm each test to send one HTTPS request to Google’s `connectivitycheck.gstatic.com` through WGNI’s default mobile network or VPN on A, or through B’s WGNI VPN. A’s result cannot confirm which route Termux uses. Google sees the public IP address and mobile data charges may apply. If only this site fails, try another HTTPS page.
+
+**Screenshots.** WGNI allows screenshots, including dialogs. Hide visible codes, PINs and device addresses before sharing a capture.
 
 Each device keeps its last 100 events in private app storage. Diagnostic snapshots can include transfer totals, error codes and screen and power states. Logs and exports omit pairing codes, PINs, Bluetooth addresses, device aliases, IP addresses, domain names, packet contents and exception messages. **Export** saves a plain text copy to a location you choose in Android. Review the file before sharing. **Clear** deletes this device’s history after confirmation. Clearing the log leaves your active session, saved Classic devices and exported files intact.
 
@@ -197,8 +200,8 @@ Open **Log** on **both devices** before retrying. Keep the pairing code and rela
 | `DISCOVERY_SEND`, `DISCOVERY_REPLY` | Discovery messages failed or a reply timed out. Check that A is still waiting for B and move the devices closer. |
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
 | Classic · 0 candidates, 0 SDP queries | Check for a direct or reverse connection first. If neither occurred, compare Android search requests, start and finish events, raw device reports and LE-only results. Follow the [two-phone checklist](docs/aware-test.md#10-test-classic-discovery-and-switching). |
-| `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. After a failed LE scan, wait 30 seconds before retrying. |
-| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same code and code type. Check that A is sharing. |
+| `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. If Android limits repeated LE scans, let B wait for the next scan slot. |
+| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same fixed code. Check that A is sharing. |
 | `BT_ADVERTISE`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. |
 | `BT_LOST` | Check Bluetooth and battery settings on both devices and move closer. |
 | `RELAY_CONNECT`, `RELAY_ID` | Verify that the Termux relay is running on A. |
@@ -225,18 +228,22 @@ rustup toolchain install 1.85.1
 export RUSTUP_TOOLCHAIN=1.85.1
 rustup target add aarch64-linux-android
 bash scripts/package.sh
-(cd dist && sha256sum -c SHA256SUMS-0.6.1)
+(cd dist && sha256sum -c SHA256SUMS-0.6.2)
 ```
 
 | Local build output | Use |
 | --- | --- |
-| `dist/WGNI-Aware-0.6.1-debug.apk` | Install on both devices for development. |
-| `dist/wgni-aware-0.6.1.zip` | Includes the ARM64 relay, debug APK, guides and licenses for A. |
-| `dist/SHA256SUMS-0.6.1` | Verify the locally built debug APK and ZIP. |
+| `dist/WGNI-Aware-0.6.2-debug.apk` | Install on both devices for development. |
+| `dist/wgni-aware-0.6.2.zip` | Includes the ARM64 relay, debug APK, guides and licenses for A. |
+| `dist/SHA256SUMS-0.6.2` | Verify the locally built debug APK and ZIP. |
 
-The package script signs the APK with a local debug key. Keep the same key for in-place updates. To build just the debug APK, run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) in GitHub Actions on a branch containing the desired version and download the `wgni-aware-apk` artifact.
+The package script signs the APK with a local debug key. Keep the same key for in-place updates.
 
-**Publishing caution.** Pushing a `v*` tag triggers the Release workflow. Both release workflows currently package the runner’s debug APK. For an in-place upgrade from the signed 0.6.0 release, verify that the standalone APK and the copy inside the ZIP use the original release signing certificate before publishing.
+**Side-by-side testing.** Run the [apk workflow](https://github.com/gys0821/wireless_gnirehtet/actions/workflows/apk.yml) and download `wgni-aware-apk`. Install the same `aware-debug.apk` from the ZIP on both phones. The app appears as **WGNI LR Test**. Each run and rerun of the apk workflow uses a separate application ID because hosted runners generate new signing keys. You can keep the installed release and its settings. Stop the other WGNI app before testing, as both use the same relay ports and Android allows only one active VPN per user. Set up permissions and codes separately in the test app.
+
+For a local test build, use `./gradlew -PwgniPreview=lrtest :aware:assembleDebug`. Reuse the same preview identifier and signing key for future updates to that local installation.
+
+**Publishing caution.** Pushing a `v*` tag triggers the Release workflow. Both release workflows currently package the runner’s debug APK. Before publishing an update, verify that the standalone APK and the copy inside the ZIP use the original release signing certificate before publishing.
 
 ### Tests
 

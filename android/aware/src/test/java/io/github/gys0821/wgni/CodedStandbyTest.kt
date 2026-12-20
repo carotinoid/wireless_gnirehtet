@@ -80,6 +80,26 @@ class CodedStandbyTest {
 
     @After fun close() = link.close()
 
+    @Test fun advertisingPowerTracksOnlyValidCallbacksForTheCurrentSet() {
+        val events = start()
+        assertNull(link.stats.advertisingDbm)
+        events.onAdvertisingSetStarted(set, -4, 0)
+        assertEquals(-4, link.stats.advertisingDbm)
+        link.setStandby(false)
+        events.onAdvertisingEnabled(set, false, 0)
+        events.onAdvertisingParametersUpdated(Shadow.newInstanceOf(AdvertisingSet::class.java), 12, 0)
+        assertEquals(-4, link.stats.advertisingDbm)
+        events.onAdvertisingParametersUpdated(set, 0, 0)
+        assertEquals(0, link.stats.advertisingDbm)
+        events.onAdvertisingEnabled(set, true, 0)
+        link.setStandby(true)
+        events.onAdvertisingEnabled(set, false, 0)
+        events.onAdvertisingParametersUpdated(set, 127, 0)
+        link.close()
+        events.onAdvertisingParametersUpdated(set, -15, 0)
+        assertEquals(0, link.stats.advertisingDbm)
+    }
+
     @Test fun intervalChangesWaitForDisableAndReuseTheCodedSet() {
         link.setStandby(false)
         val events = start()
@@ -118,14 +138,14 @@ class CodedStandbyTest {
         assertEquals(0, requests.stops)
     }
 
-    @Test fun defaultUsesMediumAndCloseIgnoresLateControllerEvents() {
+    @Test fun initialSearchAdvertisesFrequentlyAndCloseIgnoresLateControllerEvents() {
         val events = start()
-        assertEquals(INTERVAL_MEDIUM, requests.starts.single().interval)
+        assertEquals(INTERVAL_LOW, requests.starts.single().interval)
         events.onAdvertisingSetStarted(set, 0, 0)
         events.onAdvertisingEnabled(set, false, 0)
         assertEquals(listOf(true), commands.enables)
         events.onAdvertisingEnabled(set, true, 0)
-        link.setStandby(true)
+        link.setStandby(false)
         link.close()
         events.onAdvertisingEnabled(set, false, 0)
         events.onAdvertisingParametersUpdated(set, 0, 1)

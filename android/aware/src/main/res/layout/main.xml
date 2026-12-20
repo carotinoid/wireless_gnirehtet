@@ -72,29 +72,13 @@
                     android:visibility="gone" android:saveEnabled="false"/>
                 <TextView android:id="@+id/receiver_auto_help" style="@style/Body" android:layout_marginTop="6dp"
                     android:text="@string/receiver_auto_help" android:visibility="gone"/>
-                <TextView style="@style/Section" android:text="@string/code_mode"/>
-                <RadioGroup android:id="@+id/modes" android:orientation="horizontal"
-                    android:layout_width="match_parent" android:layout_height="wrap_content">
-                    <RadioButton android:id="@+id/once" style="@style/Segment" android:text="@string/once"
-                        android:checked="true" android:layout_marginEnd="5dp" android:drawableStart="@drawable/ic_clock"/>
-                    <RadioButton android:id="@+id/fixed" style="@style/Segment" android:text="@string/fixed"
-                        android:layout_marginStart="5dp" android:drawableStart="@drawable/ic_lock"/>
-                </RadioGroup>
             </LinearLayout>
-            <LinearLayout android:id="@+id/one_time" style="@style/Panel" android:visibility="gone">
-                <TextView style="@style/Label" android:id="@+id/key_label" android:text="@string/key_label"/>
-                <EditText android:id="@+id/code" style="@style/Input"
-                    android:saveEnabled="false" android:importantForAutofill="no"
-                    android:inputType="textVisiblePassword|textCapCharacters|textNoSuggestions"
-                    android:maxLength="32" android:hint="@string/enter_key" android:fontFamily="monospace"/>
-                <TextView style="@style/Heading" android:id="@+id/key" android:fontFamily="monospace"
-                    android:textColor="@color/focus" android:gravity="center" android:saveEnabled="false" android:layout_marginTop="8dp"/>
-            </LinearLayout>
-            <LinearLayout android:id="@+id/fixed_controls" style="@style/Panel" android:visibility="gone">
+            <LinearLayout android:id="@+id/fixed_controls" style="@style/Panel">
                 <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
                     android:layout_width="match_parent" android:layout_height="wrap_content">
                     <TextView style="@style/Label" android:id="@+id/saved_status"
-                        android:layout_width="0dp" android:layout_weight="1"/>
+                        android:drawableStart="@drawable/ic_lock" android:drawablePadding="8dp"
+                        android:gravity="center_vertical" android:layout_width="0dp" android:layout_weight="1"/>
                     <Button android:id="@+id/reveal" style="@style/Control" android:text="@string/reveal"
                         android:layout_width="wrap_content" android:layout_marginStart="8dp"
                         android:drawableStart="@drawable/ic_eye" android:textColor="@color/focus"/>
@@ -141,7 +125,7 @@
                 <Button android:id="@+id/dns_edit" android:text="@string/dns_settings"
                     style="@style/Control" android:layout_width="wrap_content" android:textColor="@color/focus"/>
             </LinearLayout>
-            <TextView android:id="@+id/safety" style="@style/Body" android:text="@string/safety"
+            <TextView android:id="@+id/safety" style="@style/Body" android:text="@string/fixed_notice"
                 android:textColor="@color/muted" android:drawableStart="@drawable/ic_shield"
                 android:drawablePadding="9dp" android:textSize="14sp" android:layout_marginTop="18dp"/>
         </LinearLayout>

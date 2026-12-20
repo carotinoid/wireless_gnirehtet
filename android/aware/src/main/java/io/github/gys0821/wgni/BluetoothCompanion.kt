@@ -28,7 +28,7 @@ internal class BluetoothCompanion(
     private val protect: (Socket) -> Boolean,
     private val ready: (Network) -> Unit,
     private val lost: () -> Unit
-) : ControlLink {
+) : Closeable {
     private companion object {
         const val PORT = 31419
         const val PERIOD_MS = 20_000L
@@ -44,12 +44,12 @@ internal class BluetoothCompanion(
     private val pulse = Runnable { runIo { checkPeer() } }
     private lateinit var channel: Heartbeat
 
-    override fun start() {
+    fun start() {
         if (closed || aware != null) return
         main.postDelayed(timeout, 25_000)
         try {
             require(code.length == 43)
-            val link = AwareLink(context, main, host, code, fixed = true,
+            val link = AwareLink(context, main, host, code,
                 frequencies = {}, progress = {}, waitingReply = {}, rediscover = { failed() },
                 ready = ::open, fail = { failed() }, disconnected = { failed() }, port = PORT)
             aware = link

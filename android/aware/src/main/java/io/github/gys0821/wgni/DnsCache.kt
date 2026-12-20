@@ -21,14 +21,22 @@ internal class DnsCache(
 
     private data class Waiter(val clientIp: Int, val clientPort: Int, val serverIp: Int, val txId: Int)
 
+    private data class Query(val key: DnsKey, val waiter: Waiter, val ednsLimit: Int)
+    private data class Timing(val rttMs: Long, val at: Long)
+
     private class CacheEntry(
         val payload: ByteArray, val ednsLimit: Int, val expiresAt: Long, val ttlOffsets: List<Int>
     )
 
-    private class InFlight(val createdAt: Long, val ednsLimit: Int, first: Waiter) {
-        var lastForwardedAt = createdAt
-        val waiters = linkedSetOf(first)
-        val forwarded = mutableSetOf(first)
+    private class Pending(var requestedAt: Long, var sentAt: Long? = null) {
+        fun expired(now: Long) = now - maxOf(requestedAt, sentAt ?: requestedAt) >= IN_FLIGHT_EXPIRE_MS
+    }
+
+    private class InFlight(now: Long, val ednsLimit: Int, first: Waiter) {
+        var queued: Waiter? = first
+        var sentAt: Long? = null
+        var retried = false
+        val waiters = linkedMapOf(first to Pending(now))
     }
 
     private val addresses = servers.mapNotNull { addr ->
@@ -42,6 +50,7 @@ internal class DnsCache(
     }
 
     private val inFlight = LinkedHashMap<DnsKey, InFlight>()
+    private val timings = mutableMapOf<Int, Timing>() // At most one per configured resolver.
     private var nextIpId = 1
     private var closed = false
 
@@ -50,20 +59,29 @@ internal class DnsCache(
     @Volatile var coalesced = 0L
         private set
 
-    fun onQuery(packet: ByteArray, size: Int): QueryAction {
-        if (addresses.isEmpty() || !isDnsUdp(packet, size, reply = false)) return QueryAction.Forward
-        val dstIp = packIp(packet, 16)
-        if (dstIp !in addresses) return QueryAction.Forward
+    // Scheduling can also help a query with EDNS options we must never coalesce.
+    fun isQuery(packet: ByteArray, size: Int) = queryEnd(packet, size) != null
 
+    fun isReply(packet: ByteArray, size: Int) = isDnsUdp(packet, size, reply = true) &&
+        packet[30] < 0 && packIp(packet, 12) in addresses
+
+    private fun queryEnd(packet: ByteArray, size: Int): Int? {
+        if (!isDnsUdp(packet, size, reply = false) || packIp(packet, 16) !in addresses ||
+            word(packet, 30) and 0xf800 != 0 || word(packet, 32) != 1) return null
+        return questionEnd(packet, size)
+    }
+
+    private fun cacheableQuery(packet: ByteArray, size: Int): Query? {
+        val end = queryEnd(packet, size) ?: return null
+        val dstIp = packIp(packet, 16)
         val flags = word(packet, 30)
         // RD, optionally CD. Forward requests with other flags or EDNS options unchanged.
-        if (flags != 0x0100 && flags != 0x0110) return QueryAction.Forward
-        if (word(packet, 32) != 1 || word(packet, 34) != 0 || word(packet, 36) != 0) return QueryAction.Forward
-        val end = questionEnd(packet, size) ?: return QueryAction.Forward
+        if (flags != 0x0100 && flags != 0x0110) return null
+        if (word(packet, 34) != 0 || word(packet, 36) != 0) return null
         val ednsLimit = when (word(packet, 38)) {
-            0 -> if (end == size) 0 else return QueryAction.Forward
-            1 -> basicEdnsLimit(packet, end, size) ?: return QueryAction.Forward
-            else -> return QueryAction.Forward
+            0 -> if (end == size) 0 else return null
+            1 -> basicEdnsLimit(packet, end, size) ?: return null
+            else -> return null
         }
         val key = keyFor(dstIp, packet, end, flags)
         val waiter = Waiter(
@@ -72,6 +90,31 @@ internal class DnsCache(
             serverIp = dstIp,
             txId = word(packet, 28)
         )
+        return Query(key, waiter, ednsLimit)
+    }
+
+    // An earlier answer may win the race with the writer. A late callback
+    // must not create an entry or arm a retry for a different waiter.
+    fun sent(packet: ByteArray, size: Int) {
+        val (key, waiter, ednsLimit) = cacheableQuery(packet, size) ?: return
+        synchronized(this) {
+            val flight = inFlight[key] ?: return
+            if (flight.queued != waiter || flight.ednsLimit != ednsLimit) return
+            val now = clock()
+            flight.waiters.getValue(waiter).sentAt = now
+            flight.sentAt = now
+            flight.queued = null
+        }
+    }
+
+    private fun retryDelay(server: Int, now: Long): Long {
+        val sample = timings[server] ?: return MAX_RETRY_MS
+        if (now - sample.at >= IN_FLIGHT_EXPIRE_MS) return MAX_RETRY_MS
+        return (sample.rttMs * 2).coerceIn(MIN_RETRY_MS, MAX_RETRY_MS)
+    }
+
+    fun onQuery(packet: ByteArray, size: Int): QueryAction {
+        val (key, waiter, ednsLimit) = cacheableQuery(packet, size) ?: return QueryAction.Forward
 
         return synchronized(this) {
             if (closed) return@synchronized QueryAction.Forward
@@ -94,14 +137,22 @@ internal class DnsCache(
             val existing = inFlight[key]
             if (existing != null) {
                 if (existing.ednsLimit != ednsLimit) return@synchronized QueryAction.Forward
+                // A retry can cross the original request's 30-second deadline.
+                // Expire stale callers independently of newer ones on this flight.
+                existing.waiters.entries.removeAll { (id, pending) ->
+                    id != existing.queued && pending.expired(now)
+                }
                 if (existing.waiters.size >= MAX_WAITERS && waiter !in existing.waiters) {
                     return@synchronized QueryAction.Forward
                 }
-                existing.waiters.add(waiter)
-                // Allow a retry through if the previous upstream query has been silent too long.
-                if (now - existing.lastForwardedAt >= REFORWARD_MS) {
-                    existing.lastForwardedAt = now
-                    existing.forwarded.add(waiter)
+                existing.waiters.getOrPut(waiter) { Pending(now) }.requestedAt = now
+                // Only a real retry from Android can go upstream. Never add a
+                // second copy behind an unsent query on a congested CoC.
+                val sent = existing.sentAt
+                val delay = if (existing.retried) MAX_RETRY_MS else retryDelay(key.serverIp, now)
+                if (existing.queued == null && sent != null && now - sent >= delay) {
+                    existing.queued = waiter
+                    existing.retried = true
                     return@synchronized QueryAction.Forward
                 }
                 coalesced++
@@ -116,9 +167,8 @@ internal class DnsCache(
     }
 
     fun onReply(packet: ByteArray, size: Int): List<ByteArray> {
-        if (addresses.isEmpty() || !isDnsUdp(packet, size, reply = true)) return emptyList()
+        if (!isReply(packet, size)) return emptyList()
         val srcIp = packIp(packet, 12)
-        if (srcIp !in addresses) return emptyList()
 
         val flags = word(packet, 30)
         // Standard response: QR=1, OPCODE=0; single question.
@@ -136,19 +186,31 @@ internal class DnsCache(
         return synchronized(this) {
             if (closed) return@synchronized emptyList()
             val flight = inFlight[key] ?: return@synchronized emptyList()
-            if (incoming !in flight.forwarded) return@synchronized emptyList()
-            inFlight.remove(key)
             val now = clock()
-            if (now - flight.createdAt >= IN_FLIGHT_EXPIRE_MS) return@synchronized emptyList()
+            // A response may beat its own local write callback. An expired
+            // earlier transaction must not consume a still-pending retry.
+            if (incoming != flight.queued) {
+                val written = flight.waiters[incoming]?.sentAt ?: return@synchronized emptyList()
+                if (now - written >= IN_FLIGHT_EXPIRE_MS) return@synchronized emptyList()
+            }
+            inFlight.remove(key)
             if (size - 28 > maxOf(CLASSIC_DNS_MAX, flight.ednsLimit)) return@synchronized emptyList()
+            // Ignore ambiguous RTTs after retransmission, errors and truncation.
+            // Smooth each resolver independently and forget stale observations.
+            val sent = flight.sentAt
+            if (sent != null && !flight.retried && (flags and 0x020f == 0 || flags and 0x020f == 3)) {
+                val elapsed = now - sent
+                val old = timings[srcIp]?.takeIf { now - it.at < IN_FLIGHT_EXPIRE_MS }
+                timings[srcIp] = Timing(if (old == null) elapsed else (3 * old.rttMs + elapsed) / 4, now)
+            }
             val dnsPayload = packet.copyOfRange(28, size)
             // TC or nonzero RCODE: deliver to waiters, never reuse for later queries.
             if ((flags and 0x020f) == 0 && size <= MAX_CACHED_PACKET) {
                 cacheEntry(packet, end, size, dnsPayload, flight.ednsLimit, now)?.let { cache[key] = it }
             }
             val extras = ArrayList<ByteArray>(flight.waiters.size)
-            for (waiter in flight.waiters) {
-                if (waiter != incoming) {
+            for ((waiter, pending) in flight.waiters) {
+                if (waiter != incoming && !pending.expired(now)) {
                     extras.add(synthesize(waiter, dnsPayload))
                 }
             }
@@ -160,7 +222,9 @@ internal class DnsCache(
         if (inFlight.isEmpty()) return
         val it = inFlight.entries.iterator()
         while (it.hasNext()) {
-            if (now - it.next().value.createdAt >= IN_FLIGHT_EXPIRE_MS) it.remove()
+            val flight = it.next().value
+            val sent = flight.sentAt ?: continue
+            if (flight.queued == null && now - sent >= IN_FLIGHT_EXPIRE_MS) it.remove()
         }
     }
 
@@ -205,13 +269,15 @@ internal class DnsCache(
         closed = true
         cache.clear()
         inFlight.clear()
+        timings.clear()
     }
 
     private companion object {
         const val MAX_ENTRIES = 512
         const val MAX_IN_FLIGHT = 128
         const val MAX_WAITERS = 16
-        const val REFORWARD_MS = 8_000L
+        const val MIN_RETRY_MS = 3_000L
+        const val MAX_RETRY_MS = 6_000L
         const val IN_FLIGHT_EXPIRE_MS = 30_000L
         const val MAX_TTL_S = 300
         const val CLASSIC_DNS_MAX = 512
@@ -219,7 +285,7 @@ internal class DnsCache(
 
         fun isDnsUdp(packet: ByteArray, size: Int, reply: Boolean): Boolean {
             if (size !in 40..packet.size || packet[0] != 0x45.toByte() || packet[9] != 17.toByte()) return false
-            if (word(packet, 2) != size || (word(packet, 6) and 0x3fff) != 0) return false
+            if (word(packet, 2) != size || (word(packet, 6) and 0xbfff) != 0) return false
             if (word(packet, 24) != size - 20) return false
             return word(packet, if (reply) 20 else 22) == 53
         }

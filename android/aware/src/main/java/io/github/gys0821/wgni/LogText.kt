@@ -66,24 +66,12 @@ internal class LogText(private val context: Context) {
     }
 
     fun metadata(entry: ConnectionLog.Entry): String {
-        val mode = text(R.string.session_mode,
-            text(if (entry.host) R.string.provider else R.string.receiver),
-            text(if (entry.fixed) R.string.fixed else R.string.once))
-        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), mode, text(entry.transport.label))
+        val role = text(if (entry.host) R.string.provider else R.string.receiver)
+        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), role, text(entry.transport.label))
         return if (entry.session > 0) "$label  ·  ${text(R.string.log_session, entry.session)}" else label
     }
 
     fun reason(entry: ConnectionLog.Entry): String? {
-        // The compact history row has no readings. Details already include
-        // the virtual network failure alongside its status in readings().
-        val snapshot = entry.snapshot
-        if (entry.event == LogEvent.APP_NETWORK && !entry.host && snapshot?.transport?.isBluetooth == true) {
-            snapshot.apps?.let(::virtualFailure)?.let { return it }
-        }
-        return baseReason(entry)
-    }
-
-    private fun baseReason(entry: ConnectionLog.Entry): String? {
         val snapshot = entry.snapshot
         if (snapshot?.probe != null) {
             val result = text(R.string.diag_probe, text(snapshot.probe.title), snapshot.probeMs ?: 0L)
@@ -129,7 +117,8 @@ internal class LogText(private val context: Context) {
             entry.event.advisory -> return null
             entry.event == LogEvent.UNFINISHED -> R.string.hint_unfinished
             entry.event == LogEvent.SERVICE_ENDED -> R.string.hint_service
-            entry.event == LogEvent.DNS_SLOW -> R.string.hint_dns
+            entry.event == LogEvent.DNS_SLOW ->
+                if (entry.transport == Transport.CODED) R.string.hint_coded_dns else R.string.hint_dns
             entry.event == LogEvent.DNS_ERROR -> R.string.hint_dns_error
             entry.event == LogEvent.VPN_DROP -> R.string.hint_drop
             entry.event == LogEvent.DATA_STALL -> R.string.hint_stall
@@ -238,6 +227,15 @@ internal class LogText(private val context: Context) {
     }
 
     private fun MutableList<String>.addCoded(c: CodedStats, host: Boolean, active: Boolean) {
+        if (host) {
+            c.advertisingDbm?.let { add(text(R.string.diag_coded_ad_power, it)) }
+        } else {
+            c.discoveryMs?.let { add(text(R.string.diag_coded_discovery, it)) }
+            c.scanRssi?.let { add(text(R.string.diag_coded_scan_signal, it)) }
+        }
+        c.scanError?.let { add(text(R.string.diag_coded_scan_error, it)) }
+        c.gattStatus?.let { add(text(R.string.diag_coded_gatt_error, it)) }
+        c.phyStatus?.let { add(text(R.string.diag_coded_phy_error, it)) }
         c.coding?.let { add(text(R.string.diag_coded_request, it)) }
         c.reason?.let { reason ->
             val label = when (reason) {
@@ -247,6 +245,7 @@ internal class LogText(private val context: Context) {
                 CodingReason.STALL -> R.string.coding_stall
                 CodingReason.RECOVERY -> R.string.coding_recovery
                 CodingReason.PEER -> R.string.coding_peer
+                CodingReason.RANGE -> R.string.coding_range
             }
             add(text(R.string.diag_coded_reason, text(label)))
         }
@@ -254,7 +253,11 @@ internal class LogText(private val context: Context) {
             add(text(R.string.diag_coded_hints, enabled(c.coordinated), c.changes))
         }
         if (c.failed) add(text(R.string.diag_coded_limited))
-        c.rssi?.let { add(text(R.string.diag_coded_rssi, it)) }
+        (c.rssi ?: c.lastRssi)?.let { signal ->
+            val label = if (c.rssi == null) R.string.diag_coded_last_rssi else R.string.diag_coded_rssi
+            val age = c.rssiAgeMs?.let { text(R.string.diag_coded_rssi_age, it / 1000) }
+            add(listOfNotNull(text(label, signal), age).joinToString(" · "))
+        }
         c.mtu?.let { add(text(R.string.diag_coded_mtu, it)) }
         val limits = listOfNotNull(
             c.tx?.let { text(R.string.diag_coded_tx, it) },
@@ -262,9 +265,13 @@ internal class LogText(private val context: Context) {
         )
         if (limits.isNotEmpty()) add(limits.joinToString(" · "))
         if (host) {
+            c.tcpLimit?.let { add(text(R.string.diag_coded_tcp_limit, it)) }
             if (active || c.split > 0) add(text(R.string.diag_coded_split, c.split))
-        } else c.high?.let {
-            add(text(if (it) R.string.diag_coded_high else R.string.diag_coded_balanced))
+        } else {
+            if (c.tcpRecovered > 0 || c.tcpDropped > 0 || c.udpDropped > 0) {
+                add(text(R.string.diag_coded_tun, c.tcpRecovered, c.tcpDropped, c.udpDropped))
+            }
+            c.high?.let { add(text(if (it) R.string.diag_coded_high else R.string.diag_coded_balanced)) }
         }
     }
 
@@ -276,27 +283,6 @@ internal class LogText(private val context: Context) {
             CompanionState.ACTIVE -> R.string.app_network_active
             CompanionState.UNAVAILABLE -> R.string.app_network_unavailable
         }
-        AppNetworkMode.SHIZUKU -> when (apps.state) {
-            CompanionState.OFF -> R.string.app_virtual_off
-            CompanionState.STARTING -> R.string.app_virtual_starting
-            CompanionState.ACTIVE -> R.string.app_virtual_active
-            CompanionState.UNAVAILABLE -> R.string.app_virtual_unavailable
-        }
-    }
-
-    private fun virtualFailure(apps: AppConnectivity): String? {
-        if (apps.mode != AppNetworkMode.SHIZUKU || apps.state != CompanionState.UNAVAILABLE) return null
-        return text(when (apps.issue) {
-            VirtualIssue.MISSING -> R.string.app_virtual_missing
-            VirtualIssue.INCOMPATIBLE -> R.string.app_virtual_incompatible
-            VirtualIssue.DENIED -> R.string.app_virtual_denied
-            VirtualIssue.SETUP -> R.string.app_virtual_setup
-            VirtualIssue.TIMEOUT -> R.string.app_virtual_timeout
-            VirtualIssue.PROBE -> R.string.app_virtual_probe
-            VirtualIssue.ROUTE -> R.string.app_virtual_route
-            VirtualIssue.LOST -> R.string.app_virtual_lost
-            null -> return null
-        })
     }
 
     private fun MutableList<String>.addAppConnectivity(apps: AppConnectivity, bluetooth: Boolean) {
@@ -310,17 +296,8 @@ internal class LogText(private val context: Context) {
         add(text(R.string.diag_app_legacy, status(apps.legacyConnected)))
         if (!bluetooth) return
         add(text(appNetworkTitle(apps)))
-        when (apps.mode) {
-            AppNetworkMode.OFF -> Unit
-            AppNetworkMode.AWARE -> if (apps.state == CompanionState.ACTIVE) add(text(R.string.hint_app_network_active))
-            AppNetworkMode.SHIZUKU -> when (apps.state) {
-                CompanionState.ACTIVE -> add(text(R.string.hint_app_virtual_active))
-                CompanionState.UNAVAILABLE -> {
-                    virtualFailure(apps)?.let { add(it) }
-                    add(text(R.string.hint_app_virtual_failed))
-                }
-                else -> Unit
-            }
+        if (apps.mode == AppNetworkMode.AWARE && apps.state == CompanionState.ACTIVE) {
+            add(text(R.string.hint_app_network_active))
         }
     }
 
@@ -380,6 +357,11 @@ internal class LogText(private val context: Context) {
             if (host && s.transport.isBluetooth && it.ackSavedBytes != null) {
                 add(text(R.string.diag_ack_savings, it.ackSavedBytes))
             }
+            if (s.transport == Transport.CODED) it.ackDelay?.let { delay ->
+                add(text(R.string.diag_coded_acks, delay.count, delay.prioritized, delay.maxMs))
+                add(text(R.string.diag_coded_ack_delay, minOf(delay.count, AckDelay.WINDOW.toLong()),
+                    delay.p95Ms, delay.p99Ms))
+            }
             if (host) add(text(R.string.diag_filtered, it.filtered))
             else add(text(R.string.diag_drops, it.dropped, it.filtered))
             if (it.peerAgeMs != null) add(text(R.string.diag_heartbeat, it.pings, it.pongs))
@@ -390,12 +372,25 @@ internal class LogText(private val context: Context) {
             add("")
             add(text(R.string.diag_dns, it.pending, it.slow, it.errors))
             it.lastMs?.let { ms -> add(text(R.string.diag_dns_time, ms)) }
+            if (!host && s.transport == Transport.CODED) {
+                if (it.queueMs != null && it.replyMs != null) {
+                    add(text(R.string.diag_coded_dns_parts, it.queueMs, it.replyMs))
+                }
+                if (it.p50Ms != null && it.p95Ms != null && it.maxMs != null &&
+                    it.p50Ms <= it.p95Ms && it.p95Ms <= it.maxMs) {
+                    add(text(R.string.diag_coded_dns_times, DnsSample.WINDOW, it.p50Ms, it.p95Ms, it.maxMs))
+                }
+                val recovered = s.coded?.dnsRecovered ?: 0L
+                if (recovered > 0 || it.tunDrops > 0) {
+                    add(text(R.string.diag_coded_dns_tun, recovered, it.tunDrops))
+                }
+            }
             it.lastError?.let { code -> add(text(R.string.diag_dns_error, code)) }
         }
     }.joinToString("\n")
 
     fun details(entry: ConnectionLog.Entry) = listOfNotNull(
-        "${time(entry)}  ·  ${metadata(entry)}", baseReason(entry), code(entry), hint(entry),
+        "${time(entry)}  ·  ${metadata(entry)}", reason(entry), code(entry), hint(entry),
         entry.snapshot?.takeIf { it.transport != entry.transport }?.let {
             "${text(R.string.transport_method)} · ${text(it.transport.label)}"
         },

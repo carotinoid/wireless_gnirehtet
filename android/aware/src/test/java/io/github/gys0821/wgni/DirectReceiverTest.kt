@@ -26,7 +26,7 @@ import org.robolectric.util.ReflectionHelpers.getField
 import org.robolectric.util.ReflectionHelpers.setField
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [AwareTest.Messages::class])
 class DirectReceiverTest {
     private val app = RuntimeEnvironment.getApplication()
     private val main = Handler(Looper.getMainLooper())
@@ -40,7 +40,7 @@ class DirectReceiverTest {
         window = 17, active = {}, failure = { _, _ -> })
 
     private fun receiver(method: Transport, resume: BluetoothDevice? = null) =
-        DirectReceiver(app, main, method, secret, true, resume,
+        DirectReceiver(app, main, method, secret, resume,
             stage = { stages.add(it) }, frequencies = { channels.add(it) },
             open = { networks.add(it); transfer }, failed = { _, fault, _ -> failures.add(fault) })
 
@@ -110,7 +110,7 @@ class DirectReceiverTest {
             receiver.start()
             receiver.start()
             val link = getField<ClassicLink>(receiver, "link")
-            assertEquals(BluetoothProtocol.serviceId(Transport.CLASSIC, secret, true),
+            assertEquals(BluetoothProtocol.serviceId(Transport.CLASSIC, secret),
                 getField<java.util.UUID>(link, "service"))
             for (attempt in 1..200) {
                 loop.idle()

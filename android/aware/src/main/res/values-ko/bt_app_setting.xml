@@ -7,13 +7,4 @@
     <string name="bt_receiver_off">사용 안 함</string>
     <string name="bt_receiver_aware">Wi-Fi Aware 제어 연결</string>
     <string name="bt_aware_unsupported">Wi-Fi Aware · 이 기기에서 지원하지 않음</string>
-    <string name="bt_receiver_shizuku">Shizuku (실험 기능)</string>
-    <string name="bt_shizuku_help">Shizuku 권한을 허용하면 WGNI가 셸 권한으로 작업할 수 있습니다. WGNI는 이 권한으로 B에 임시 로컬 테스트 네트워크를 만들고 사용 후 삭제합니다. Wi-Fi 제어 연결은 필요하지 않습니다.</string>
-    <string name="bt_shizuku_permission">Shizuku 권한 요청</string>
-    <string name="bt_shizuku_missing">B에 Shizuku를 설치하고 서비스를 시작한 뒤 이 화면으로 돌아오세요.</string>
-    <string name="bt_shizuku_incompatible">B의 Shizuku를 업데이트하세요. Shizuku API 13 이상이 필요합니다.</string>
-    <string name="bt_shizuku_denied">이 기능을 사용하려면 Shizuku 권한이 필요합니다.</string>
-    <string name="bt_shizuku_ready">Shizuku 권한 허용됨</string>
-    <string name="bt_shizuku_failed">Shizuku 상태를 확인할 수 없습니다. B에서 Shizuku를 다시 시작해 보세요.</string>
-    <string name="bt_shizuku_request_failed">권한을 요청하지 못했습니다. B에서 Shizuku 상태를 확인하고 다시 시도하세요.</string>
 </resources>

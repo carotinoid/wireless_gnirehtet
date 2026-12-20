@@ -14,13 +14,12 @@ internal data class AppConnectivity(
     val internet: Boolean? = null,
     val validated: Boolean? = null,
     val legacyConnected: Boolean? = null,
-    val mode: AppNetworkMode = AppNetworkMode.AWARE,
-    val issue: VirtualIssue? = null
+    val mode: AppNetworkMode = AppNetworkMode.AWARE
 ) {
     fun json(): JSONObject = JSONObject()
         .put("state", state.name).put("vpn", vpn).put("internet", internet)
         .put("validated", validated).put("legacyConnected", legacyConnected)
-        .put("mode", mode.name).put("issue", issue?.name)
+        .put("mode", mode.name)
 
     companion object {
         // This legacy call reports an underlying network even when the modern
@@ -33,8 +32,8 @@ internal data class AppConnectivity(
         }
 
         fun read(cm: ConnectivityManager, state: CompanionState,
-                 mode: AppNetworkMode = AppNetworkMode.AWARE, issue: VirtualIssue? = null): AppConnectivity {
-            val sample = AppConnectivity(state, legacyConnected = legacyConnected(cm), mode = mode, issue = issue)
+                 mode: AppNetworkMode = AppNetworkMode.AWARE): AppConnectivity {
+            val sample = AppConnectivity(state, legacyConnected = legacyConnected(cm), mode = mode)
             return try {
                 val network = cm.activeNetwork ?: return sample.copy(vpn = false)
                 val caps = cm.getNetworkCapabilities(network) ?: return sample
@@ -48,15 +47,17 @@ internal data class AppConnectivity(
         }
 
         fun fromJson(data: JSONObject): AppConnectivity = with(data) {
+            // Before mode was recorded, the only control link was Wi-Fi Aware.
+            val mode = if (!has("mode")) AppNetworkMode.AWARE else
+                AppNetworkMode.entries.firstOrNull { it.name == optString("mode") } ?: AppNetworkMode.OFF
+            val state = CompanionState.entries.firstOrNull { it.name == optString("state") }
             AppConnectivity(
-                state = CompanionState.entries.firstOrNull { it.name == optString("state") } ?: CompanionState.OFF,
+                state = if (mode == AppNetworkMode.OFF) CompanionState.OFF else state ?: CompanionState.OFF,
                 vpn = opt("vpn") as? Boolean,
                 internet = opt("internet") as? Boolean,
                 validated = opt("validated") as? Boolean,
                 legacyConnected = opt("legacyConnected") as? Boolean,
-                // Earlier versions supported only the Wi-Fi Aware control link.
-                mode = AppNetworkMode.entries.firstOrNull { it.name == optString("mode") } ?: AppNetworkMode.AWARE,
-                issue = VirtualIssue.entries.firstOrNull { it.name == optString("issue") }
+                mode = mode
             )
         }
     }

@@ -16,7 +16,6 @@ import android.text.format.DateUtils
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.view.View
-import android.view.WindowManager
 import android.widget.*
 
 // Main-thread state. Keep the code out of notifications, saved instance state and logs.
@@ -38,11 +37,7 @@ internal object Link {
         private set
     var sessionVersion = 0L
         private set
-    var code: String? = null
-        private set
     var diagnostic: String? = null
-        private set
-    var fixed = false
         private set
     var frequencies: List<Int> = emptyList()
         private set
@@ -80,7 +75,7 @@ internal object Link {
         listener?.invoke()
     }
 
-    fun show(status: Int, host: Boolean? = null, secret: String? = null, diagnostic: String? = null, fixed: Boolean = false) {
+    fun show(status: Int, host: Boolean? = null, diagnostic: String? = null) {
         val active = host != null && (status == R.string.active || status == R.string.dns_delay)
         if (host != false) cancelSwitch = null
         if (host != true) {
@@ -90,8 +85,6 @@ internal object Link {
             visibilityResult = null
             refreshVisibility = null
             renewingVisibility = false
-        }
-        if (host != true || !fixed) {
             deadlineMs = null
             changeTimer = null
             timerPending = false
@@ -116,8 +109,6 @@ internal object Link {
         }
         message = status
         provider = host
-        this.fixed = fixed
-        code = if (fixed) null else secret
         this.diagnostic = diagnostic
         listener?.invoke()
     }
@@ -131,7 +122,7 @@ class MainActivity : WgniActivity() {
         const val RENEW_VISIBLE = 4
         const val SWITCH_PERMISSIONS = 5
         const val RECEIVER_VISIBLE = 6
-        const val PENDING_CLASSIC = "classic_start"
+        const val PENDING_CLASSIC = "classic_start_v2"
     }
 
     private data class SwitchRequest(
@@ -140,11 +131,10 @@ class MainActivity : WgniActivity() {
         val action: (Transport) -> Unit
     )
 
-    // Keep the one-time receiver code and switch callback in memory only,
-    // across rotation but never process death or a different sharing session.
-    private class Prompt(
+    // Keep the switch callback across rotation but never across process death or sessions.
+    private data class Prompt(
         val requestCode: Int, val session: Long, val method: Transport, val host: Boolean,
-        val fixed: Boolean, val secret: String?, val switch: SwitchRequest?
+        val switch: SwitchRequest?
     )
 
     private class Pending { var prompt: Prompt? = null }
@@ -152,8 +142,7 @@ class MainActivity : WgniActivity() {
     override fun onRetainNonConfigurationInstance(): Any = pending
 
     private fun expect(requestCode: Int, switch: SwitchRequest? = null) {
-        val secret = if (!host && !fixed && switch == null) PairCode.parse(input.text.toString()) else null
-        pending.prompt = Prompt(requestCode, Link.sessionVersion, transport, host, fixed, secret, switch)
+        pending.prompt = Prompt(requestCode, Link.sessionVersion, transport, host, switch)
     }
 
     private fun consume(requestCode: Int): Prompt? {
@@ -162,15 +151,13 @@ class MainActivity : WgniActivity() {
         if (prompt.session != Link.sessionVersion || prompt.method != transport) return null
         val request = prompt.switch
         if (request == null) {
-            if (Link.provider != null || prompt.host != host || prompt.fixed != fixed) return null
-            if (prompt.secret != null && input.text.isEmpty()) input.setText(prompt.secret)
+            if (Link.provider != null || prompt.host != host) return null
         } else if (Link.message == R.string.direct_recovery && Link.provider == false) {
             // A disappearing data path replaces the callback during Android's
             // prompt. The same receiver session may still select its target.
             // switchMethod rechecks the current source, offer and permissions.
             val action = Link.switchTransport ?: return null
-            return Prompt(requestCode, prompt.session, prompt.method, false, prompt.fixed,
-                null, request.copy(action = action))
+            return prompt.copy(switch = request.copy(action = action))
         }
         return prompt
     }
@@ -178,8 +165,6 @@ class MainActivity : WgniActivity() {
     private var pendingClassic: Bundle? = null
     private val roles by lazy { findViewById<RadioGroup>(R.id.roles) }
     private val host get() = roles.checkedRadioButtonId == R.id.provider
-    private val modes by lazy { findViewById<RadioGroup>(R.id.modes) }
-    private val fixed get() = modes.checkedRadioButtonId == R.id.fixed
     private val options by lazy { getSharedPreferences("choices", MODE_PRIVATE) }
     private val dns by lazy { DnsDialog(this, options) }
     private lateinit var codes: FixedCodes
@@ -187,7 +172,6 @@ class MainActivity : WgniActivity() {
     private val dialogs by lazy { CodeDialogs(this, codes) }
     private val classicDialogs by lazy { ClassicDeviceDialogs(this, { codes }, ::render) }
     private val toggle by lazy { findViewById<Button>(R.id.toggle) }
-    private val input by lazy { findViewById<EditText>(R.id.code) }
     private val picker by lazy { findViewById<Button>(R.id.transport_picker) }
     private val preferenceKey get() = if (host) "provider_transport" else "transport"
     private val transport: Transport get() {
@@ -248,18 +232,13 @@ class MainActivity : WgniActivity() {
                 text(R.id.home_title).layoutParams = LinearLayout.LayoutParams(wrap, wrap)
             }
         }
-        if (config.screenWidthDp < 360 || config.fontScale > 1.15f) hideIcons(R.id.once, R.id.fixed)
         roles.check(if (options.getBoolean("host", true)) R.id.provider else R.id.receiver)
-        modes.check(if (options.getBoolean("fixed", false)) R.id.fixed else R.id.once)
-        val selection = RadioGroup.OnCheckedChangeListener { _, _ ->
+        roles.setOnCheckedChangeListener { _, _ ->
             if (Link.provider == null) {
-                input.text.clear()
-                options.edit().putBoolean("host", host).putBoolean("fixed", fixed).apply()
+                options.edit().putBoolean("host", host).apply()
                 Link.show(R.string.idle)
             }
         }
-        roles.setOnCheckedChangeListener(selection)
-        modes.setOnCheckedChangeListener(selection)
         text(R.id.reveal).setOnClickListener { dialogs.reveal(host) }
         text(R.id.edit).setOnClickListener { dialogs.edit(host) }
         text(R.id.forget).setOnClickListener { dialogs.forget(host) }
@@ -314,7 +293,7 @@ class MainActivity : WgniActivity() {
     }
 
     private fun rejected(reason: Int) {
-        ConnectionLog(this).record(host, fixed, LogEvent.FAILED, reason, transport = transport)
+        ConnectionLog(this).record(host, LogEvent.FAILED, reason, transport = transport)
         Link.show(reason)
     }
 
@@ -325,10 +304,6 @@ class MainActivity : WgniActivity() {
             return
         }
         if (!host) {
-            if (!fixed && PairCode.parse(input.text.toString()) == null) {
-                rejected(R.string.invalid_key)
-                return
-            }
             val consent = VpnService.prepare(this)
             if (consent != null) {
                 expect(VPN_CONSENT)
@@ -366,8 +341,7 @@ class MainActivity : WgniActivity() {
     private fun completeVisibility(seconds: Int, error: Int = R.string.bt_visibility) {
         val pending = pendingClassic ?: return
         pendingClassic = null
-        if (Link.provider != null || !host || pending.getString("transport") != transport.name ||
-            pending.getBoolean("fixed") != fixed) return
+        if (Link.provider != null || !host || pending.getString("transport") != transport.name) return
         if (seconds > 0) {
             pending.putInt("visibleSeconds", seconds)
         } else {
@@ -380,7 +354,6 @@ class MainActivity : WgniActivity() {
     }
 
     private fun showChooser(dialog: AlertDialog) {
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         chooser = dialog
         dialog.setOnDismissListener { if (chooser === dialog) chooser = null }
         dialog.show()
@@ -457,8 +430,8 @@ class MainActivity : WgniActivity() {
         .putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300)
 
     private fun requestReceiverVisibility(switch: SwitchRequest? = null): Boolean {
-        // Fixed receivers switching to a known device can dial it directly.
-        if (switch != null && fixed && classicDialogs.useSavedClassic) return false
+        // Receivers switching to a known device can dial it directly.
+        if (switch != null && classicDialogs.useSavedClassic) return false
         if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED) {
             return false
         }
@@ -493,21 +466,21 @@ class MainActivity : WgniActivity() {
     private fun launch(offerVisibility: Boolean = true) {
         if (pendingClassic != null) return
         val intent = Intent(this, LinkService::class.java)
-            .putExtra("host", host).putExtra("fixed", fixed).putExtra("transport", transport.name)
+            .putExtra("host", host).putExtra("transport", transport.name)
         if (!host && transport == Transport.CLASSIC) {
             if (!hasTransportPermissions(transport, false)) return rejected(transport.permissionError)
             transportError(transport, false)?.let { return rejected(it) }
-            val useSaved = fixed && classicDialogs.useSavedClassic
+            val useSaved = classicDialogs.useSavedClassic
             if (offerVisibility && !useSaved && requestReceiverVisibility()) return
             // Only the choice crosses the service boundary. Read the encrypted
             // address locally and still authenticate the code on every socket.
-            if (fixed) intent.putExtra("savedClassic", useSaved)
+            intent.putExtra("savedClassic", useSaved)
         }
-        if (host && fixed && timer.selected && !timer.prepare(intent)) return
+        if (host && timer.selected && !timer.prepare(intent)) return
         val classic = transport == Transport.CLASSIC ||
             (transport == Transport.AUTO && Transport.CLASSIC in autoMethods())
-        if (host && classic && !(fixed && classicDialogs.skipVisibility) && !discoverable()) {
-            // Only the role, mode, transport and optional timer duration survive recreation.
+        if (host && classic && !classicDialogs.skipVisibility && !discoverable()) {
+            // Only the role, transport and optional timer duration survive recreation.
             pendingClassic = intent.extras
             requestVisibility(START_VISIBLE)
             return
@@ -516,18 +489,9 @@ class MainActivity : WgniActivity() {
     }
 
     private fun startLink(intent: Intent) {
-        if (!fixed) {
-            val secret = if (host) PairCode.generate() else PairCode.parse(input.text.toString())
-            if (secret == null) {
-                rejected(R.string.invalid_key)
-                return
-            }
-            intent.putExtra("code", secret)
-        }
         try {
             startForegroundService(intent)
             timer.clearPin()
-            input.text.clear()
         } catch (_: RuntimeException) {
             rejected(R.string.failed)
         }
@@ -552,11 +516,6 @@ class MainActivity : WgniActivity() {
         classicDialogs.dismiss()
         dns.dismiss()
         super.onPause()
-    }
-
-    override fun onStop() {
-        text(R.id.key).text = ""
-        super.onStop()
     }
 
     private fun renderTiming() {
@@ -592,28 +551,27 @@ class MainActivity : WgniActivity() {
     private fun render() {
         val running = Link.provider != null
         renderSelectors(running)
-        val saved = fixed && codes.exists(host)
+        val saved = codes.exists(host)
         val unavailable = if (running) null else transportError(transport, host)
-        timer.render(host && fixed, running)
+        timer.render(host, running)
         renderCodes(running, saved)
         val classic = !running && saved && (transport == Transport.CLASSIC ||
             (host && transport == Transport.AUTO && Transport.CLASSIC in autoMethods(requireGrants = false)))
         classicDialogs.render(classic, host)
-        renderStatus(running, unavailable)
+        renderStatus(running, unavailable, saved)
         if (running || host) dns.dismiss()
         val summary = if (host) null else dns.summary()
         findViewById<View>(R.id.dns_controls).visibility = if (host) View.GONE else View.VISIBLE
         text(R.id.dns_summary).text = summary ?: getString(R.string.dns_needs_edit)
         text(R.id.dns_edit).visibility = if (running) View.GONE else View.VISIBLE
-        toggle.isEnabled = running || (unavailable == null && (!fixed || saved) && (host || summary != null))
+        toggle.isEnabled = running || (unavailable == null && saved && (host || summary != null))
         toggle.isActivated = running
         toggle.setCompoundDrawablesRelativeWithIntrinsicBounds(
             0, 0, if (running) R.drawable.ic_stop else R.drawable.ic_next, 0)
         toggle.setText(when {
-            running && host && fixed -> R.string.stop_allowing
+            running && host -> R.string.stop_allowing
             running -> R.string.stop
-            host && fixed -> R.string.allow
-            host -> R.string.start_provider
+            host -> R.string.allow
             else -> R.string.start_receiver
         })
     }
@@ -626,7 +584,6 @@ class MainActivity : WgniActivity() {
         findViewById<View>(R.id.selectors).visibility = if (running) View.GONE else View.VISIBLE
         if (running) {
             roles.check(if (Link.provider == true) R.id.provider else R.id.receiver)
-            modes.check(if (Link.fixed) R.id.fixed else R.id.once)
             // Persist the receiver's working radio, never an unconfirmed switch target.
             if (!host && Link.activeSince != null && Link.message != R.string.direct_switching && transport != Transport.AUTO &&
                 options.getString(preferenceKey, null) != transport.name) {
@@ -642,15 +599,18 @@ class MainActivity : WgniActivity() {
             text(R.id.receiver_auto_help).visibility =
                 if (!host && !running && isChecked) View.VISIBLE else View.GONE
         }
-        for (group in listOf(roles, modes)) {
-            for (i in 0 until group.childCount) group.getChildAt(i).isEnabled = !running
-        }
+        for (i in 0 until roles.childCount) roles.getChildAt(i).isEnabled = !running
     }
 
-    private fun renderStatus(running: Boolean, unavailable: Int?) {
+    private fun renderStatus(running: Boolean, unavailable: Int?, saved: Boolean) {
         val hasDiagnostic = Link.diagnostic != null
         val showResult = hasDiagnostic || Link.message == R.string.timer_expired || Link.message == R.string.timer_relay_lost
-        val status = if (showResult) Link.message else unavailable ?: Link.message
+        val status = when {
+            showResult -> Link.message
+            unavailable != null -> unavailable
+            !saved && Link.message == R.string.idle -> R.string.fixed_missing
+            else -> Link.message
+        }
         val ready = status == R.string.idle || status == R.string.active
         val accent = when {
             ready -> R.color.focus
@@ -661,7 +621,7 @@ class MainActivity : WgniActivity() {
         text(R.id.transport).apply {
             val mode = if (running) getString(R.string.session_mode,
                 getString(if (host) R.string.provider else R.string.receiver),
-                getString(if (fixed) R.string.fixed else R.string.once)) else null
+                getString(R.string.fixed)) else null
             text = listOfNotNull(getString(transport.label), mode).joinToString("\n")
             setTextColor(getColor(accent))
             compoundDrawableTintList = getColorStateList(accent)
@@ -721,19 +681,16 @@ class MainActivity : WgniActivity() {
                 renew -> R.string.bt_renew_help
                 status == R.string.active -> R.string.active_hint
                 showResult && unavailable != null -> unavailable
-                fixed && host && timer.selected -> R.string.timer_help
-                fixed && host -> R.string.fixed_provider_help
-                fixed -> R.string.fixed_receiver_help
-                host -> R.string.provide_help
-                else -> R.string.receive_help
+                host && timer.selected -> R.string.timer_help
+                host -> R.string.fixed_provider_help
+                else -> R.string.fixed_receiver_help
             })
         }
     }
 
     private fun renderCodes(running: Boolean, saved: Boolean) {
-        findViewById<View>(R.id.fixed_controls).visibility = if (fixed) View.VISIBLE else View.GONE
         text(R.id.saved_status).setText(when {
-            !saved -> R.string.fixed_missing
+            !saved -> if (host) R.string.host_code else R.string.receiver_code
             host -> R.string.fixed_saved_host
             else -> R.string.fixed_saved_receiver
         })
@@ -743,18 +700,6 @@ class MainActivity : WgniActivity() {
             setText(if (saved) R.string.edit_code else R.string.set_code)
         }
         text(R.id.forget).visibility = if (saved && !running) View.VISIBLE else View.GONE
-        text(R.id.safety).setText(when {
-            !host -> R.string.receiver_safety
-            fixed -> R.string.fixed_notice
-            else -> R.string.safety
-        })
-        val showing = Link.code != null && host
-        val entering = !fixed && !host && !running
-        findViewById<View>(R.id.one_time).visibility = if (showing || entering) View.VISIBLE else View.GONE
-        input.visibility = if (entering) View.VISIBLE else View.GONE
-        text(R.id.key).apply {
-            visibility = if (showing) View.VISIBLE else View.GONE
-            text = Link.code?.chunked(4)?.joinToString(" ")
-        }
+        text(R.id.safety).setText(if (host) R.string.fixed_notice else R.string.receiver_safety)
     }
 }

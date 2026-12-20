@@ -25,7 +25,6 @@ internal class AwareLink(
     private val main: Handler,
     private val host: Boolean,
     private val code: String,
-    private val fixed: Boolean,
     private val frequencies: (List<Int>) -> Unit,
     private val progress: () -> Unit,
     private val waitingReply: () -> Unit,
@@ -78,7 +77,7 @@ internal class AwareLink(
                 }
                 session = value
                 guarded {
-                    val name = PairCode.serviceName(code, fixed)
+                    val name = PairCode.serviceName(code)
                     if (host) {
                         val config = PublishConfig.Builder().setServiceName(name)
                             .setServiceSpecificInfo(PeerProtocol.capability)
@@ -108,7 +107,7 @@ internal class AwareLink(
         }
         override fun onMessageSendFailed(messageId: Int) = guarded {
             // The reply timer covers a lost request.
-            if (fixed && !host) {
+            if (!host) {
                 sendFailed = true
                 return@guarded
             }
@@ -119,7 +118,7 @@ internal class AwareLink(
             if (!host && selected == null) {
                 selected = peer
                 waitingReply()
-                if (fixed) main.postDelayed(replyTimeout, 5000)
+                main.postDelayed(replyTimeout, 5000)
                 enhanced = PeerProtocol.capability.contentEquals(info)
                 discovery!!.sendMessage(peer, 1, PeerProtocol.request(enhanced))
             }

@@ -4,7 +4,6 @@
     <string name="language">Language</string>
     <string name="language_system">System default</string>
     <string name="device_role">This device</string>
-    <string name="code_mode">Pairing method</string>
     <string name="receiver_dns">Receiver DNS</string>
     <string name="dns_idle">Applies to the next VPN connection on B.</string>
     <string name="dns_locked">Stop the current session to edit DNS settings.</string>

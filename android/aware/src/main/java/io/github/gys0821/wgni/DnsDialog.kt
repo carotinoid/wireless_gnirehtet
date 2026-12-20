@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.SharedPreferences
 import android.view.View
-import android.view.WindowManager
 import android.widget.*
 
 internal class DnsDialog(private val activity: Activity, private val options: SharedPreferences) {
@@ -69,7 +68,6 @@ internal class DnsDialog(private val activity: Activity, private val options: Sh
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.save, null).create()
         current = dialog
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener { if (current === dialog) current = null }
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {

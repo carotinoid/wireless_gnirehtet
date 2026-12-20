@@ -33,7 +33,7 @@ import org.robolectric.shadows.ShadowWifiAwareManager
 import org.robolectric.util.ReflectionHelpers.getField
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [AwareTest.Messages::class])
 class BluetoothCompanionTest {
     private val app = RuntimeEnvironment.getApplication()
     private val main = Handler(Looper.getMainLooper())
@@ -71,7 +71,6 @@ class BluetoothCompanionTest {
         // carry the authenticated Bluetooth stream and the separate heartbeat.
         val aware = getField<AwareLink>(link, "aware")
         assertEquals(31419, getField<Int>(aware, "port"))
-        assertTrue(getField<Boolean>(aware, "fixed"))
         val open = getField<(Network, Inet6Address, Inet6Address) -> Unit>(aware, "ready")
         return { open(path, local, it) }
     }
@@ -105,7 +104,7 @@ class BluetoothCompanionTest {
         fun authenticate(socket: Socket, host: Boolean): PeerStream {
             socket.soTimeout = 3000
             return BluetoothProtocol.authenticate(PeerStream(socket), host, Transport.CODED,
-                "ABCDEFGHJKLMNPQR", fixed = false, companion = true)
+                "ABCDEFGHJKLMNPQR", companion = true)
         }
         ServerSocket(0, 1, local).use { relay ->
             Socket(local, relay.localPort).use { client ->
@@ -132,6 +131,9 @@ class BluetoothCompanionTest {
                     assertEquals(listOf(false, true), ready.sorted())
                     assertTrue(lost.isEmpty())
                     links.last().close()
+                    // Socket close runs on another thread. Let A stop answering
+                    // before advancing B's virtual clock to the next pulse.
+                    assertTrue(links.last().worker().awaitTermination(3, SECONDS))
                     loop.idleFor(Duration.ofSeconds(20))
                     await { lost == listOf(false) }
                     a.output.writeInt(42)

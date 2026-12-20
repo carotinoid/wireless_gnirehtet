@@ -14,7 +14,6 @@ internal class DirectReceiver(
     private val main: Handler,
     val method: Transport,
     private val code: String,
-    private val fixed: Boolean,
     private val resume: BluetoothDevice?,
     private val stage: (Stage) -> Unit,
     private val frequencies: (List<Int>) -> Unit,
@@ -28,6 +27,7 @@ internal class DirectReceiver(
     var scanBudget: ScanWindow? = null
     var previousService: java.util.UUID? = null
     val classicStats: ClassicStats? get() = (link as? ClassicLink)?.stats
+    val codedStats: CodedStats? get() = (link as? CodedLink)?.stats
     val provider: BluetoothDevice? get() = (link as? ClassicLink)?.provider
 
     fun start() {
@@ -35,7 +35,7 @@ internal class DirectReceiver(
         try {
             when (method) {
                 Transport.AWARE -> {
-                    val aware = AwareLink(context, main, false, code, fixed,
+                    val aware = AwareLink(context, main, false, code,
                         frequencies = { if (!closed) frequencies(it) },
                         progress = ::progress,
                         waitingReply = { if (!closed) stage(Stage.REPLY) },
@@ -55,15 +55,16 @@ internal class DirectReceiver(
                     aware.start()
                 }
                 Transport.CLASSIC, Transport.CODED -> {
-                    val id = BluetoothProtocol.serviceId(method, code, fixed)
+                    val id = BluetoothProtocol.serviceId(method, code)
                     if (method == Transport.CLASSIC) {
                         val classic = ClassicLink(context, main, false, id, ::progress, ::ready, ::fault)
                         classic.previousService = previousService
                         link = classic
-                        classic.assist(code, fixed, scanBudget)
+                        classic.assist(code, scanBudget)
                         classic.start(resume ?: remembered, fallbackToScan = resume == null && remembered != null)
                     } else {
                         val coded = CodedLink(context, main, false, id, ::progress, ::ready, ::fault)
+                        coded.scanBudget = scanBudget
                         link = coded
                         coded.start()
                     }
@@ -94,7 +95,7 @@ internal class DirectReceiver(
                 return
             }
             val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
-            open(null).bluetooth(peer, false, method, code, fixed, radio = link as? CodedLink)
+            open(null).bluetooth(peer, false, method, code, radio = link as? CodedLink)
         } catch (e: Exception) {
             runCatching { socket.close() }
             fault(if (e is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, e)

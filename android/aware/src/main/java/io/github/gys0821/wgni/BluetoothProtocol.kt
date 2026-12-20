@@ -25,10 +25,9 @@ internal object BluetoothProtocol {
     const val RECORD_OVERHEAD = 2 + TAG_BYTES
     private const val NONCE_BYTES = 12
 
-    private fun domain(transport: Transport, fixed: Boolean): String {
+    private fun domain(transport: Transport): String {
         require(transport.isBluetooth)
-        val mode = if (fixed) "fixed" else "once"
-        return "WGB2/${transport.name}/$mode/"
+        return "WGB2/${transport.name}/fixed/"
     }
 
     private fun hmac(key: ByteArray, data: ByteArray) = Mac.getInstance("HmacSHA256").run {
@@ -36,13 +35,21 @@ internal object BluetoothProtocol {
         doFinal(data)
     }
 
-    fun serviceId(transport: Transport, code: String, fixed: Boolean): UUID =
-        identifier(code, domain(transport, fixed) + "service/")
+    fun serviceId(transport: Transport, code: String): UUID =
+        identifier(code, domain(transport) + "service/")
 
     // Neither the public forward SDP record nor a BLE advertisement can derive
     // the reverse listener's UUID. WG03 uses the current standby secret here.
-    fun reverseId(code: String, fixed: Boolean) = identifier(code, domain(Transport.CLASSIC, fixed) + "reverse/")
-    fun beaconId(code: String, fixed: Boolean) = identifier(code, domain(Transport.CLASSIC, fixed) + "beacon/")
+    fun reverseId(code: String) = identifier(code, domain(Transport.CLASSIC) + "reverse/")
+    fun beaconId(code: String) = identifier(code, domain(Transport.CLASSIC) + "beacon/")
+
+    // Existing fixed-code peers always use this historical label for the
+    // outer, public role advertisement. The input is the beacon UUID, never
+    // a pairing code. Changing the label would break their scan filters.
+    fun beaconRoleId(service: UUID, provider: Boolean): UUID {
+        val role = if (provider) "provider" else "reverse"
+        return identifier("WGNI/beacon/$role/$service", "WGB2/CLASSIC/once/service/")
+    }
 
     private fun identifier(code: String, label: String): UUID {
         val bytes = hmac(code.toByteArray(), label.toByteArray())
@@ -53,10 +60,10 @@ internal object BluetoothProtocol {
     }
 
     fun authenticate(
-        peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean,
+        peer: PeerStream, host: Boolean, transport: Transport, code: String,
         companion: Boolean = false
     ): PeerStream {
-        val context = domain(transport, fixed)
+        val context = domain(transport)
         val secret = code.toByteArray()
         fun header(provider: Boolean) = (if (provider) "WGB2A" else "WGB2B").toByteArray()
         fun proof(sender: ByteArray, receiver: ByteArray) =

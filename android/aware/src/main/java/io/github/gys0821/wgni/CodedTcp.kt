@@ -3,34 +3,112 @@ package io.github.gys0821.wgni
 // gnirehtet can return 16 KiB TCP packets. On LE Coded that can hold up
 // IPv4 delivery and peer controls for seconds. Split only the relay's plain
 // data packets, before framing and encryption on the A-to-B path.
-internal object CodedTcp {
-    const val MTU = 1500
-    private const val IP = 20
-    private const val HEADERS = IP + 20
-    private const val TCP = 6
-    private const val ACK = 0x10
-    private const val PUSH_ACK = 0x18
+internal class CodedTcp(
+    maxTx: Int? = null,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
+    companion object {
+        const val MTU = 1500
+        private const val MEDIUM = 1024
+        const val MIN_SEGMENT = 768
+        private const val IP = 20
+        private const val HEADERS = IP + 20
+        private const val TCP = 6
+        private const val ACK = 0x10
+        private const val PUSH_ACK = 0x18
+        private const val MAX_TRIM = 32
+    }
+
+    // The LE CoC peer's maximum SDU size, independent of ATT and the link-layer PDU.
+    private val transmitSize = maxTx?.takeIf { it in 23..0xffff }
+
+    // One instance per provider sender. This limit includes the IP and TCP headers
+    // and has no effect on the VPN MTU, the CoC or other connections.
+    private val segment = ByteArray(MTU)
+    @Volatile var limit = MTU
+        private set
+    private var lastWrite = Long.MIN_VALUE
+    private var slowWrites = 0
+    private var quickWrites = 0
+    private var quickSince = 0L
+
+    // Measure completed writes, including the wait for the shared writer. A
+    // tiny final segment is not evidence of recovery. Ignore gaps between bursts.
+    private fun write(packet: ByteArray, size: Int, send: (ByteArray, Int) -> Unit) {
+        if (size < MIN_SEGMENT) return send(packet, size)
+        val start = clock()
+        send(packet, size)
+        val end = clock()
+        if (lastWrite != Long.MIN_VALUE && start - lastWrite >= 5_000) {
+            slowWrites = 0
+            quickWrites = 0
+        }
+        lastWrite = end
+        val elapsed = end - start
+        // Two long waits in four writes allow for short bursts of socket
+        // buffering. Require sustained recovery before trying a larger size.
+        slowWrites = ((slowWrites shl 1) and 0xf) or (if (elapsed >= 1_000) 1 else 0)
+        if (elapsed > 400 || limit == MTU) quickWrites = 0
+        else if (quickWrites++ == 0) quickSince = start
+        limit = when {
+            slowWrites.countOneBits() >= 2 -> if (limit == MTU) MEDIUM else MIN_SEGMENT
+            quickWrites >= 8 && end - quickSince >= 2_000 -> if (limit == MIN_SEGMENT) MEDIUM else MTU
+            else -> return
+        }
+        slowWrites = 0
+        quickWrites = 0
+    }
+
+    // Android can divide a single encrypted write into multiple CoC SDUs.
+    // Trim a small overflow only when the tail still fits in the same number
+    // of TCP packets and the whole remaining packet needs fewer socket writes.
+    private fun payloadLimit(remaining: Int, cap: Int): Int {
+        val normal = cap - HEADERS
+        val tx = transmitSize ?: return normal
+        val trim = (cap + BluetoothProtocol.RECORD_OVERHEAD) % tx
+        if (remaining <= normal || trim !in 1..MAX_TRIM || cap - trim < MIN_SEGMENT) return normal
+        val aligned = normal - trim
+        val full = (remaining - 1) / normal // All records except the last.
+        if (remaining > (full + 1) * aligned) return normal
+
+        fun writes(payload: Int) = (payload + HEADERS + BluetoothProtocol.RECORD_OVERHEAD + tx - 1) / tx
+        fun total(payload: Int) = full * writes(payload) + writes(remaining - full * payload)
+        return if (total(aligned) < total(normal)) aligned else normal
+    }
 
     /**
      * Returns the number of packets sent. [send] consumes the first n bytes
      * synchronously and must not modify or retain the buffer. One scratch
      * buffer is reused across segments. Any send failure aborts the transfer.
      */
-    fun forward(packet: ByteArray, size: Int, send: (ByteArray, Int) -> Unit): Int {
+    fun forward(
+        packet: ByteArray, size: Int, betweenSegments: () -> Unit = {}, send: (ByteArray, Int) -> Unit
+    ): Int {
         require(size in 0..packet.size)
-        if (size <= MTU || !eligible(packet, size)) {
+        if (size < MIN_SEGMENT || !eligible(packet, size)) {
             send(packet, size)
             return 1
         }
+        if (size <= limit) {
+            write(packet, size, send)
+            return 1
+        }
 
-        val segment = ByteArray(MTU)
         packet.copyInto(segment, endIndex = HEADERS)
         val id = packet.word(4)
         val sequence = (packet.word(24) shl 16) or packet.word(26)
         var count = 0
         var start = HEADERS
+        var cap = limit
+        var payload = payloadLimit(size - start, cap)
         while (start < size) {
-            val end = minOf(size, start + MTU - HEADERS)
+            // Exclude intervening ACK writes from the segment's adaptive timing.
+            if (count > 0) betweenSegments()
+            if (cap != limit) {
+                cap = limit
+                payload = payloadLimit(size - start, cap)
+            }
+            val end = minOf(size, start + payload)
             val length = HEADERS + (end - start)
             packet.copyInto(segment, HEADERS, start, end)
 
@@ -47,7 +125,7 @@ internal object CodedTcp {
             segment.putWord(36, 0)
             segment.putWord(10, checksum(segment, 0, IP))
             segment.putWord(36, tcpChecksum(segment, length))
-            send(segment, length)
+            write(segment, length, send)
             count++
             start = end
         }

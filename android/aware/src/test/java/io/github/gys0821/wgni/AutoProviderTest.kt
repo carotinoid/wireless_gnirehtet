@@ -41,7 +41,7 @@ class AutoProviderTest {
     private val switches = mutableListOf<Transport>()
     private val frequencies = mutableListOf<List<Int>>()
     private var connected = 0
-    private val provider = AutoProvider(app, main, code, true, 17L,
+    private val provider = AutoProvider(app, main, code, 17L,
         offers = setOf(Transport.CODED, Transport.AUTO),
         listening = { listening.add(it) }, progress = { progress.add(it) },
         selected = { method, _, enhanced -> selected.add(method to enhanced) },
@@ -117,6 +117,54 @@ class AutoProviderTest {
         bind(InetSocketAddress("127.0.0.1", 31416))
     }
 
+    private fun startWithClassic(methods: Set<Transport>): ClassicBeacon {
+        shadowOf(app).grantPermissions(BLUETOOTH_SCAN)
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE, true)
+        provider.start(methods)
+        // Keep the Coded candidate, without relying on a hardware PSM.
+        if (Transport.CODED in methods) {
+            getField<BluetoothConnector>(link<CodedLink>(Transport.CODED), "connector").close()
+        }
+        val classic = link<ClassicLink>(Transport.CLASSIC)
+        await { classic.stats.listening }
+        return getField(classic, "helper")
+    }
+
+    @Test fun codedGetsOneHeadStartWithoutDelayingTheRfcommListener() {
+        val both = setOf(Transport.CLASSIC, Transport.CODED)
+        val helper = startWithClassic(both)
+        assertFalse(getField<Boolean>(helper, "applied"))
+        loop.idleFor(Duration.ofMillis(7_999))
+        provider.refresh(both)
+        assertFalse(getField<Boolean>(helper, "applied"))
+        loop.idleFor(Duration.ofMillis(1))
+        assertTrue(getField<Boolean>(helper, "applied"))
+        assertTrue(link<ClassicLink>(Transport.CLASSIC).stats.listening)
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun losingCodedRestoresClassicImmediately() {
+        val helper = startWithClassic(setOf(Transport.CLASSIC, Transport.CODED))
+        provider.refresh(setOf(Transport.CLASSIC))
+        loop.idle()
+        assertTrue(getField<Boolean>(helper, "applied"))
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun closingBeforeTheHeadStartExpiresDoesNotRestartTheHelper() {
+        val helper = startWithClassic(setOf(Transport.CLASSIC, Transport.CODED))
+        provider.close()
+        loop.idleFor(Duration.ofSeconds(10))
+        assertTrue(getField<Boolean>(helper, "closed"))
+        assertFalse(getField<Boolean>(helper, "applied"))
+        assertTrue(failures.isEmpty())
+    }
+
+    @Test fun classicOnlyStartsFastEvenIfCodedIsInTheOffer() {
+        val helper = startWithClassic(setOf(Transport.CLASSIC))
+        assertTrue(getField<Boolean>(helper, "applied"))
+    }
+
     @Test fun stalledHandshakeAndInvalidProofDoNotRetireOtherListeners() {
         provider.start(methods + Transport.AUTO)
         val stalled = classicPeer()
@@ -154,7 +202,7 @@ class AutoProviderTest {
             val socket = classicPeer()
             val raw = shadowOf(socket)
             val classic = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink,
-                raw.inputStreamFeeder), false, Transport.CLASSIC, code, true)
+                raw.inputStreamFeeder), false, Transport.CLASSIC, code)
             awarePeer(true).use { tcp ->
                 val aware = PeerStream(tcp)
                 for (peer in listOf(aware, classic)) {

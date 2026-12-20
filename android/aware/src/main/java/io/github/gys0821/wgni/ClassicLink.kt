@@ -40,7 +40,6 @@ internal class ClassicLink(
     private var knownOnly = false
     private var fallbackScan = false
     private var firstWindow = true
-    private var reverseWindow = false
     private var nextReverse = 0L
     private var connector = newConnector()
 
@@ -63,10 +62,10 @@ internal class ClassicLink(
         bleFound = signals.bleFound, bleFailed = signals.bleFailed, remembered = signals.remembered
     )
 
-    fun assist(code: String, fixed: Boolean, budget: ScanWindow? = null) {
+    fun assist(code: String, budget: ScanWindow? = null) {
         if (started || closed || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return
-        reverseId = BluetoothProtocol.reverseId(code, fixed)
-        helper = ClassicBeacon(context, main, host, BluetoothProtocol.beaconId(code, fixed),
+        reverseId = BluetoothProtocol.reverseId(code)
+        helper = ClassicBeacon(context, main, host, BluetoothProtocol.beaconId(code),
             ::beaconFound, ::beaconStatus, if (host) null else budget)
     }
 
@@ -114,10 +113,9 @@ internal class ClassicLink(
             "advertising" -> {
                 signals = signals.copy(bleAdvertising = true)
                 if (!host && reverseListener != null && outgoing == null) {
-                    // Do not simultaneously dial each other. B keeps just
-                    // the reverse socket open while A searches for it.
-                    stopSearch()
-                    reverseWindow = true
+                    // A matching SDP record can start a dial, but only a connected
+                    // socket can win. Keep the original reverse deadline throughout.
+                    inquiry?.pauseForReverse()
                     main.postDelayed(endReverse, REVERSE_MS)
                 }
             }
@@ -177,13 +175,18 @@ internal class ClassicLink(
         reverseListener?.close()
         reverseListener = null
         helper?.stopReverse()
-        if (!closed && provider == null && outgoing == null && (reverseWindow || inquiry == null)) {
-            reverseWindow = false
-            main.removeCallbacks(endReverse)
-            main.removeCallbacks(offerReverse)
-            search()
-            main.postDelayed(offerReverse, FORWARD_MS)
-        }
+        main.removeCallbacks(endReverse)
+        if (closed || provider != null || outgoing != null) return
+        if (signals.dials >= MAX_DIALS) return failed(Fault.BT_CONNECT, null)
+        resumeSearch()
+    }
+
+    private fun resumeSearch() {
+        val engine = inquiry
+        if (engine != null && !engine.pausedForReverse) return
+        main.removeCallbacks(offerReverse)
+        if (engine == null) search() else engine.resumeAfterReverse()
+        if (!closed) main.postDelayed(offerReverse, FORWARD_MS)
     }
 
     private val endReverse = Runnable {
@@ -197,7 +200,7 @@ internal class ClassicLink(
         if (closed || inquiry != null || outgoing != null) return
         val target = if (host) requireNotNull(reverseId) else service
         val engine = ClassicInquiry(context, main, target, previousService, saved, { device ->
-            stopSearch()
+            if (inquiry?.pausedForReverse != true) stopSearch()
             dial(device)
         }, { fault, error ->
             stopSearch()
@@ -227,7 +230,7 @@ internal class ClassicLink(
         if (!host) {
             main.removeCallbacks(offerReverse)
             provider = device
-            stopReverseListener()
+            if (inquiry?.pausedForReverse != true) stopReverseListener()
             // A saved address can be stale. Keep other helpers until RFCOMM
             // really opens, and leave the UI in discovery on a failed hint.
             if (!fallbackScan) progress()
@@ -254,8 +257,18 @@ internal class ClassicLink(
         cancelDial()
         if (host || closed) return
         provider = null
-        if (knownOnly || issue != Fault.BT_CONNECT || signals.dials >= 3) return failed(issue, error)
+        if (knownOnly || issue != Fault.BT_CONNECT) return failed(issue, error)
+        if (signals.dials >= MAX_DIALS) {
+            // The final outbound attempt cannot take away a pending inbound accept.
+            if (reverseListener == null) failed(issue, error)
+            return
+        }
         connector = newConnector()
+        val engine = inquiry
+        if (engine?.pausedForReverse == true) {
+            if (reverseListener != null) engine.forwardDialFailed() else resumeSearch()
+            return
+        }
         if (fallbackScan) {
             // A stored address may be stale. Search from scratch, allowing
             // the same phone to answer a fresh service lookup.
@@ -273,10 +286,11 @@ internal class ClassicLink(
         }
         if (!host && reverse) provider = socket.remoteDevice
         signals = signals.copy(reverse = reverse)
+        val reportProgress = host || fallbackScan || (reverse && outgoing == null)
         // The winning connector has handed off its socket. Closing everything
         // else also invalidates callbacks posted by a losing connection.
         close()
-        if (host || reverse || fallbackScan) progress()
+        if (reportProgress) progress()
         ready(socket)
     }
 
@@ -299,6 +313,7 @@ internal class ClassicLink(
     }
 
     private companion object {
+        const val MAX_DIALS = 3
         const val FORWARD_MS = 14_000L
         const val REVERSE_MS = 24_000L
     }

@@ -62,7 +62,7 @@ internal class PeerWire(
     private val onBoost: (() -> Unit)? = null,
     private val onCoding: ((Int) -> Unit)? = null,
     private val onCompanion: (() -> Unit)? = null,
-    coded: Boolean = false
+    private val coded: Boolean = false
 ) : Closeable {
     private companion object {
         const val PING = 1
@@ -79,6 +79,8 @@ internal class PeerWire(
         const val CODED_RESPONSE_MS = 15_000L
         const val MAX_MISSES = 3
         const val CODED_MAX_MISSES = 4
+        const val CODED_PING_DELAY_MS = 1_000L
+        const val CODED_LIMIT_MS = IDLE_MS + (CODED_MAX_MISSES + 1) * CODED_RESPONSE_MS
         const val STOP_MS = 300L
     }
 
@@ -109,6 +111,7 @@ internal class PeerWire(
     private var nextCoding = lastReceived
     private var deadline = lastReceived + IDLE_MS
     @Volatile private var probes = 0
+    private var unansweredPings = 0
     @Volatile var pings = 0
         private set
     @Volatile var pongs = 0
@@ -121,6 +124,12 @@ internal class PeerWire(
     }
 
     @Synchronized fun lastResponseMs(): Long = (clock() - lastReceived).coerceAtLeast(0)
+
+    // Give a receiver that lost its CoC first a chance to find A before
+    // its own WG03 recovery deadline. A blocked writer alone is insufficient.
+    @Synchronized fun needsCodedStandby(): Boolean =
+        coded && host && started && state == State.OPEN && unansweredPings >= 2 &&
+            clock() - lastReceived >= IDLE_MS + 2 * CODED_RESPONSE_MS
 
     // The sole reader consumes every control locally. Only an explicit STOP
     // returns -1. An EOF, including mid-frame, remains a transport failure.
@@ -305,7 +314,7 @@ internal class PeerWire(
         return writeFrames(buf, 0, total)
     }
 
-    // Validate the entire Classic group before exposing any of it to the
+    // Validate the entire Bluetooth group before exposing any of it to the
     // encrypted stream. A control byte can never be injected as a packet.
     fun writeBatch(buf: ByteArray, offset: Int, size: Int): Int {
         if (offset < 0 || size < 20 || offset > buf.size - size) throw IOException("Invalid IPv4 batch")
@@ -332,6 +341,7 @@ internal class PeerWire(
         lastReceived = clock()
         deadline = lastReceived + IDLE_MS
         probes = 0
+        unansweredPings = 0
         if (first == PING) enqueue(PONG)
         if (first == PONG) pongs++
         return true
@@ -359,7 +369,7 @@ internal class PeerWire(
                 probes++
                 deadline = now + responseMs
                 scheduleCheck(responseMs)
-                enqueue(PING)
+                enqueue(PING, now)
                 // Signal the first missed response interval once per quiet spell.
                 if (probes != 2) return
             }
@@ -368,9 +378,27 @@ internal class PeerWire(
         try { onTimeout() } finally { shutdown() }
     }
 
+    // A slow CoC write can hold a PING behind a whole packet through several
+    // checks. Allow a full response interval only after the PING actually left
+    // the writer. The existing timer rechecks this deadline. A blocked writer
+    // alone buys no time, and outgoing traffic never resets the peer's clock.
+    @Synchronized private fun pingWritten(queuedAt: Long) {
+        // Responses can race the socket write. Ignore completions from
+        // a previous quiet period, even in the same clock tick.
+        if (queuedAt > lastReceived) unansweredPings++
+        if (coded && state == State.OPEN && probes == maxMisses && queuedAt >= lastReceived) {
+            val sentAt = clock()
+            if (sentAt - queuedAt >= CODED_PING_DELAY_MS) {
+                val until = minOf(sentAt + responseMs, lastReceived + CODED_LIMIT_MS)
+                deadline = maxOf(deadline, until)
+            }
+        }
+        pings++
+    }
+
     // Called with the state lock held. No socket write can hold that lock or
     // the timer thread. Coalesce controls if the socket is backpressured.
-    private fun enqueue(signal: Int) {
+    private fun enqueue(signal: Int, queuedAt: Long = 0L) {
         if (!pending.add(signal)) return
         writer.execute {
             try {
@@ -385,7 +413,7 @@ internal class PeerWire(
                         if (signal == CODING) output.write(byteArrayOf(CODING.toByte(), coding.toByte()))
                         else output.write(signal)
                         // A queued check may be coalesced or stuck behind a data write.
-                        if (signal == PING) pings++
+                        if (signal == PING) pingWritten(queuedAt)
                     }
                 }
             } catch (e: Exception) {

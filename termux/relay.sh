@@ -23,7 +23,7 @@ elif [[ $# -gt 0 ]]; then
     echo 'Usage · bash relay.sh [--timer | --set-pin]' >&2
     exit 1
 fi
-echo 'Starting relay. In WGNI Aware, tap Start sharing or Allow connections. Press Ctrl+C to stop the relay.'
+echo 'Starting relay. In WGNI Aware, tap Allow connections. Press Ctrl+C to stop the relay.'
 # The upstream process logs every destination at info level. Do not record that traffic.
 ./gnirehtet relay >/dev/null 2>&1 || {
     rc=$?

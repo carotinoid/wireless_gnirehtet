@@ -38,16 +38,16 @@ class ClassicMemoryTest {
     }
 
     @Test fun onlyAnExistingReceiverCodeCanOwnAnAddress() {
-        val oneTime = PairCode.generate()
-        memory.save(oneTime, device)
+        val unsavedCode = PairCode.generate()
+        memory.save(unsavedCode, device)
         codes.save(true, code)
         memory.save(code, device)
         assertFalse(file.exists())
         codes.save(false, code)
-        memory.save(oneTime, other)
+        memory.save(unsavedCode, other)
         assertFalse(file.exists())
         memory.save(code, device)
-        assertNull(memory.load(oneTime))
+        assertNull(memory.load(unsavedCode))
         codes.forget(true)
         codes.save(false, code.lowercase())
         assertEquals(device, memory.load(code))

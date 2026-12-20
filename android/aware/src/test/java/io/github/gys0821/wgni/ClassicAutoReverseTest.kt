@@ -80,7 +80,7 @@ class ClassicAutoReverseTest {
     }
 
     private fun start(session: StandbySession? = null) {
-        host = AutoProvider(app, main, code, true, 17L, methods, listening = {}, progress = {},
+        host = AutoProvider(app, main, code, 17L, methods, listening = {}, progress = {},
             selected = { method, _, _ -> selected.add(method) }, frequencies = {}, connected = { connected++ },
             checkQuality = {}, requestSwitch = {},
             failed = { method, _, fault, _ -> failures.add(method to fault) },
@@ -120,7 +120,7 @@ class ClassicAutoReverseTest {
             start(session)
             val other = aware
             val key = session?.secret(Transport.CLASSIC) ?: code
-            val id = BluetoothProtocol.reverseId(key, true)
+            val id = BluetoothProtocol.reverseId(key)
             val candidate = candidates.getValue(Transport.CLASSIC)
             serviceResult(id)
             await { getField<Transfer?>(candidate, "transfer") != null }
@@ -138,7 +138,7 @@ class ClassicAutoReverseTest {
             val raw = shadowOf(socket)
             await { raw.outputStreamSink.available() > 0 }
             val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-                false, Transport.CLASSIC, key, true)
+                false, Transport.CLASSIC, key)
             assertEquals(0x57473033, peer.input.readInt())
             assertEquals(17L, peer.input.readLong())
             assertEquals(3, peer.input.readUnsignedByte())
@@ -170,7 +170,7 @@ class ClassicAutoReverseTest {
         val other = aware
         val retired = classic
         host.refresh(setOf(Transport.AWARE))
-        serviceResult(BluetoothProtocol.reverseId(code, true))
+        serviceResult(BluetoothProtocol.reverseId(code))
         ReflectionHelpers.callInstanceMethod<Unit>(retired, "beaconFound", from(BluetoothDevice::class.java, null))
         loop.idleFor(Duration.ofSeconds(25))
         assertSame(other, aware)

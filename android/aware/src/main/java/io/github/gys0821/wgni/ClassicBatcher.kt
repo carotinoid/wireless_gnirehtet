@@ -88,23 +88,23 @@ internal class ClassicBatcher(
         var offset = 0
         while (!closed && offset < total) {
             var end = offset
-            var acks = false
-            var limit = BATCH
+            var ackRunBytes = 0
+            var saved = 0
             while (end < total) {
                 val n = Frames.completeSize(sending, end, total)
                 if (n == 0) throw IOException("Invalid IPv4 frame")
-                val ack = host && n == BluetoothRelay.ACK_SIZE && BluetoothRelay.isAck(sending, end)
-                // Preserve A's separate, bounded ACK metric. A single larger
-                // IP packet travels intact, without any following packets.
-                if (end == offset) {
-                    acks = ack
-                    if (acks) limit = BluetoothRelay.CLASSIC_ACK_LIMIT
-                } else if (acks != ack || end + n - offset > limit) break
+                // An oversized packet travels intact and alone.
+                if (end != offset && end + n - offset > BATCH) break
+                // Keep queued data and ACKs in order in the same record.
+                // Bound and count only consecutive pure ACKs from the relay.
+                if (host && n == BluetoothRelay.ACK_SIZE && BluetoothRelay.isAck(sending, end)) {
+                    if (ackRunBytes >= BluetoothRelay.CLASSIC_ACK_LIMIT) break
+                    if (ackRunBytes > 0) saved += BluetoothProtocol.RECORD_OVERHEAD
+                    ackRunBytes += n
+                } else ackRunBytes = 0
                 end += n
             }
-            val size = end - offset
-            val saved = if (acks) (size / BluetoothRelay.ACK_SIZE - 1) * BluetoothProtocol.RECORD_OVERHEAD else 0
-            if (!closed) send(sending, offset, size, saved)
+            if (!closed) send(sending, offset, end - offset, saved)
             offset = end
         }
     }

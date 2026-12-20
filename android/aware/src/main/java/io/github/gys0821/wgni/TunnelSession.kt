@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 internal interface TunDevice : Closeable {
     fun poll(): Boolean
     fun read(packet: ByteArray): Int
-    // False indicates a packet discarded because the nonblocking queue was full.
+    // False means EAGAIN. No part of the packet was written.
     fun write(packet: ByteArray, size: Int): Boolean
 }
 
@@ -50,7 +50,7 @@ internal class AndroidTun(private val tun: ParcelFileDescriptor) : TunDevice {
             if (Os.write(fd, packet, 0, size) != size) throw IOException("Partial VPN packet")
             return true
         } catch (e: ErrnoException) {
-            // Drop a full packet if the TUN queue is full. Never split it.
+            // Only a full queue can be retried. Never retry a partial write.
             if (e.errno != OsConstants.EAGAIN) throw e
             return false
         }

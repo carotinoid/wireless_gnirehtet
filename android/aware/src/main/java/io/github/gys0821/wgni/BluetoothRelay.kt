@@ -25,6 +25,9 @@ internal class BluetoothRelay(input: InputStream, transport: Transport) : Buffer
         // count - pos is entirely in memory. available() would also include
         // kernel estimates, which are unsafe for a speculative readFully().
         while (end + ACK_SIZE <= limit && count - pos >= ACK_SIZE && isAck(buf, pos)) {
+            // A Coded group is scheduled as one unit, so all its ACKs
+            // must have the same ordering dependencies.
+            if (coded && !sameFlow(packet, buf, pos)) break
             buf.copyInto(packet, end, pos, pos + ACK_SIZE)
             pos += ACK_SIZE
             end += ACK_SIZE
@@ -35,6 +38,14 @@ internal class BluetoothRelay(input: InputStream, transport: Transport) : Buffer
     companion object {
         const val ACK_SIZE = 40
         const val CLASSIC_ACK_LIMIT = 8 * ACK_SIZE
+
+        // Both packets are TCP or UDP over ordinary IPv4. Compare protocol,
+        // addresses and both ports without hashing or allocation.
+        fun sameFlow(a: ByteArray, b: ByteArray, offset: Int = 0): Boolean {
+            if (a[9] != b[offset + 9]) return false
+            for (i in 12..23) if (a[i] != b[offset + i]) return false
+            return true
+        }
 
         // Plain IPv4 + TCP ACK emitted by gnirehtet, no payload, options or
         // fragmentation. Keep every ACK, including duplicates and window updates.

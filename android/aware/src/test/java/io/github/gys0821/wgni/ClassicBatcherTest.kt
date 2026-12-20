@@ -60,21 +60,43 @@ class ClassicBatcherTest {
         assertNull(writes.poll())
     }
 
+    @Test fun providerPacksInterleavedAcksAndDataUpToTheRecordBoundary() = blocked(true) { batcher ->
+        val ack = relayTcpPacket(40, flags = 0x10)
+        val data = relayTcpPacket(350)
+        val tail = relayTcpPacket(42)
+        repeat(10) {
+            batcher.enqueue(ack, ack.size)
+            batcher.enqueue(data, data.size)
+        }
+        batcher.enqueue(tail, tail.size)
+        batcher.enqueue(ack, ack.size)
+        release.countDown()
+        // Ten isolated ACKs fit in one 3,942-byte batch. None are consecutive.
+        expect(List(10) { ack + data }.reduce(ByteArray::plus) + tail)
+        expect(ack)
+    }
+
     @Test fun onlyTheProvidersCompletePureAckGroupsCountAsAckSavings() = blocked(true) { batcher ->
         val ack = relayTcpPacket(40, flags = 0x10)
         val acks = List(8) { ack }.reduce(ByteArray::plus)
         val syn = relayTcpPacket(40, flags = 0x12)
-        val relay = BluetoothRelay((syn + acks + ack + syn + ack + ack).inputStream(), Transport.CLASSIC)
+        val mixed = ack + syn + ack + ack + syn + ack + ack
+        val relay = BluetoothRelay((acks + mixed).inputStream(), Transport.CLASSIC)
         val input = DataInputStream(relay)
         val buf = ByteArray(65535)
-        repeat(5) { batcher.enqueue(buf, Frames.read(input, buf), relay) }
+        repeat(6) { batcher.enqueue(buf, Frames.read(input, buf), relay) }
         assertEquals(-1, input.read())
         release.countDown()
-        expect(syn)
         expect(acks, 7 * BluetoothProtocol.RECORD_OVERHEAD)
-        expect(ack)
-        expect(syn)
-        expect(ack + ack, BluetoothProtocol.RECORD_OVERHEAD)
+        expect(mixed, 2 * BluetoothProtocol.RECORD_OVERHEAD)
+    }
+
+    @Test fun receiverTreatsLongAckRunsAsOrdinaryPackets() = blocked(false) { batcher ->
+        val ack = relayTcpPacket(40, flags = 0x10)
+        repeat(9) { batcher.enqueue(ack, ack.size) }
+        batcher.enqueue(idle, idle.size)
+        release.countDown()
+        expect(List(9) { ack }.reduce(ByteArray::plus) + idle)
     }
 
     @Test fun shutdownUnblocksProducerAndDiscardsFullStagingBuffer() = blocked(false) { batcher ->

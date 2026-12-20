@@ -126,8 +126,8 @@ class TransferSessionTest {
                                 inbound = server.accept()
                                 // Reversing the socket must never reverse WGB2 roles or move the relay to B.
                                 val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
-                                guest.bluetooth(stream(bSocket), false, transport, code, true)
-                                host.bluetooth(stream(aSocket), true, transport, code, true, server.localPort)
+                                guest.bluetooth(stream(bSocket), false, transport, code)
+                                host.bluetooth(stream(aSocket), true, transport, code, server.localPort)
                             }
                             server.accept().use { relay ->
                                 relay.soTimeout = 3000
@@ -190,7 +190,26 @@ class TransferSessionTest {
                                 assertEquals(5 * bytes + tcp.size, guest.sample().received)
                                 assertNull(quality.poll())
                                 assertNull(tun.incoming.poll())
-                                if (round == 0) verifyRelayDownload(relay, tun, transport)
+                                if (round == 0) {
+                                    verifyRelayDownload(relay, tun, transport)
+                                    val delay = host.sample().ackDelay
+                                    if (transport == Transport.CODED) {
+                                        assertEquals(9L, delay?.count)
+                                        assertEquals(0L, delay?.prioritized)
+                                    } else assertNull(delay)
+                                } else assertNull(host.sample().ackDelay)
+                                assertNull(guest.sample().ackDelay)
+                                if (transport == Transport.CODED) {
+                                    // A transient TUN refusal must not lose or duplicate
+                                    // a TCP packet or count the successful retry as a drop.
+                                    val data = relayTcpPacket(400)
+                                    tun.dropNext = 1
+                                    relay.getOutputStream().write(data + udp)
+                                    assertArrayEquals(data, tun.incoming.next())
+                                    assertArrayEquals(udp, tun.incoming.next())
+                                    assertEquals(2L, guest.sample().dropped)
+                                    assertNull(quality.poll())
+                                }
                                 if (round == 1) host.requestStop()
                                 host.close()
                                 assertEquals(if (round == 1) "REMOTE_STOP" else "PEER_READ", b.next())
@@ -291,8 +310,8 @@ class TransferSessionTest {
                     val outbound = Socket(local, server.localPort)
                     val inbound = server.accept()
                     val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
-                    guest.bluetooth(stream(bSocket), false, method, code.reversed(), false)
-                    host.bluetooth(stream(aSocket), true, method, code, false, server.localPort)
+                    guest.bluetooth(stream(bSocket), false, method, code.reversed())
+                    host.bluetooth(stream(aSocket), true, method, code, server.localPort)
                     assertEquals("BT_AUTH", a.next())
                     assertEquals("BT_AUTH", b.next())
                     server.soTimeout = 100
@@ -307,9 +326,9 @@ class TransferSessionTest {
             listener().use { server ->
                 Socket(local, server.localPort).use { socket ->
                     socket.soTimeout = 3000
-                    host.bluetooth(stream(server.accept()), true, Transport.CLASSIC, code, false, server.localPort)
+                    host.bluetooth(stream(server.accept()), true, Transport.CLASSIC, code, server.localPort)
                     val raw = stream(socket)
-                    val secure = BluetoothProtocol.authenticate(raw, false, Transport.CLASSIC, code, false)
+                    val secure = BluetoothProtocol.authenticate(raw, false, Transport.CLASSIC, code)
                     assertEquals(0x57473031, secure.input.readInt())
                     assertEquals(window, secure.input.readLong())
                     // Correct length and ACK byte, forged authentication tag.
@@ -399,8 +418,8 @@ class TransferSessionTest {
                     listener().use { server ->
                         val outbound = Socket(local, server.localPort)
                         val inbound = server.accept()
-                        guest.bluetooth(stream(outbound), false, Transport.CODED, code, true)
-                        host.bluetooth(stream(inbound), true, Transport.CODED, code, true, server.localPort)
+                        guest.bluetooth(stream(outbound), false, Transport.CODED, code)
+                        host.bluetooth(stream(inbound), true, Transport.CODED, code, server.localPort)
                         server.accept().use { relay ->
                             relay.soTimeout = 3000
                             DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)
@@ -420,11 +439,15 @@ class TransferSessionTest {
                             assertArrayEquals(q1 + udp, received)
                             assertEquals(1L, cache.coalesced)
 
-                            // Relay replies once; both q1 and q2 arrive on TUN.
+                            // An unrelated TCP ACK still reaches the TUN and is counted
+                            // once, even as the next DNS reply fans out to both waiters.
+                            val downAck = relayTcpPacket(40, flags = 0x10)
                             val r1 = dnsPacket(true, 0x1001, 51001)
-                            relay.getOutputStream().write(r1)
+                            relay.getOutputStream().write(downAck + r1)
+                            assertArrayEquals(downAck, tun.incoming.next())
                             val first = tun.incoming.next()
                             val second = tun.incoming.next()
+                            assertEquals(1L, host.sample().ackDelay?.count)
                             assertNotNull(first)
                             assertNotNull(second)
                             val ports = setOf(
@@ -444,12 +467,33 @@ class TransferSessionTest {
                             assertEquals(1L, cache.hits)
                             assertEquals(received.size.toLong(), guest.sample().sent)
 
-                            // A local reply can also hit a full TUN queue.
+                            // Only the ACK and UDP should reach the relay. Receiving the
+                            // UDP also confirms the writer has finished counting the ACK.
+                            val upAck = sealRelayPacket(downAck.clone().apply {
+                                clientIp.address.copyInto(this, 12)
+                                dnsServer.address.copyInto(this, 16)
+                            })
+                            tun.send(upAck)
+                            tun.send(udp)
+                            val forwarded = ByteArray(upAck.size + udp.size)
+                            DataInputStream(relay.getInputStream()).readFully(forwarded)
+                            assertArrayEquals(upAck + udp, forwarded)
+                            assertEquals(1L, guest.sample().ackDelay?.count)
+
+                            // Retry the same cached response without another wire query.
                             tun.dropNext = 1
+                            tun.send(q3)
+                            val retried = requireNotNull(tun.incoming.next())
+                            assertArrayEquals(cached.copyOfRange(20, cached.size), retried.copyOfRange(20, retried.size))
+                            assertEquals(0L, guest.sample().dropped)
+                            assertNull(quality.poll())
+                            // Persistent backpressure still counts as one final drop.
+                            tun.dropNext = 4
                             tun.send(q3)
                             assertEquals(true, quality.next())
                             assertEquals(1L, guest.sample().dropped)
-                            assertEquals(2L, cache.hits)
+                            assertEquals(3L, cache.hits)
+                            assertEquals((received.size + forwarded.size).toLong(), guest.sample().sent)
                             assertNull(tun.incoming.poll())
                             host.requestStop()
                             host.close()
