@@ -141,8 +141,8 @@ class StandbySessionTest {
                                 val outbound = Socket(local, server.localPort)
                                 val inbound = server.accept()
                                 val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
-                                b.bluetooth(PeerStream(bSocket), false, method, secret, true)
-                                a.bluetooth(PeerStream(aSocket), true, method, secret, true, server.localPort)
+                                b.bluetooth(PeerStream(bSocket), false, method, secret)
+                                a.bluetooth(PeerStream(aSocket), true, method, secret, server.localPort)
                             }
                             server.accept().use { relay ->
                                 relay.soTimeout = 3000
@@ -194,8 +194,8 @@ class StandbySessionTest {
                         server().use { server ->
                             val outbound = Socket(local, server.localPort)
                             a.bluetooth(PeerStream(outbound), true, method, StandbySession().secret(method),
-                                true, server.localPort)
-                            b.bluetooth(PeerStream(server.accept()), false, method, token.secret(method), true)
+                                server.localPort)
+                            b.bluetooth(PeerStream(server.accept()), false, method, token.secret(method))
                             assertEquals("BT_AUTH", provider.poll(3, SECONDS))
                             assertEquals("BT_AUTH", next())
                             tun.send(byteArrayOf(1))

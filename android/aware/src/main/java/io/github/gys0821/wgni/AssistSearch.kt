@@ -13,7 +13,6 @@ internal class AssistSearch(
     private val main: Handler,
     private val session: StandbySession,
     private val window: Long,
-    private val fixed: Boolean,
     private val provider: BluetoothDevice?,
     private val target: Transport,
     private val protect: (Socket) -> Boolean,
@@ -45,7 +44,7 @@ internal class AssistSearch(
     private inner class Probe(private val method: Transport) : Closeable {
         private var transfer: Transfer? = null
         private val deadline = Runnable { finish(false) }
-        private val radio = DirectReceiver(context, main, method, session.secret(method), fixed,
+        private val radio = DirectReceiver(context, main, method, session.secret(method),
             if (method == Transport.CLASSIC) provider else null,
             stage = {}, frequencies = {}, open = {
                 Transfer(protect = protect, establish = { null }, active = {},

@@ -4,15 +4,10 @@
     <string name="intro">WGNI 可通过 Wi-Fi Aware、经典蓝牙或低功耗蓝牙长距离模式共享互联网连接。请在 A 上选择“自动”，再由 B 选择连接方式，也可在两台设备上指定相同的方式。</string>
     <string name="provider">A · 提供端</string>
     <string name="receiver">B · 接收端</string>
-    <string name="provide_help">请使用移动数据或可上网的 VPN。在 Termux 中运行中继，然后点按“开始共享”获取连接代码。</string>
-    <string name="receive_help">请输入 A 上显示的代码，然后批准 VPN 连接请求。代码中可以包含空格。</string>
-    <string name="start_provider">开始共享</string>
     <string name="start_receiver">连接</string>
     <string name="stop">断开连接</string>
-    <string name="key_label">一次性代码</string>
     <string name="enter_key">16 位代码</string>
-    <string name="invalid_key">请核对 A 上显示的 16 位字母和数字。</string>
-    <string name="safety">请仅在可信的 B 上输入代码。B 也能访问 Termux 可达的内网。断开连接后，在 A 的 Termux 中按 Ctrl+C。</string>
+    <string name="invalid_key">请核对两台设备上的 16 位字母和数字。</string>
     <string name="idle">可以连接</string>
     <string name="permission">请授予“附近的设备”权限。Android 11 和 12 需要精确位置权限，并且要开启定位服务。</string>
     <string name="vpn_permission">请在 B 上批准 VPN 连接请求。</string>
@@ -26,7 +21,7 @@
     <string name="dns_config_error">无法使用已保存的 DNS 设置。请在 B 上检查并重新保存 DNS 设置。</string>
     <string name="dns_delay">已连接 · DNS 响应延迟\n请检查无线连接、A 的互联网连接和 B 的 DNS 设置。</string>
     <string name="relay_error">请在 A 的 Termux 中启动中继后重试。</string>
-    <string name="timeout">连接超时。请将两台设备靠近，再使用新代码重试。</string>
+    <string name="timeout">连接超时。请将两台设备靠近后重试。</string>
     <string name="aware_session">Android 已结束 Wi-Fi Aware 会话。请检查两台设备的 Wi-Fi 状态。</string>
     <string name="discovery_ended">设备发现已结束。请在 A 上重新开始共享，并在 B 上重新连接。</string>
     <string name="data_unavailable">无法建立 Wi-Fi Aware 连接。请将两台设备靠近后重试。</string>
@@ -46,9 +41,8 @@
     <string name="peer_io_error">设备间的数据传输已中断。请同时查看另一台设备的诊断信息。</string>
     <string name="failed">无法建立连接。请检查所选连接方式是否可用以及应用权限是否齐全。</string>
     <string name="notification">正在使用 WGNI 连接</string>
-    <string name="once">一次性代码</string>
     <string name="fixed">固定代码</string>
-    <string name="fixed_provider_help">请在 Termux 中启动中继，然后点按“允许连接”。B 断开连接后，A 会继续等待下一次连接。</string>
+    <string name="fixed_provider_help">请在 A 和 B 上保存相同的固定代码。在 Termux 中启动中继，然后点按“允许连接”。B 断开连接后，A 会继续等待下一次连接。</string>
     <string name="fixed_receiver_help">请保存与 A 相同的固定代码，然后点按“连接”。如果两台设备均支持自动恢复，连接中断后 B 会自动尝试重新连接。</string>
     <string name="fixed_notice">知道代码的设备可连接并访问 Termux 可达的内网，每次仅限一台。如需撤销访问权限，请在 A 上点按“停止允许连接”，然后修改代码。</string>
     <string name="fixed_saved_host">A · 已保存提供端的固定代码</string>

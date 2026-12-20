@@ -43,8 +43,8 @@ class CodedHintTest {
     }
 
     @Test fun codedPeersExchangeHintsOnlyFromBAndKeepPacketsIntactInBothDirections() = sockets { a, b ->
-        val accept = worker { BluetoothProtocol.authenticate(a, true, Transport.CODED, code, true) }
-        val receiver = BluetoothProtocol.authenticate(b, false, Transport.CODED, code, true)
+        val accept = worker { BluetoothProtocol.authenticate(a, true, Transport.CODED, code) }
+        val receiver = BluetoothProtocol.authenticate(b, false, Transport.CODED, code)
         val provider = accept.get(3, SECONDS)
         assertTrue(provider.codedHints)
         assertTrue(receiver.codedHints)
@@ -81,7 +81,7 @@ class CodedHintTest {
     // Reproduce the original WGB2 exchange independently. The legacy endpoint
     // treats the new prefix as random bytes in an unchanged 37-byte greeting.
     private fun legacy(method: Transport, host: Boolean, alterPrefix: Boolean = false) = sockets { a, b ->
-        val result = worker { runCatching { BluetoothProtocol.authenticate(a, host, method, code, false) } }
+        val result = worker { runCatching { BluetoothProtocol.authenticate(a, host, method, code) } }
         val remote = ByteArray(37).also(b.input::readFully)
         val prefix = "WGCOD1".toByteArray()
         if (method == Transport.CODED) assertArrayEquals(prefix, remote.copyOfRange(5, 5 + prefix.size))
@@ -91,7 +91,7 @@ class CodedHintTest {
         b.output.write(local)
         fun proof(first: ByteArray, second: ByteArray) = Mac.getInstance("HmacSHA256").run {
             init(SecretKeySpec(code.toByteArray(), algorithm))
-            doFinal("WGB2/${method.name}/once/proof/".toByteArray() + first + second)
+            doFinal("WGB2/${method.name}/fixed/proof/".toByteArray() + first + second)
         }
         assertArrayEquals(proof(remote, local), ByteArray(32).also(b.input::readFully))
         if (alterPrefix) local[5]++

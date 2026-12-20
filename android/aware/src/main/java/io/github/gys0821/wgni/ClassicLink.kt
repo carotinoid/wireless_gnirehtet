@@ -62,10 +62,10 @@ internal class ClassicLink(
         bleFound = signals.bleFound, bleFailed = signals.bleFailed, remembered = signals.remembered
     )
 
-    fun assist(code: String, fixed: Boolean, budget: ScanWindow? = null) {
+    fun assist(code: String, budget: ScanWindow? = null) {
         if (started || closed || !context.packageManager.hasSystemFeature(PackageManager.FEATURE_BLUETOOTH_LE)) return
-        reverseId = BluetoothProtocol.reverseId(code, fixed)
-        helper = ClassicBeacon(context, main, host, BluetoothProtocol.beaconId(code, fixed),
+        reverseId = BluetoothProtocol.reverseId(code)
+        helper = ClassicBeacon(context, main, host, BluetoothProtocol.beaconId(code),
             ::beaconFound, ::beaconStatus, if (host) null else budget)
     }
 

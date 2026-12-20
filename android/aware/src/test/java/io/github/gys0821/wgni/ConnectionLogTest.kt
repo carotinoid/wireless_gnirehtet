@@ -43,29 +43,29 @@ class ConnectionLogTest {
     }
 
     @Test fun rowsSurviveReopeningAndWrapInInsertionOrder() {
-        repeat(107) { history.record(false, true, LogEvent.RECONNECTING, value = it + 1L) }
+        repeat(107) { history.record(false, LogEvent.RECONNECTING, value = it + 1L) }
         val reopened = ConnectionLog(app)
         assertEquals((107L downTo 8L).toList(), reopened.entries().map { it.value })
         reopened.clear()
         assertTrue(history.entries().isEmpty())
-        history.record(true, false, LogEvent.CONNECTED)
+        history.record(true, LogEvent.CONNECTED)
         assertEquals(LogEvent.CONNECTED, reopened.entries().single().event)
     }
 
     @Test fun malformedOrUnknownRowsDoNotBreakTheLog() {
-        repeat(3) { history.record(true, true, LogEvent.STANDBY) }
+        repeat(3) { history.record(true, LogEvent.STANDBY) }
         val prefs = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE)
         prefs.edit().putString("2", "bad JSON")
             .putString("3", prefs.getString("3", "")!!.replace("STANDBY", "UNRECOGNIZED")).apply()
         assertEquals(1L, history.entries().single().id)
-        history.record(true, true, LogEvent.STOPPED)
+        history.record(true, LogEvent.STOPPED)
         assertEquals(listOf(4L, 1L), history.entries().map { it.id })
     }
 
     @Test fun mainOpensLogAndDiagnosticsSeparatelyWithoutLoggingNavigation() {
         val mainScreen = Robolectric.buildActivity(MainActivity::class.java).setup()
         val home = mainScreen.get()
-        for (id in listOf(R.id.receiver, R.id.fixed, R.id.provider, R.id.open_log)) {
+        for (id in listOf(R.id.receiver, R.id.provider, R.id.open_log)) {
             home.findViewById<View>(id).performClick()
         }
         assertEquals(ConnectionLogActivity::class.java.name, shadowOf(home).nextStartedActivity.component?.className)
@@ -78,19 +78,19 @@ class ConnectionLogTest {
     @Test @Config(sdk = [30, 35])
     fun liveUpdatesAndConfirmedClearLeaveSharingAndSettingsAlone() {
         val choices = app.getSharedPreferences("choices", Context.MODE_PRIVATE)
-        choices.edit().putBoolean("fixed", true).apply()
+        choices.edit().putBoolean("bt_app_network", true).apply()
         val deadline = SystemClock.elapsedRealtime() + 60000
         Link.deadlineMs = deadline
         Link.changeTimer = { fail("The log must not change the timer") }
-        Link.show(R.string.active, true, fixed = true)
+        Link.show(R.string.active, true)
         val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
         val screen = controller.get()
         val list = screen.findViewById<ListView>(R.id.log_entries)
         val clear = screen.findViewById<Button>(R.id.clear_log)
         assertFalse(clear.isEnabled)
         assertEquals(View.VISIBLE, list.emptyView.visibility)
-        history.record(true, true, LogEvent.CONNECTED)
-        history.record(true, true, LogEvent.RETURN, fault = Fault.HEARTBEAT, value = 1)
+        history.record(true, LogEvent.CONNECTED)
+        history.record(true, LogEvent.RETURN, fault = Fault.HEARTBEAT, value = 1)
         main.idle()
         assertEquals(2, list.count)
         val first = list.adapter.getView(0, null, list)
@@ -108,13 +108,13 @@ class ConnectionLogTest {
         }
         assertEquals(View.VISIBLE, list.emptyView.visibility)
         assertFalse(clear.isEnabled)
-        assertTrue(choices.getBoolean("fixed", false))
+        assertTrue(choices.getBoolean("bt_app_network", false))
         assertEquals(true, Link.provider)
         assertEquals(deadline, Link.deadlineMs)
         assertNotNull(Link.changeTimer)
         assertNull(shadowOf(app).nextStartedService)
         controller.pause().stop()
-        history.record(true, true, LogEvent.EXPIRED)
+        history.record(true, LogEvent.EXPIRED)
         main.idle()
         assertEquals(0, list.count)
         controller.restart().start().resume()
@@ -126,7 +126,7 @@ class ConnectionLogTest {
 
     @Test @Config(sdk = [30])
     fun storedEventsAndReasonsFollowLanguage() {
-        history.record(true, false, LogEvent.FAILED, R.string.mobile)
+        history.record(true, LogEvent.FAILED, R.string.mobile)
         for (tag in listOf("en", "zh-CN", "ko")) {
             app.getSharedPreferences("choices", Context.MODE_PRIVATE).edit().putString(AppLanguage.KEY, tag).apply()
             val localized = app.createConfigurationContext(Configuration().apply { setLocale(Locale.forLanguageTag(tag)) })
@@ -135,36 +135,38 @@ class ConnectionLogTest {
             val row = list.adapter.getView(0, null, list)
             assertEquals(localized.getString(R.string.log_failed), row.findViewById<TextView>(R.id.log_event).text)
             assertEquals(localized.getString(R.string.mobile), row.findViewById<TextView>(R.id.log_reason).text)
-            assertTrue(row.findViewById<TextView>(R.id.log_context).text.contains(localized.getString(R.string.once)))
+            assertTrue(row.findViewById<TextView>(R.id.log_context).text.contains(localized.getString(R.string.provider)))
             controller.pause().stop().destroy()
         }
     }
 
     @Test fun interruptionIsNotInferredFromAVisibleSessionOrReportedTwice() {
-        val first = history.begin(true, true)
+        val first = history.begin(true)
         Link.inspect = { Snapshot() }
-        history.record(true, true, LogEvent.STANDBY, session = first)
+        history.record(true, LogEvent.STANDBY, session = first)
         history.recoverInterrupted()
         assertEquals(LogEvent.STANDBY, history.entries().first().event)
         history.clear()
-        history.record(true, true, LogEvent.CONNECTED, session = first)
+        history.record(true, LogEvent.CONNECTED, session = first)
         Link.inspect = null
         val reopened = ConnectionLog(app)
         reopened.recoverInterrupted()
         reopened.recoverInterrupted()
         val interruption = reopened.entries().single { it.event == LogEvent.UNFINISHED }
         assertEquals(first, interruption.session)
-        val second = reopened.begin(false, true)
+        val second = reopened.begin(false)
         assertNotEquals(first, second)
-        reopened.record(false, true, LogEvent.STOPPED, session = second)
+        reopened.record(false, LogEvent.STOPPED, session = second)
         reopened.recoverInterrupted()
         assertEquals(LogEvent.STOPPED, reopened.entries().first().event)
     }
 
     @Test fun oldRowsRemainReadableAndInvalidEvidenceIsIgnored() {
-        history.record(false, true, LogEvent.LOST, fault = Fault.PEER_READ)
+        history.record(false, LogEvent.LOST, fault = Fault.PEER_READ)
         val prefs = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE)
         val row = org.json.JSONObject(prefs.getString("1", "")!!)
+        assertFalse(row.has("fixed"))
+        row.put("fixed", false) // Legacy rows included the retired mode flag.
         row.put("snapshot", org.json.JSONObject().put("stage", "private.example"))
         prefs.edit().putString("1", row.toString()).apply()
         val entry = history.entries().single()
@@ -174,21 +176,21 @@ class ConnectionLogTest {
     }
 
     @Test fun mixedHistoryRetainsTheOriginalTransportAcrossUpgradeAndRecovery() {
-        history.record(true, false, LogEvent.STOPPED, snapshot = Snapshot(channels = listOf(5180)))
+        history.record(true, LogEvent.STOPPED, snapshot = Snapshot(channels = listOf(5180)))
         val prefs = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE)
         val legacy = org.json.JSONObject(prefs.getString("1", "")!!).apply {
             remove("transport")
             getJSONObject("snapshot").remove("transport")
         }
         prefs.edit().putString("1", legacy.toString()).apply()
-        val first = history.begin(false, true, Transport.CLASSIC)
-        history.record(false, true, LogEvent.RETRY, fault = Fault.BT_CONNECT, session = first,
+        val first = history.begin(false, Transport.CLASSIC)
+        history.record(false, LogEvent.RETRY, fault = Fault.BT_CONNECT, session = first,
             snapshot = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CLASSIC))
         val next = ConnectionLog(app)
-        val second = next.begin(true, false, Transport.CODED)
-        next.record(true, false, LogEvent.FAILED, R.string.bt_permission, session = second, transport = Transport.CODED)
-        val third = next.begin(true, false, Transport.AUTO)
-        next.record(true, false, LogEvent.FAILED, R.string.auto_unavailable, session = third, transport = Transport.AUTO)
+        val second = next.begin(true, Transport.CODED)
+        next.record(true, LogEvent.FAILED, R.string.bt_permission, session = second, transport = Transport.CODED)
+        val third = next.begin(true, Transport.AUTO)
+        next.record(true, LogEvent.FAILED, R.string.auto_unavailable, session = third, transport = Transport.AUTO)
         val items = next.entries().reversed()
         assertEquals(listOf(LogEvent.STOPPED, LogEvent.START, LogEvent.RETRY, LogEvent.UNFINISHED,
             LogEvent.START, LogEvent.FAILED, LogEvent.START, LogEvent.FAILED), items.map { it.event })
@@ -206,14 +208,14 @@ class ConnectionLogTest {
     }
 
     @Test fun autoStandbyAndIndividualMethodFailuresShareOneSessionWithTheWinningMethod() {
-        val session = history.begin(true, true, Transport.AUTO)
+        val session = history.begin(true, Transport.AUTO)
         val standby = Snapshot(stage = Stage.DISCOVERY, transport = Transport.AUTO)
-        history.record(true, true, LogEvent.SEARCH, session = session, snapshot = standby)
-        history.record(true, true, LogEvent.METHOD_FAILED, fault = Fault.BT_ADVERTISE, session = session,
+        history.record(true, LogEvent.SEARCH, session = session, snapshot = standby)
+        history.record(true, LogEvent.METHOD_FAILED, fault = Fault.BT_ADVERTISE, session = session,
             snapshot = standby, transport = Transport.CODED)
-        history.record(true, true, LogEvent.METHOD_FAILED, R.string.bt_visibility, session = session,
+        history.record(true, LogEvent.METHOD_FAILED, R.string.bt_visibility, session = session,
             transport = Transport.CLASSIC)
-        history.record(true, true, LogEvent.CONNECTED, session = session, snapshot = Snapshot(stage = Stage.ACTIVE))
+        history.record(true, LogEvent.CONNECTED, session = session, snapshot = Snapshot(stage = Stage.ACTIVE))
         val entries = ConnectionLog(app).entries().reversed()
         assertEquals(listOf(Transport.AUTO, Transport.AUTO, Transport.CODED, Transport.CLASSIC, Transport.AWARE),
             entries.map { it.transport })
@@ -241,12 +243,12 @@ class ConnectionLogTest {
     }
 
     @Test fun switchHistoryAndExportKeepTheTargetAndFailureWithoutClosingTheSession() {
-        val session = history.begin(false, true)
-        history.record(false, true, LogEvent.SWITCHING, R.string.switching, session = session, transport = Transport.CLASSIC)
-        history.record(false, true, LogEvent.SWITCH_FAILED, R.string.switch_failed, fault = Fault.BT_CONNECT,
+        val session = history.begin(false)
+        history.record(false, LogEvent.SWITCHING, R.string.switching, session = session, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.SWITCH_FAILED, R.string.switch_failed, fault = Fault.BT_CONNECT,
             session = session, transport = Transport.CLASSIC)
-        history.record(false, true, LogEvent.SWITCHING, session = session, transport = Transport.CODED)
-        history.record(false, true, LogEvent.SWITCHED, session = session, transport = Transport.CODED)
+        history.record(false, LogEvent.SWITCHING, session = session, transport = Transport.CODED)
+        history.record(false, LogEvent.SWITCHED, session = session, transport = Transport.CODED)
         val reopened = ConnectionLog(app)
         val switches = reopened.entries().reversed().drop(1)
         assertEquals(listOf(Transport.CLASSIC, Transport.CLASSIC, Transport.CODED, Transport.CODED),
@@ -275,10 +277,10 @@ class ConnectionLogTest {
 
     @Test fun standbyAndDirectRequestsRemainDistinctFromAnActiveMethodChange() {
         val active = Snapshot(stage = Stage.ACTIVE, transport = Transport.CODED)
-        history.record(true, false, LogEvent.CONNECTED, snapshot = active)
-        history.record(true, false, LogEvent.STANDBY_LOW, snapshot = active.copy(standbyFast = false))
-        history.record(true, false, LogEvent.STANDBY_FAST, R.string.direct_recovery, snapshot = active.copy(standbyFast = true))
-        history.record(false, false, LogEvent.DIRECT_REQUEST, R.string.direct_switching, transport = Transport.CLASSIC)
+        history.record(true, LogEvent.CONNECTED, snapshot = active)
+        history.record(true, LogEvent.STANDBY_LOW, snapshot = active.copy(standbyFast = false))
+        history.record(true, LogEvent.STANDBY_FAST, R.string.direct_recovery, snapshot = active.copy(standbyFast = true))
+        history.record(false, LogEvent.DIRECT_REQUEST, R.string.direct_switching, transport = Transport.CLASSIC)
         val entries = ConnectionLog(app).entries().reversed()
         val (connected, low, fast, request) = entries
         assertNull(connected.snapshot?.standbyFast)
@@ -305,9 +307,9 @@ class ConnectionLogTest {
     }
 
     @Test fun switchTimeoutAndRollbackDoNotMislabelTheRequestedMethod() {
-        history.record(true, false, LogEvent.SWITCH_FAILED, R.string.switch_failed,
+        history.record(true, LogEvent.SWITCH_FAILED, R.string.switch_failed,
             snapshot = Snapshot(stage = Stage.DISCOVERY, transport = Transport.AUTO))
-        history.record(false, false, LogEvent.SWITCH_FAILED,
+        history.record(false, LogEvent.SWITCH_FAILED,
             snapshot = Snapshot(stage = Stage.ACTIVE, transport = Transport.CLASSIC))
         val (restored, timeout) = history.entries()
         val format = LogText(app)
@@ -320,8 +322,8 @@ class ConnectionLogTest {
         val secrets = listOf("22:33:44:55:66:77", "My receiver", PairCode.generate(), java.util.UUID.randomUUID().toString())
         val snapshot = Snapshot(stage = Stage.PATH, transport = Transport.CODED,
             error = ErrorInfo.from(IOException(secrets.joinToString())))
-        history.record(false, true, LogEvent.FAILED, fault = Fault.BT_PHY, snapshot = snapshot)
-        history.record(true, true, LogEvent.WRITE_STALL, snapshot = Snapshot(stage = Stage.ACTIVE,
+        history.record(false, LogEvent.FAILED, fault = Fault.BT_PHY, snapshot = snapshot)
+        history.record(true, LogEvent.WRITE_STALL, snapshot = Snapshot(stage = Stage.ACTIVE,
             transport = Transport.CLASSIC, traffic = TrafficSample(writeMs = 6_000)))
         val entries = history.entries()
         val stored = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE).all.toString()
@@ -347,9 +349,9 @@ class ConnectionLogTest {
         val initial = Snapshot(stage = Stage.DISCOVERY, transport = Transport.CLASSIC)
         val scan = initial.copy(classic = ClassicStats(found = 12, queried = 8, missed = 4, timedOut = 2,
             matched = true, late = true))
-        history.record(false, false, LogEvent.CLASSIC_SEARCH, snapshot = scan)
-        history.record(true, false, LogEvent.CLASSIC_VISIBLE, snapshot = initial.copy(classicVisible = true))
-        history.record(true, false, LogEvent.CLASSIC_HIDDEN, snapshot = initial.copy(classicVisible = false))
+        history.record(false, LogEvent.CLASSIC_SEARCH, snapshot = scan)
+        history.record(true, LogEvent.CLASSIC_VISIBLE, snapshot = initial.copy(classicVisible = true))
+        history.record(true, LogEvent.CLASSIC_HIDDEN, snapshot = initial.copy(classicVisible = false))
         val entries = ConnectionLog(app).entries().reversed()
         assertEquals(scan, entries.first().snapshot)
         assertEquals(listOf(null, true, false), entries.map { it.snapshot?.classicVisible })
@@ -386,10 +388,10 @@ class ConnectionLogTest {
             assisting = setOf(Transport.CODED), switchTarget = Transport.CLASSIC)
         val events = listOf(LogEvent.ASSIST_START, LogEvent.ASSIST_FOUND, LogEvent.ASSIST_FAILED)
         for (event in events) {
-            history.record(false, true, event, snapshot = active, transport = Transport.CODED,
+            history.record(false, event, snapshot = active, transport = Transport.CODED,
                 fault = if (event == LogEvent.ASSIST_FAILED) Fault.BT_SCAN else null)
         }
-        history.record(false, true, LogEvent.SWITCH_CANCELLED, snapshot = active, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.SWITCH_CANCELLED, snapshot = active, transport = Transport.CLASSIC)
         val entries = ConnectionLog(app).entries().reversed()
         assertEquals(events + LogEvent.SWITCH_CANCELLED, entries.map { it.event })
         assertTrue(entries.all { it.snapshot == active && !it.event.terminal })
@@ -425,7 +427,7 @@ class ConnectionLogTest {
         json.getJSONObject("classic").put("service", secrets[2])
         val decoded = Snapshot.read(json)
         assertEquals(sample, decoded)
-        history.record(false, true, LogEvent.CLASSIC_SEARCH, snapshot = decoded)
+        history.record(false, LogEvent.CLASSIC_SEARCH, snapshot = decoded)
         val stored = app.getSharedPreferences("connection_log", Context.MODE_PRIVATE).all.toString()
         val output = LogText(app).export(history.entries())
         for (value in secrets) {
@@ -435,10 +437,10 @@ class ConnectionLogTest {
     }
 
     @Test fun classicVisibilityAndDiscoveryAreDistinctFromLegacyPairingFailures() {
-        history.record(false, true, LogEvent.FAILED, fault = Fault.BT_PAIR, transport = Transport.CLASSIC)
-        history.record(true, false, LogEvent.FAILED, R.string.bt_visibility, transport = Transport.CLASSIC)
-        history.record(false, false, LogEvent.SEARCH, transport = Transport.CLASSIC)
-        history.record(false, false, LogEvent.CONNECTING, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.FAILED, fault = Fault.BT_PAIR, transport = Transport.CLASSIC)
+        history.record(true, LogEvent.FAILED, R.string.bt_visibility, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.SEARCH, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.CONNECTING, transport = Transport.CLASSIC)
         val (connecting, search, visibility, legacy) = ConnectionLog(app).entries()
         val format = LogText(app)
         assertEquals(Fault.BT_PAIR, legacy.fault)
@@ -458,9 +460,9 @@ class ConnectionLogTest {
 
     @Test fun scanAndConnectionFaultsExplainAutomaticDiscoveryInBothModes() {
         for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
-            history.record(false, false, LogEvent.FAILED, fault = Fault.BT_SCAN, transport = transport)
-            history.record(false, false, LogEvent.FAILED, fault = Fault.BT_CONNECT, transport = transport)
-            history.record(false, false, LogEvent.FAILED, R.string.timeout,
+            history.record(false, LogEvent.FAILED, fault = Fault.BT_SCAN, transport = transport)
+            history.record(false, LogEvent.FAILED, fault = Fault.BT_CONNECT, transport = transport)
+            history.record(false, LogEvent.FAILED, R.string.timeout,
                 snapshot = Snapshot(stage = Stage.TRANSFER, transport = transport))
         }
         val entries = history.entries()
@@ -485,7 +487,7 @@ class ConnectionLogTest {
 
     @Test fun automaticSwitchHistoryAndExportIdentifyTheTargetInEveryLanguage() {
         val methods = listOf(Transport.AWARE, Transport.CLASSIC, Transport.CODED)
-        for (method in methods) history.record(false, true, LogEvent.AUTO_SWITCH, transport = method)
+        for (method in methods) history.record(false, LogEvent.AUTO_SWITCH, transport = method)
         val entries = ConnectionLog(app).entries().reversed()
         assertEquals(methods, entries.map { it.transport })
         assertTrue(entries.none { it.event.issue || it.event.terminal })
@@ -535,12 +537,12 @@ class ConnectionLogTest {
 
     @Test @Config(sdk = [30, 35])
     fun eventAndRecentIssueOpenSameSnapshotAndExportUsesDocumentPicker() {
-        val session = history.begin(false, true)
+        val session = history.begin(false)
         val details = Snapshot(stage = Stage.ACTIVE, channels = listOf(5180), elapsedMs = 22000,
             traffic = TrafficSample(sent = 3800, received = 400, dropped = 7, pings = 2, pongs = 1),
             dns = DnsSample(0, 1, 2, 16, 5))
-        history.record(false, true, LogEvent.VPN_DROP, session = session, snapshot = details)
-        history.record(false, true, LogEvent.STOPPED, session = session)
+        history.record(false, LogEvent.VPN_DROP, session = session, snapshot = details)
+        history.record(false, LogEvent.STOPPED, session = session)
         val controller = Robolectric.buildActivity(ConnectionLogActivity::class.java).setup()
         val screen = controller.get()
         val list = screen.findViewById<ListView>(R.id.log_entries)
@@ -595,7 +597,7 @@ class ConnectionLogTest {
         val screen = controller.get()
         val action = screen.findViewById<Button>(R.id.check_internet)
         assertEquals(View.VISIBLE, action.visibility)
-        history.record(false, true, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 270))
+        history.record(false, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 270))
         main.idle()
         val result = screen.findViewById<TextView>(R.id.probe_result)
         assertTrue(result.text.contains("270"))
@@ -604,21 +606,21 @@ class ConnectionLogTest {
         assertTrue(confirmation.isShowing)
         Link.reportProbe = null
         Link.show(R.string.recovering, false)
-        history.record(false, true, LogEvent.RETRY, value = 2)
+        history.record(false, LogEvent.RETRY, value = 2)
         main.idle()
         assertFalse(confirmation.isShowing)
         assertEquals(View.GONE, action.visibility)
-        history.record(false, true, LogEvent.RECOVERED)
+        history.record(false, LogEvent.RECOVERED)
         main.idle()
         assertEquals(View.GONE, result.visibility)
-        history.record(false, true, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 368))
+        history.record(false, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 368))
         main.idle()
         assertTrue(result.text.contains("368"))
-        history.record(false, true, LogEvent.SWITCHING, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.SWITCHING, transport = Transport.CLASSIC)
         main.idle()
         assertEquals(View.GONE, result.visibility)
-        history.record(false, true, LogEvent.SWITCHED, transport = Transport.CLASSIC)
-        history.record(false, true, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 424,
+        history.record(false, LogEvent.SWITCHED, transport = Transport.CLASSIC)
+        history.record(false, LogEvent.PROBE_OK, snapshot = Snapshot(probe = ProbeResult.OK, probeMs = 424,
             transport = Transport.CLASSIC))
         main.idle()
         assertTrue(result.text.contains("424"))

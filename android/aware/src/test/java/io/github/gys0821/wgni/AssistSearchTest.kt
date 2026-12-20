@@ -39,7 +39,7 @@ class AssistSearchTest {
     }
 
     private fun search(resume: Boolean = true, token: StandbySession = session) =
-        AssistSearch(app, main, token, 73L, true, if (resume) device else null, AWARE,
+        AssistSearch(app, main, token, 73L, if (resume) device else null, AWARE,
             protect = { error("unexpected IP socket") }) { method, ok ->
             assertSame(main.looper, Looper.myLooper())
             results.add(method to ok)
@@ -68,7 +68,7 @@ class AssistSearchTest {
             val peer = PeerStream(Closeable {}, streams.outputStreamSink, streams.inputStreamFeeder)
             Transfer({ false }, { null }, {}, { _, _ -> }, enhanced = true, window = 73L,
                 offers = setOf(CLASSIC), standby = session, onProbe = { received.add(it) }).use { host ->
-                host.bluetooth(peer, true, CLASSIC, session.secret(CLASSIC), true)
+                host.bluetooth(peer, true, CLASSIC, session.secret(CLASSIC))
                 assertEquals(AWARE, received.poll(6, SECONDS))
                 for (attempt in 1..300) {
                     loop.idle()

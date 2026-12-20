@@ -57,8 +57,8 @@ class StandbyProbeTest {
                         server().use { server ->
                             val key = session.secret(method)
                             val socket = Socket(local, server.localPort)
-                            receiver.bluetooth(PeerStream(socket), false, method, key, true)
-                            provider.bluetooth(PeerStream(server.accept()), true, method, key, true, server.localPort)
+                            receiver.bluetooth(PeerStream(socket), false, method, key)
+                            provider.bluetooth(PeerStream(server.accept()), true, method, key, server.localPort)
                             assertEquals("CODED", a.poll(3, SECONDS))
                             assertEquals("ready", b.poll(3, SECONDS))
                             assertFalse(receiver.boost())

@@ -29,10 +29,8 @@ internal class ClassicBeacon(
     private val status: (String) -> Unit,
     private val budget: ScanWindow? = null
 ) : Closeable {
-    private fun id(service: UUID, provider: Boolean) = ParcelUuid(BluetoothProtocol.serviceId(
-        Transport.CLASSIC, "WGNI/beacon/${if (provider) "provider" else "reverse"}/$service", false))
-    private val advertised = id(service, host)
-    private val wanted = id(service, !host)
+    private val advertised = ParcelUuid(BluetoothProtocol.beaconRoleId(service, host))
+    private val wanted = ParcelUuid(BluetoothProtocol.beaconRoleId(service, !host))
     private val adapter get() = context.getSystemService(BluetoothManager::class.java)?.adapter
     private val scans = Executors.newSingleThreadExecutor()
     private var scan: Search? = null

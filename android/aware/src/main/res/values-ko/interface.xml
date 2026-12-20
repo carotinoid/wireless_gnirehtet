@@ -4,7 +4,6 @@
     <string name="language">언어</string>
     <string name="language_system">시스템 기본값</string>
     <string name="device_role">이 기기의 역할</string>
-    <string name="code_mode">연결 방식</string>
     <string name="receiver_dns">수신 기기 DNS</string>
     <string name="dns_idle">B에서 다음 VPN 연결부터 적용됩니다.</string>
     <string name="dns_locked">연결이나 공유를 종료한 후 DNS 설정을 변경할 수 있습니다.</string>

@@ -4,33 +4,24 @@
 
 ## 준비
 
-1. [빌드 안내](../README.md#build)에 따라 이 브랜치에서 만든 동일한 0.6.1 APK(버전 코드 15)를 Android 11 이상인 두 기기에 설치합니다. 비교할 때는 양쪽에 [0.6.1 기준 빌드](https://github.com/gys0821/wireless_gnirehtet/tree/87e113e122270b458ee792d9b67fa60cccf1f7d8)를 설치해 같은 시험을 반복합니다. 두 빌드의 버전 번호가 같으므로 시험마다 커밋을 기록합니다. 기존 앱을 업데이트하려면 서명 키가 같아야 합니다. 기본 화면에서 **로그**, **진단**, **설정**이 순서대로 표시되는지 확인합니다. **로그**에서는 지난 연결 기록을, **진단**에서는 실시간 상태와 인터넷 검사 기능을 확인합니다.
+1. [빌드 안내](../README.md#build)에 따라 이 브랜치에서 만든 동일한 0.6.1 APK(버전 코드 15)를 Android 11 이상인 두 기기에 설치합니다. 비교할 때는 양쪽에 [0.6.1 기준 빌드](https://github.com/gys0821/wireless_gnirehtet/tree/87e113e122270b458ee792d9b67fa60cccf1f7d8)를 설치해 같은 시험을 반복합니다. 두 빌드의 버전 번호가 같으므로 시험마다 커밋을 기록합니다. 기본 화면에서 **로그**, **진단**, **설정**이 순서대로 표시되는지 확인합니다. **로그**에서는 지난 연결 기록을, **진단**에서는 실시간 상태와 인터넷 검사 기능을 확인합니다.
 2. **A · 제공 기기**에서 WGNI의 기본 네트워크로 인터넷 연결이 확인된 모바일 데이터나 인터넷을 지원하는 VPN을 사용합니다. Wi-Fi만으로는 공유할 수 없습니다. 처음 설치할 때는 `wgni-aware-0.6.1.zip`을 Termux 홈 폴더에 풀고 `bash "$HOME/wgni-0.6.1/relay.sh"`를 실행합니다. 기존 0.5.0 또는 0.6.0 릴레이를 계속 사용하면 경로에 해당 버전의 폴더명을 쓰세요. **B · 수신 기기**의 모바일 데이터와 다른 VPN을 끕니다. 세 방식을 모두 시험할 때에는 양쪽 기기에서 Wi-Fi와 블루투스를 켜고 B의 Wi-Fi 공유기 연결은 해제합니다.
-3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. A가 역방향 탐색을 하려면 A에도 같은 설정이 필요합니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 양쪽 코드 종류와 코드는 일치해야 합니다. 앱에서 생성한 임의의 코드를 사용하세요. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
+3. 두 기기를 가까이 두고 블루투스를 켭니다. Android 12 이상에서는 요청 시 근처 기기 권한을 허용합니다. Android 11의 B에서는 정확한 위치 권한과 위치 기능을 켭니다. A가 역방향 탐색을 하려면 A에도 같은 설정이 필요합니다. Wi-Fi Aware를 쓰는 Android 11·12 기기는 위치 권한과 위치 기능이 필요합니다. A에서 **자동 · B가 선택**을 유지하고 B에서 사용할 통신 방식을 고릅니다. 첫 시험에는 서로 페어링한 적이 없는 기기 두 대를 권장합니다.
+4. 이전 버전에 코드 방식 선택이 있으면 **고정 코드**를 고릅니다. 처음 설정할 때 A에서 **코드 설정 → 자동 생성 → 저장**을 누르고 **보기**로 16자리 코드를 확인합니다. B에서 **코드 설정**을 눌러 같은 코드를 입력하고 **저장**합니다. 이후에는 A에서 **연결 허용**, B에서 **연결**을 누릅니다.
+
+기존 앱을 업데이트하려면 앱 ID와 서명 키가 같아야 합니다. GitHub Actions에서 받은 **WGNI LR Test**는 빌드마다 앱 ID가 달라 별도로 설치됩니다. 두 기기에서 기존 앱의 공유와 연결을 종료하고 테스트 앱에 권한과 고정 코드를 다시 설정하세요.
 
 **A의 VPN을 공유할 때**는 WGNI와 Termux를 모두 VPN 적용 대상에 포함하세요. 분할 터널링 설정에 따라 릴레이가 VPN을 거치지 않을 수 있습니다. B에서 예상한 공인 IP가 보이는지 또는 접근 권한이 있는 내부 사이트가 열리는지 확인하세요. B는 Termux가 접근할 수 있는 내부망에도 접속할 수 있으므로 신뢰하는 기기에만 코드를 알려 주세요. Wi-Fi를 끄는 전환 시험에서는 A의 VPN이 모바일 데이터를 사용하도록 하세요.
 
 ## B 앱의 오프라인 표시 확인
 
-1. 두 기기에 같은 버전의 APK를 설치합니다. 두 기기 모두 Wi-Fi를 켜고 **설정 → 블루투스 · 앱 연결 상태**에서 A는 **Wi-Fi Aware 제어 연결 허용**을 켜고 B는 **Wi-Fi Aware 제어 연결**을 선택합니다. 지원 기기에서는 기존에 끈 경우를 제외하고 이 방식이 기본값입니다. Android 13 이상은 근처 기기 권한, Android 11·12는 정확한 위치 권한과 위치 기능이 필요합니다. B의 모바일 데이터와 Wi-Fi 공유기 연결은 계속 꺼 둡니다.
+1. 두 기기에 같은 버전의 APK를 설치합니다. 두 기기 모두 Wi-Fi를 켜고 **설정 → 블루투스 · 앱 연결 상태**에서 A는 **Wi-Fi Aware 제어 연결 허용**을 켜고 B는 **Wi-Fi Aware 제어 연결**을 선택합니다. 지원 기기에 새로 설치하면 이 방식이 기본값입니다. 업데이트로 B에서 이전 설정을 사용할 수 없게 된 경우에는 **사용 안 함**이 선택되는지 확인합니다. Android 13 이상은 근처 기기 권한, Android 11·12는 정확한 위치 권한과 위치 기능이 필요합니다. B의 모바일 데이터와 Wi-Fi 공유기 연결은 계속 꺼 둡니다.
 2. A의 VPN을 유지하고 B에서 **블루투스 클래식**으로 연결합니다. B의 **진단**에서 WGNI VPN, Android 검증 여부와 **기존 Android API에서 연결로 표시**를 확인합니다. 기존 API에 연결이 없으면 보조 경로를 시도합니다. 두 기기가 가까이 있을 때 최대 25초 정도 기다렸다가 **앱 호환용 Wi-Fi Aware 제어 연결 사용 중**과 기존 API의 **예** 표시를 확인합니다.
 3. B에서 **인터넷 검사**를 승인하거나 새 HTTPS 페이지를 엽니다. YouTube와 Netflix를 각각 완전히 종료한 뒤 다시 열어 온라인 표시와 실제 재생을 따로 확인합니다. 선택한 전송 방식과 송수신량이 블루투스로 표시되는지 확인합니다. **장거리 블루투스 LE**로 전환해 같은 시험을 반복합니다.
 4. B의 Wi-Fi를 끕니다. 제어 연결이 사라져도 블루투스 전송과 VPN은 유지되어야 합니다. 인터넷 검사는 성공하지만 기존 API 결과가 **아니요**라면 일부 앱에서 오프라인으로 표시될 수 있습니다. 두 기기에서 Wi-Fi를 다시 켜고 연결을 새로 시작해 비교합니다. Wi-Fi Aware로 전환하다 취소할 때도 블루투스 연결을 확인합니다.
+5. 공유와 연결을 종료한 뒤 B에서 **사용 안 함**을 선택하고 같은 시험을 반복합니다. 제어 연결 없이도 블루투스를 통해 새 HTTPS 페이지를 열 수 있어야 합니다. A의 인터넷 경로, VPN, 거리와 블루투스 방식을 고정하고 각 설정에서 같은 사이트의 속도를 3회 이상 측정해 중앙값을 비교합니다.
 
 제어 연결은 두 기기 사이의 인증과 응답 확인에만 사용합니다. 앱 트래픽은 선택한 블루투스 방식으로 전달됩니다. Wi-Fi Aware 미지원, 권한 부족, 거리 또는 VPN의 로컬 통신 제한으로 제어 연결이 실패할 수 있습니다. 앱별 네트워크 정책이나 전송 속도에 따른 재생 문제는 별도로 확인해야 합니다.
-
-## Shizuku 설치와 확인
-
-이 실험 기능은 B에만 임시 테스트 네트워크를 만듭니다. B가 블루투스 인터넷을 사용 중인데도 일부 앱이 오프라인으로 표시될 때 시험합니다. A에는 Shizuku가 필요 없습니다. 설치한 Termux 릴레이를 그대로 사용합니다.
-
-1. 두 기기에서 연결과 공유를 종료하고 같은 버전의 APK를 설치합니다. B에 [공식 Shizuku](https://shizuku.rikka.app/download/)를 설치합니다. Shizuku API 13 이상이 필요합니다.
-2. B를 신뢰하는 Wi-Fi에 연결하고 **휴대전화 정보 → 빌드 번호**를 7회 눌러 개발자 옵션을 활성화합니다. **개발자 옵션 → 무선 디버깅**을 켭니다. 메뉴 경로는 기기에 따라 다릅니다.
-3. Shizuku에서 알림을 허용하고 **페어링**을 누릅니다. 무선 디버깅 설정에서 **페어링 코드로 기기 페어링**을 선택하고 표시된 코드를 Shizuku 알림에 입력합니다. Shizuku로 돌아와 **시작**을 누르고 실행 중인지 확인합니다. [공식 시작 안내](https://shizuku.rikka.app/guide/setup/)에서 PC를 이용한 USB 디버깅 방법도 볼 수 있습니다. ADB로 시작하면 재부팅 후 다시 시작해야 합니다.
-4. B의 WGNI에서 **설정 → 블루투스 · 앱 연결 상태 → B · 수신 기기 → Shizuku (실험 기능)**을 선택합니다. **Shizuku 권한 요청**을 누르고 허용한 다음 **Shizuku 권한 허용됨**을 확인합니다. 셸 권한을 위임하므로 신뢰할 수 있는 빌드에만 허용하세요.
-5. B의 모바일 데이터와 다른 VPN을 끄고 Wi-Fi 공유기 연결을 해제합니다. Shizuku가 계속 실행 중인지 확인합니다. 기존 Android API에서 이미 연결로 표시되면 WGNI가 가상 네트워크 생성을 건너뜁니다. 이 옵션은 앱 호환용 Wi-Fi Aware 연결을 요청하지 않습니다. 자동 대기 및 전환 시 보조 탐색은 기존대로 동작합니다.
-6. A에서 **자동 · B가 선택**으로 공유합니다. B에서 **블루투스 클래식**으로 연결하고 VPN을 허용합니다. **진단**에서 **Shizuku 가상 네트워크 사용 중**, **기존 Android API에서 연결로 표시 · 예**, **인터넷 검사** 결과를 각각 확인합니다. YouTube와 Netflix를 다시 열어 재생을 확인하고 **장거리 블루투스 LE**로 전환해 반복합니다. **로그**에서 각 방식의 상태와 실패 사유를 확인합니다.
-7. 가상망 시작에 실패하면 Shizuku 실행 여부, 권한과 기기의 데이터 절약 모드 및 WGNI의 백그라운드 데이터 제한을 확인합니다. 기기에서 테스트 네트워크 생성을 제한할 수 있습니다. Shizuku를 중지해도 블루투스와 VPN은 계속 동작해야 합니다. 가상망 자체의 패킷 왕복 성공은 Android 인터넷 검증이나 앱별 온라인 인식을 보장하지 않습니다.
-8. 속도 비교는 A의 인터넷 경로, VPN, 거리와 블루투스 방식을 고정한 채 B에서 **사용 안 함**, **Wi-Fi Aware 제어 연결**, **Shizuku (실험 기능)**을 연결 전마다 바꿔 진행합니다. 실제 사용 중인 제어 방식을 확인하고 같은 사이트에서 각 3회 이상 측정해 중앙값을 비교합니다. 실험 후 기존 설정으로 돌아가려면 연결을 종료한 뒤 원하는 방식을 선택하고 Shizuku의 승인 앱 목록에서 WGNI 권한을 해제합니다.
 
 ## B에서 통신 방식 선택과 전환
 
@@ -53,8 +44,8 @@ B는 기존 방식을 사용할 수 있으면 먼저 약 8초 동안 재연결�
 
 ## 저장된 클래식 기기 확인
 
-1. 두 기기에 같은 고정 코드를 저장하고 클래식으로 연결한 뒤 공유를 종료합니다. B에서 **블루투스 클래식**과 **고정 코드**를 선택하고 표시된 기기 주소를 눌러 **저장된 A 기기** 목록을 확인합니다. **별칭**으로 이름을 바꾸고 **저장**으로 다른 테스트 기기의 주소를 입력해 봅니다. 원래 A를 다시 선택하고 앱을 재시작해 선택과 별칭이 유지되는지 확인합니다.
-2. A에서 고정 코드와 **자동 · B가 선택**을 고르고 **이전 기기용으로 바로 시작 (공개 생략)**을 켭니다. B에서 **저장된 기기로 연결**을 켜고 연결합니다. A를 공개하지 않고 연결되는지, Wi-Fi Aware에서 클래식으로 전환할 때도 저장된 기기로 직접 연결하는지 확인합니다.
+1. 두 기기에 같은 고정 코드를 저장하고 클래식으로 연결한 뒤 공유를 종료합니다. B에서 **블루투스 클래식**을 선택하고 표시된 기기 주소를 눌러 **저장된 A 기기** 목록을 확인합니다. **별칭**으로 이름을 바꾸고 **저장**으로 다른 테스트 기기의 주소를 입력해 봅니다. 원래 A를 다시 선택하고 앱을 재시작해 선택과 별칭이 유지되는지 확인합니다.
+2. A에서 **자동 · B가 선택**을 고르고 **이전 기기용으로 바로 시작 (공개 생략)**을 켭니다. B에서 **저장된 기기로 연결**을 켜고 연결합니다. A를 공개하지 않고 연결되는지, Wi-Fi Aware에서 클래식으로 전환할 때도 저장된 기기로 직접 연결하는지 확인합니다.
 3. B에서 연결을 끊고 A에서 **A 다시 공개**를 누릅니다. B에서 **저장된 기기로 연결**을 끈 뒤 다시 연결해 코드로 검색하는지 확인합니다. 연결을 끊고 전원이 꺼진 다른 테스트 기기를 선택합니다. **저장된 기기로 연결**을 다시 켠 뒤 연결하면 직접 연결에 실패한 후 같은 코드의 A를 검색해야 합니다.
 4. 연결을 끊고 기기 하나를 **삭제**합니다. B의 고정 코드를 변경하거나 삭제하면 나머지 목록도 사라져야 합니다.
 
@@ -86,13 +77,13 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 2. 양쪽의 Wi-Fi만 꺼서 기존 연결을 끊습니다. B의 **연결 끊김** 화면에서 90초 안에 **통신 방식 전환**을 눌러 장거리 블루투스 LE를 선택합니다. A가 **집중 대기 모드**로 전환해 새 연결을 수락하는지 확인합니다. A에서 별도로 공유를 다시 시작할 필요가 없습니다.
 3. 같은 시험을 블루투스 클래식에서 Wi-Fi Aware로 진행합니다. B가 새 경로를 찾는 도중에 기존 연결을 끊어도 선택이 유지되는지 확인합니다. 다시 클래식으로 전환할 때는 이전에 인증한 기기로 직접 연결을 시도하는지 확인합니다.
 4. 기존 경로가 동작할 때는 B가 선택한 방식으로만 전환되는지 확인합니다. 대기 중 LE 광고 간격은 평상시 1초, 집중 대기 시 0.1초를 요청합니다. A에서 대기 경로가 실패하면 30초 또는 2초 후에 재시도합니다. 기기 상태에 따라 실제 시간은 달라질 수 있습니다.
-5. 두 경로 모두 끊어 둔 상태에서 각 기기가 연결 끊김을 감지한 후 최대 90초가 지나면 일회용 연결은 종료되고 고정 코드 연결은 일반 재연결 정책을 따릅니다. 이 과정에서 공유 종료나 타이머 만료 후에 새 연결이 시작되지 않는지 확인합니다.
+5. 두 경로 모두 끊어 둔 상태에서 각 기기가 연결 끊김을 감지한 후 90초의 복구 시간이 끝나면 일반 재연결 정책을 따릅니다. 이 과정에서 공유 종료나 타이머 만료 후에 새 연결이 시작되지 않는지 확인합니다.
 
 ## 연결 방식별 확인
 
 | 무선 통신 방식 | 연결 절차와 기대 결과 |
 | --- | --- |
-| 블루투스 클래식 | A에서 공유를 시작하고 Android가 요청하면 일시적으로 기기 공개를 허용합니다. B에서 같은 코드를 입력한 뒤 **연결**을 누르고 VPN 요청을 승인합니다. B가 같은 코드의 서비스를 자동으로 찾는지 확인합니다. 연결 후 **진단**에서 RFCOMM을 확인합니다. |
+| 블루투스 클래식 | A에서 공유를 시작하고 Android가 요청하면 일시적으로 기기 공개를 허용합니다. B에서 **연결**을 누르고 VPN 요청을 승인합니다. B가 같은 코드의 서비스를 자동으로 찾는지 확인합니다. 연결 후 **진단**에서 RFCOMM을 확인합니다. |
 | 장거리 블루투스 LE | 두 기기 모두 LE Coded PHY와 확장 광고를 지원해야 합니다. A에서 공유를 시작하고 B에서 같은 코드로 연결합니다. B가 A의 광고를 자동으로 찾는지 확인합니다. B의 진단에서 LE L2CAP CoC와 송수신 양방향 LE Coded PHY 확인 문구를 확인합니다. |
 | Wi-Fi Aware | 공유를 종료하고 양쪽의 Wi-Fi를 켠 뒤 액세스 포인트 연결을 해제합니다. [기존 테스트 절차](aware-test.md)로 연결과 복구를 확인합니다. |
 
@@ -128,9 +119,9 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 3. **방향별 측정** · B에서 30초 이상 다운로드한 뒤 잠시 쉬고, 30초 이상 업로드합니다. B의 수신량은 다운로드 때, 송신량은 업로드 때 증가해야 합니다. 파일 크기와 전송 시간으로 각 방향의 평균 속도를 계산하고 가능하면 파일 해시도 대조합니다. A의 TCP 분할 횟수는 장거리 LE로 보내는 큰 TCP 데이터 패킷이 있을 때만 늘어납니다. 0회여도 작은 패킷만 받았다면 정상입니다.
 4. **연결 유지 거리** · 기기 방향을 유지하며 B만 일정한 거리씩 멀리 옮겼다가 같은 경로로 돌아옵니다. 각 지점에서 거리, 장애물, B의 신호 세기(RSSI), 양방향 속도와 끊김 횟수를 기록합니다. 가까운 곳에서도 양쪽 **진단**에 표시되는 송신 요청이 S=8인지 확인합니다. 설정 조정 제한 메시지가 있으면 함께 기록하세요.
 5. **새로 연결할 수 있는 거리** · 같은 지점에서 공유를 종료하고 다시 시작합니다. B에서 **연결**을 누른 시점부터 양쪽이 연결될 때까지 걸린 시간과 실패 횟수를 기록합니다. 새 HTTPS 페이지를 열어 실제 통신 여부를 확인합니다. 가까이에서 먼저 연결하면 새 연결이 어려운 거리에서도 기존 연결이 유지될 수 있습니다.
-6. **첫 연결이 불안정할 때** · A를 겨우 찾을 수 있는 위치에서 연결을 시작합니다. 연결 설정 중 B를 잠시 멀리 옮겼다가 돌아옵니다. 일회용 코드와 고정 코드 모두 일시적인 오류로 다시 검색해도 처음 **연결**을 누른 시점부터 2분 안에 연결하거나 종료하는지 확인합니다. 양쪽 **로그**에서 첫 오류를 찾고 LE 검색, GATT 연결, PHY 오류 번호가 있으면 기록합니다. 재시도 중 취소했을 때 뒤늦게 연결되지 않는지도 확인합니다.
+6. **첫 연결이 불안정할 때** · A를 겨우 찾을 수 있는 위치에서 연결을 시작합니다. 연결 설정 중 B를 잠시 멀리 옮겼다가 돌아옵니다. 일시적인 오류로 다시 검색해도 처음 **연결**을 누른 시점부터 2분 안에 연결하거나 종료하는지 확인합니다. 양쪽 **로그**에서 첫 오류를 찾고 LE 검색, GATT 연결, PHY 오류 번호가 있으면 기록합니다. 재시도 중 취소했을 때 뒤늦게 연결되지 않는지도 확인합니다.
 7. **느린 다운로드** · 신호가 약한 위치에서 큰 파일을 내려받는 동안 작은 HTTPS 페이지를 열고 B를 A 쪽으로 옮깁니다. 전송 중에는 A의 **진단**에서 TCP 분할 상한과 분할 횟수를 확인합니다. 다운로드가 끝나면 파일 해시와 양쪽의 전송 지연 기록을 대조합니다. 이 브랜치에서는 A의 송신이 반복해서 느려지면 분할 대상 TCP 패킷의 크기 상한을 1,500바이트에서 1,024바이트, 768바이트 순으로 낮추고 전송이 안정되면 다시 높입니다. VPN MTU와 UDP 처리 방식은 그대로입니다.
-8. **끊김 후 복구** · 고정 코드로 먼저 연결한 뒤 A의 공유를 유지한 채 B를 통신 범위 밖으로 옮겨 연결이 끊길 때까지 기다립니다. B를 다시 가져온 시점부터 새 HTTPS 페이지가 열릴 때까지 걸린 시간, VPN 유지 여부와 양쪽의 첫 오류를 기록합니다. 재시도 간격은 1초, 2초, 4초, 8초, 이후 10초입니다. Android의 스캔 제한으로 더 늦어질 수 있습니다. B에서 직접 연결을 끊으면 재시도도 멈춰야 합니다. 양쪽에서 장거리 LE를 직접 선택하고 일회용 코드로 다시 연결합니다. 통신 범위를 벗어나 연결이 끊기면 세션이 종료되는지 확인합니다.
+8. **끊김 후 복구** · 고정 코드로 먼저 연결한 뒤 A의 공유를 유지한 채 B를 통신 범위 밖으로 옮겨 연결이 끊길 때까지 기다립니다. B를 다시 가져온 시점부터 새 HTTPS 페이지가 열릴 때까지 걸린 시간, VPN 유지 여부와 양쪽의 첫 오류를 기록합니다. 재시도 간격은 1초, 2초, 4초, 8초, 이후 10초입니다. Android의 스캔 제한으로 더 늦어질 수 있습니다. B에서 직접 연결을 끊으면 재시도도 멈춰야 합니다.
 9. **자동 모드** · A에서 **자동 · B가 선택**으로 다시 시작합니다. B가 처음부터 장거리 LE를 고른 경우와 Wi-Fi Aware 또는 클래식에서 장거리 LE로 전환한 경우에 3~4단계를 반복합니다. 전환이 끝난 뒤부터 시간을 재고 VPN 유지 여부와 양쪽 **로그**를 확인합니다.
 
 이 브랜치에서 B는 약 5초마다 진단용 RSSI를 읽습니다. 전송이 막히면 측정을 건너뛰고 읽기에 여러 번 실패하면 간격을 늘립니다. 마지막 측정 후 15초가 지나면 진단과 로그에서 이전 측정값으로 구분합니다. 오류가 난 시점의 신호를 해석할 때는 측정 후 경과 시간도 함께 확인하세요. 높은 연결 우선순위나 ATT MTU 확대를 요청하지 않습니다. Android가 알려 준 ATT MTU가 표시되어도 실제 데이터를 보내는 CoC의 최대 송수신 크기와는 별개입니다.
@@ -161,22 +152,21 @@ B는 기기 주소와 별칭을 최대 32개까지 암호화해 보관합니다.
 - **인터넷과 트래픽** · B에서 새 HTTPS 페이지를 열고 양쪽 **진단**의 송수신량과 최근 응답을 확인합니다. **인터넷 검사**를 승인하면 Google의 `connectivitycheck.gstatic.com`에 HTTPS 요청을 한 번 보냅니다. Google에 공인 IP가 보이며 데이터 요금이 발생할 수 있습니다. A의 검사는 WGNI의 기본 네트워크(모바일 데이터 또는 VPN)를 사용하므로 Termux의 실제 경로는 확인할 수 없습니다. B의 검사는 WGNI VPN을 사용합니다.
 - **전송 지연** · 송신이 막히면 장거리 LE는 10초, Wi-Fi Aware와 클래식은 5초부터 경고가 발생할 수 있습니다. 상대 기기 응답이 없는 경우는 30초, B에서 수신 없이 송신만 계속되는 경우는 약 15초로 세 방식이 같습니다.
 - **DNS** · 일반 UDP 53 질의에서 응답이 8초 이상 지연되면 B의 진단과 기록에 경고가 나타나는지 확인합니다. 정상 응답 뒤 회복 기록도 확인합니다. 암호화된 DNS를 쓰는 앱의 질의는 이 통계에 포함되지 않습니다.
-- **복구와 종료** · [고정 코드](../README.md#fixed-code)로 연결하고 B의 블루투스를 잠시 껐다 켭니다. 같은 세션이 유지되면 B가 재연결하고 트래픽이 재개되는지 확인합니다. A에서 공유를 끝내면 B의 VPN도 종료되어야 합니다. 일회용 세션의 복구 시간이 끝나면 새 코드를 발급합니다. [타이머 릴레이](../README.md#sharing-timer)에서도 만료 시 종료되는지 확인합니다.
+- **복구와 종료** · [고정 코드](../README.md#fixed-code)로 연결하고 B의 블루투스를 잠시 껐다 켭니다. 같은 세션이 유지되면 B가 재연결하고 트래픽이 재개되는지 확인합니다. A에서 공유를 끝내면 B의 VPN도 종료되어야 합니다. [타이머 릴레이](../README.md#sharing-timer)에서도 만료 시 종료되는지 확인합니다.
 - **오류와 개인정보** · 서로 다른 코드로는 연결이 완료되지 않아야 합니다. 검색 시간 초과나 연결 실패가 발생할 수 있습니다. **로그**에서 최초 오류와 통신 방식을 양쪽에서 비교합니다. **내보내기** 파일에 코드, PIN, 기기 주소와 별칭, 패킷 내용이 없는지 확인합니다. 통신 방식이 저장되지 않은 이전 기록에는 Wi-Fi Aware가 표시됩니다.
 
 ## English checklist
 
-1. Install the same [0.6.1 APK](../README.md#build) (version code 15) from this branch on both devices and [start the relay on A](../README.md#install-or-update). Use validated mobile data or an internet-capable default VPN on A. For VPN sharing, include WGNI and Termux and verify the route from B. Disable B’s mobile data and disconnect B from Wi-Fi access points. Enable both radios for switching tests.
-2. Start with two unpaired devices on the same build. Set A to **Auto · B chooses**. On B, connect and use **Switch connection method** to move between the offered methods. Verify that the VPN remains open and a sharing timer continues to count down. Follow [Connect the devices](../README.md#connect-the-devices) for each method. Allow temporary Classic visibility on A. Verify that B discovers A without a device picker. After A’s visibility expires, allow B to be visible and check that a reverse connection works without touching A. See the [reverse test checklist](aware-test.md#10-test-classic-discovery-and-switching). Check RFCOMM for Classic and LE L2CAP CoC for Long Range in **Diagnostics**. B should show the initial bidirectional LE Coded check.
+1. Install the same [0.6.1 APK](../README.md#build) (version code 15) from this branch on both devices and [start the relay on A](../README.md#install-or-update). Use validated mobile data or an internet-capable default VPN on A. For VPN sharing, include WGNI and Termux and verify the route from B. Disable B’s mobile data and disconnect B from Wi-Fi access points. Enable both radios for switching tests. Save the [same fixed code](../README.md#fixed-code) in the test app on both devices.
+2. Start with two unpaired devices on the same build. Set A to **Auto · B chooses** and tap **Allow connections**. On B, connect and use **Switch connection method** to move between the offered methods. Verify that the VPN remains open and a sharing timer continues to count down. Follow [Connect the devices](../README.md#connect-the-devices) for each method. Allow temporary Classic visibility on A. Verify that B discovers A without a device picker. After A’s visibility expires, allow B to be visible and check that a reverse connection works without touching A. See the [reverse test checklist](aware-test.md#10-test-classic-discovery-and-switching). Check RFCOMM for Classic and LE L2CAP CoC for Long Range in **Diagnostics**. B should show the initial bidirectional LE Coded check.
 3. Open a new HTTPS page on B. Compare traffic, DNS and peer activity. Optionally approve [Check internet](../README.md#connection-log) on each device. Verify that a mismatched code prevents access.
-4. In fixed mode, toggle Bluetooth on B and check reconnection to the same session. Test a deliberate stop and timer expiry separately. Compare **Log** on both devices and verify that the exported text includes the method and omits secrets, device addresses and aliases.
+4. Toggle Bluetooth on B and check reconnection to the same session. Test a deliberate stop and timer expiry separately. Compare **Log** on both devices and verify that the exported text includes the method and omits secrets, device addresses and aliases.
 5. Repeat the [Wi-Fi Aware tests](aware-test.md) with Wi-Fi enabled. Record the commit, device models, Android versions, method, distance and any error codes for each run.
 6. With Auto on A, disable only the active radio. Keep A’s internet connection available, using mobile data if you turn off Wi-Fi. During the 90-second recovery period, use B to select a working alternate. Repeat while disabling the original path during discovery. Check the standby state, new traffic and unchanged VPN on B. A failed 45-second search should leave a healthy primary link available.
 7. Cancel a switch during discovery and authentication. Verify that the original VPN, DNS and timer survive. Repeat after losing the original link and check that recovery resumes on the original method. Review Classic visibility, SDP counts and helper outcomes on both devices.
 8. [Compare Long Range downloads and uploads](aware-test.md#11-compare-le-long-range-downloads-and-uploads) with A offering only Long Range and again with Auto. Test both a running connection and a new connection at each distance. Check for S=8 requests on this branch. Android cannot report the actual coding scheme or guarantee a working distance.
 9. During a TCP upload, check the ACK savings on A. A value of zero is normal when ACKs arrive individually. On Classic, queued data and ACKs can share a record. Only consecutive pure ACKs count toward ACK savings. Open small HTTPS pages during a large upload, cancel a method change and then complete a second change. Compare first-response times and verify file contents in separate uninterrupted runs.
-10. With A’s VPN on, try both Bluetooth methods with **Allow Wi-Fi Aware control links** enabled on A and **Wi-Fi Aware control link** selected on B. Check the control link, legacy Android connection status and HTTPS access separately on B. Reopen affected apps and compare playback. Disable Wi-Fi on B and verify that the Bluetooth tunnel and HTTPS access survive. Repeat with the option off.
-11. Start Shizuku on B, choose **Shizuku (experimental)** and grant WGNI permission. Disconnect B from other internet connections. Check the virtual network, legacy connectivity, HTTPS and app playback separately for both Bluetooth methods. Stop Shizuku and verify that the VPN and Bluetooth stream survive. Check the reason in history. Compare throughput with each option under the same conditions.
-12. Follow the [saved device and automatic switching tests](aware-test.md#10-test-classic-discovery-and-switching). Verify that B can move between Wi-Fi Aware and Classic after a disconnect and that a manual cancellation takes priority.
-13. On Long Range, check A’s **TCP ACKs sent** during uploads and B’s during downloads. Then run both for at least 30 seconds on separate TCP connections. Record **Prioritized**, local P95/P99 and maximum delay on both phones in **Diagnostics** and **Log**. A zero priority count is normal if no ACKs passed older traffic. Compare file hashes, throughput, first-response times and stalls at the same distance before and after the change. Reconnect to check that counters reset. Classic and Wi-Fi Aware should omit Long Range ACK delay.
-14. On Long Range, send matching UDP DNS queries from different ports on B to the same configured resolver one second apart before the first reply. Check that both receive answers from one upstream request. Verify that the remaining TTL decreases, then check that a new request goes upstream after expiry, when using a different resolver and after switching away and back.
+10. With A’s VPN on, try both Bluetooth methods with **Allow Wi-Fi Aware control links** enabled on A and **Wi-Fi Aware control link** selected on B. Check the control link, legacy Android connection status and HTTPS access separately on B. Reopen affected apps and compare playback. Disable Wi-Fi on B and verify that the Bluetooth tunnel and HTTPS access survive. Repeat with the option off and compare throughput under the same conditions.
+11. Follow the [saved device and automatic switching tests](aware-test.md#10-test-classic-discovery-and-switching). Verify that B can move between Wi-Fi Aware and Classic after a disconnect and that a manual cancellation takes priority.
+12. On Long Range, check A’s **TCP ACKs sent** during uploads and B’s during downloads. Then run both for at least 30 seconds on separate TCP connections. Record **Prioritized**, local P95/P99 and maximum delay on both phones in **Diagnostics** and **Log**. A zero priority count is normal if no ACKs passed older traffic. Compare file hashes, throughput, first-response times and stalls at the same distance before and after the change. Reconnect to check that counters reset. Classic and Wi-Fi Aware should omit Long Range ACK delay.
+13. On Long Range, send matching UDP DNS queries from different ports on B to the same configured resolver one second apart before the first reply. Check that both receive answers from one upstream request. Verify that the remaining TTL decreases, then check that a new request goes upstream after expiry, when using a different resolver and after switching away and back.

@@ -42,9 +42,9 @@ class LinkDetailsUiTest {
     }
 
     @Test fun providerShowsReportedChannelsOnlyInDiagnosticsForCurrentPeer() {
-        Link.show(R.string.connecting, true, fixed = true)
+        Link.show(R.string.connecting, true)
         Link.updateFrequencies(listOf(0, 2437, 2437, 5180))
-        Link.show(R.string.active, true, fixed = true)
+        Link.show(R.string.active, true)
         assertEquals(listOf(2437, 5180), Link.frequencies)
         assertFalse(timing.text.contains("MHz"))
         val diagnostics = openDiagnostics()
@@ -55,26 +55,26 @@ class LinkDetailsUiTest {
         main.idleFor(Duration.ofSeconds(1))
         assertTrue(details.text.contains("6 GHz (5955 MHz)"))
         assertFalse(details.text.contains("5180"))
-        Link.show(R.string.fixed_restarting, true, fixed = true)
+        Link.show(R.string.fixed_restarting, true)
         assertTrue(Link.frequencies.isEmpty())
         assertEquals(View.GONE, timing.visibility)
-        Link.show(R.string.fixed_waiting, true, fixed = true)
-        Link.show(R.string.active, true, fixed = true)
+        Link.show(R.string.fixed_waiting, true)
+        Link.show(R.string.active, true)
         main.idleFor(Duration.ofSeconds(1))
         assertFalse(details.text.contains("MHz"))
         diagnostics.pause().stop().destroy()
     }
 
     @Test fun receiverCanStopDuringRecoveryAndSeesNewChannelOnSuccess() {
-        Link.show(R.string.active, false, fixed = true)
+        Link.show(R.string.active, false)
         Link.updateFrequencies(listOf(5180))
-        Link.show(R.string.recovering, false, diagnostic = "B · DATA_LOST", fixed = true)
+        Link.show(R.string.recovering, false, diagnostic = "B · DATA_LOST")
         assertEquals(View.GONE, timing.visibility)
         assertTrue(Link.frequencies.isEmpty())
         assertTrue(toggle.isEnabled)
         assertEquals(activity.getString(R.string.stop), toggle.text)
         Link.updateFrequencies(listOf(2412))
-        Link.show(R.string.active, false, fixed = true)
+        Link.show(R.string.active, false)
         Link.updateRecovery(1, "B · DATA_LOST")
         val diagnostics = openDiagnostics()
         val details = diagnostics.get().findViewById<TextView>(R.id.live_readings)
@@ -82,7 +82,7 @@ class LinkDetailsUiTest {
         assertTrue(details.text.contains(activity.getString(R.string.link_recoveries, 1)))
         assertTrue(details.text.contains("B · DATA_LOST"))
         val since = Link.activeSince
-        Link.show(R.string.dns_delay, false, fixed = true)
+        Link.show(R.string.dns_delay, false)
         main.idleFor(Duration.ofSeconds(2))
         assertEquals(since, Link.activeSince)
         assertTrue(details.text.contains("2412 MHz"))

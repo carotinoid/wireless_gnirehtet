@@ -41,7 +41,7 @@ class AutoProviderTest {
     private val switches = mutableListOf<Transport>()
     private val frequencies = mutableListOf<List<Int>>()
     private var connected = 0
-    private val provider = AutoProvider(app, main, code, true, 17L,
+    private val provider = AutoProvider(app, main, code, 17L,
         offers = setOf(Transport.CODED, Transport.AUTO),
         listening = { listening.add(it) }, progress = { progress.add(it) },
         selected = { method, _, enhanced -> selected.add(method to enhanced) },
@@ -202,7 +202,7 @@ class AutoProviderTest {
             val socket = classicPeer()
             val raw = shadowOf(socket)
             val classic = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink,
-                raw.inputStreamFeeder), false, Transport.CLASSIC, code, true)
+                raw.inputStreamFeeder), false, Transport.CLASSIC, code)
             awarePeer(true).use { tcp ->
                 val aware = PeerStream(tcp)
                 for (peer in listOf(aware, classic)) {

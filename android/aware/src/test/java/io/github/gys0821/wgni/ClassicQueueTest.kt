@@ -12,6 +12,7 @@ import java.io.Closeable
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit.SECONDS
+import javax.crypto.KeyGenerator
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -42,10 +43,10 @@ class ClassicQueueTest {
     private val code = PairCode.generate()
     private val session = StandbySession()
     private val key = session.secret(Transport.CLASSIC)
-    private val uuid = ParcelUuid(BluetoothProtocol.serviceId(Transport.CLASSIC, key, false))
+    private val uuid = ParcelUuid(BluetoothProtocol.serviceId(Transport.CLASSIC, key))
     private val tun = TestTun()
     private val intent = Intent(app, LinkService::class.java)
-        .putExtra("transport", "CODED").putExtra("code", code)
+        .putExtra("transport", "CODED")
     private val controller = Robolectric.buildService(LinkService::class.java, intent)
     private val service get() = controller.get()
     private val move get() = getField<Any>(service, "receiverMove")
@@ -65,6 +66,10 @@ class ClassicQueueTest {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
         ShadowVpnService.setPrepareResult(null)
         controller.create()
+        val storageKey = KeyGenerator.getInstance("AES").generateKey()
+        val codes = FixedCodes(app) { storageKey }
+        codes.save(false, code)
+        setField(service, "codes", codes)
         service.onStartCommand(intent, 0, 1)
         getField<TunnelSession>(service, "tunnel").attempt().use { it.attach({ tun }) { _, _ -> } }
         coded(getField(service, "link"), code)
@@ -94,7 +99,7 @@ class ClassicQueueTest {
         val raw = shadowOf(socket)
         await { raw.outputStreamSink.available() > 0 }
         val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-            true, method, secret, false)
+            true, method, secret)
         peer.output.apply {
             writeInt(0x57473033)
             writeLong(17)
@@ -177,7 +182,7 @@ class ClassicQueueTest {
 
     @Test fun previousSdpRecordIsOnlyAHintForTheCurrentAuthenticatedService() {
         inquiry()
-        val previous = ParcelUuid(BluetoothProtocol.serviceId(Transport.CLASSIC, code, false))
+        val previous = ParcelUuid(BluetoothProtocol.serviceId(Transport.CLASSIC, code))
         assertNotEquals(uuid, previous)
         reply(previous)
         assertNull(getField<Transfer?>(move, "task"))
@@ -267,7 +272,7 @@ class ClassicQueueTest {
         val stranger = adapter.getRemoteDevice("11:23:45:67:89:05")
         broadcast(Intent(BluetoothDevice.ACTION_UUID).putExtra(BluetoothDevice.EXTRA_DEVICE, stranger)
             .putExtra(BluetoothDevice.EXTRA_UUID, arrayOf(uuid)))
-        reply(ParcelUuid(BluetoothProtocol.serviceId(Transport.CLASSIC, code, false)))
+        reply(ParcelUuid(BluetoothProtocol.serviceId(Transport.CLASSIC, code)))
         // A previous service hint alone must not interrupt the reverse listener.
         main.idleFor(Duration.ofSeconds(6))
         assertEquals(0, radio.stops)

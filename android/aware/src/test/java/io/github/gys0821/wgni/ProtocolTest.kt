@@ -62,21 +62,19 @@ class ProtocolTest {
     @Test fun codeAndDiscoveryName() {
         val code = PairCode.generate()
         assertEquals(16, code.length)
-        assertEquals(code, PairCode.parse(code.lowercase().chunked(4).joinToString(" ")))
-        assertNull(PairCode.parse("0000000000000000"))
-        assertNull(PairCode.parse("abcd"))
+        assertEquals(code, PairCode.parseFixed(code.lowercase().chunked(4).joinToString(" ")))
+        assertEquals("0000000000000000", PairCode.parseFixed("0000000000000000"))
+        assertNull(PairCode.parseFixed("abcd"))
         val name = PairCode.serviceName(code)
         assertFalse(name.contains(code, ignoreCase = true))
         assertEquals(name, PairCode.serviceName(code))
         assertNotEquals(name, PairCode.serviceName(PairCode.generate()))
     }
 
-    @Test fun fixedAndOneTimeCodesUseDifferentDiscoveryNames() {
+    @Test fun fixedCodeFormatAndDiscoveryNameRemainCompatible() {
         val code = "ABCDEFGHJKLMNPQR"
-        assertEquals("wgni-a0f0aac9a46e32435ab4b825", PairCode.serviceName(code))
-        assertNotEquals(PairCode.serviceName(code), PairCode.serviceName(code, fixed = true))
+        assertEquals("wgni-c189b3b32693ed4c2e906798", PairCode.serviceName(code))
         assertEquals("ABCD0123EFGHIJKL", PairCode.parseFixed("aBcd 0123 efgh IJKL"))
-        assertNull(PairCode.parse("aBcd 0123 efgh IJKL"))
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJK"))
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJKL0"))
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJK!"))

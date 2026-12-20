@@ -92,17 +92,17 @@ internal class ConnectionLog(context: Context) {
     }
 
     data class Entry(
-        val id: Long, val time: Long, val host: Boolean, val fixed: Boolean,
+        val id: Long, val time: Long, val host: Boolean,
         val event: LogEvent, val reason: Int?, val fault: Fault?, val value: Long,
         val session: Long = 0, val snapshot: Snapshot? = null,
         val transport: Transport = snapshot?.transport ?: Transport.AWARE
     )
 
     // A device-local display number, independent of the pairing code and allowance ID.
-    fun begin(host: Boolean, fixed: Boolean, transport: Transport = Transport.AWARE): Long {
+    fun begin(host: Boolean, transport: Transport = Transport.AWARE): Long {
         recoverInterrupted()
         val number = prefs.getLong(SESSION, 0) + 1
-        record(host, fixed, LogEvent.START, session = number, transport = transport)
+        record(host, LogEvent.START, session = number, transport = transport)
         return number
     }
 
@@ -112,20 +112,19 @@ internal class ConnectionLog(context: Context) {
         if (Link.inspect != null) return
         val last = entries(1).firstOrNull() ?: return
         if (last.session > 0 && !last.event.terminal) {
-            record(last.host, last.fixed, LogEvent.UNFINISHED, session = last.session, transport = last.transport)
+            record(last.host, LogEvent.UNFINISHED, session = last.session, transport = last.transport)
         }
     }
 
     // Never accept diagnostic text, exceptions, connection addresses or user input.
     // Names remain stable across resource renumbering and are localized on display.
-    fun record(host: Boolean, fixed: Boolean, event: LogEvent, reason: Int? = null,
+    fun record(host: Boolean, event: LogEvent, reason: Int? = null,
                fault: Fault? = null, value: Long = 0L, session: Long = 0, snapshot: Snapshot? = null,
                transport: Transport = snapshot?.transport ?: Transport.AWARE) {
         val id = prefs.getLong(HEAD, 0L) + 1
         val row = JSONObject()
             .put("time", System.currentTimeMillis())
             .put("host", host)
-            .put("fixed", fixed)
             .put("transport", transport.name)
             .put("event", event.name)
         if (reason != null && reason != fault?.message) {
@@ -157,7 +156,7 @@ internal class ConnectionLog(context: Context) {
                 val fault = if (row.has("fault")) Fault.valueOf(row.getString("fault")) else null
                 // Before transport selection every session used Wi-Fi Aware.
                 val transport = Transport.valueOf(row.optString("transport", Transport.AWARE.name))
-                Entry(id, row.getLong("time"), row.getBoolean("host"), row.getBoolean("fixed"),
+                Entry(id, row.getLong("time"), row.getBoolean("host"),
                     LogEvent.valueOf(row.getString("event")), reasons[row.optString("reason")] ?: fault?.message,
                     fault, row.optLong("value"), row.optLong("session"),
                     row.optJSONObject("snapshot")?.let { runCatching { Snapshot.read(it) }.getOrNull() }, transport)

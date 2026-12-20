@@ -42,12 +42,14 @@ class DirectServiceTest {
     private val adapter = requireNotNull(app.getSystemService(BluetoothManager::class.java)?.adapter)
     private val device = adapter.getRemoteDevice("22:33:44:55:66:77")
     private val code = PairCode.generate()
+    private val storageKey = KeyGenerator.getInstance("AES").generateKey()
+    private val codes = FixedCodes(app) { storageKey }
     private val session = StandbySession()
     private var offered = 6
     private var allowCompanion = false
     private val tun = TestTun()
     private val intent = Intent(app, LinkService::class.java)
-        .putExtra("transport", "CLASSIC").putExtra("code", code)
+        .putExtra("transport", "CLASSIC")
     private val controller = Robolectric.buildService(LinkService::class.java, intent)
     private val service get() = controller.get()
     private val history get() = ConnectionLog(app).entries().asReversed()
@@ -66,6 +68,8 @@ class DirectServiceTest {
         shadowOf(app).grantPermissions(BLUETOOTH_CONNECT, BLUETOOTH_SCAN)
         ShadowVpnService.setPrepareResult(null)
         controller.create()
+        codes.save(false, code)
+        setField(service, "codes", codes)
     }
 
     @After fun cleanup() {
@@ -92,11 +96,11 @@ class DirectServiceTest {
         return next.get()
     }
 
-    private fun handshake(socket: BluetoothSocket, method: Transport, key: String, fixed: Boolean): PeerStream {
+    private fun handshake(socket: BluetoothSocket, method: Transport, key: String): PeerStream {
         val raw = shadowOf(socket)
         await { raw.outputStreamSink.available() > 0 }
         val peer = BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-            true, method, key, fixed, companion = allowCompanion)
+            true, method, key, companion = allowCompanion)
         peer.output.apply {
             writeInt(0x57473033)
             writeLong(17)
@@ -112,14 +116,7 @@ class DirectServiceTest {
         return peer
     }
 
-    private fun classic(fixed: Boolean = false): PeerStream {
-        if (fixed) {
-            val key = KeyGenerator.getInstance("AES").generateKey()
-            val codes = FixedCodes(app) { key }
-            codes.save(false, code)
-            setField(service, "codes", codes)
-            intent.putExtra("fixed", true)
-        }
+    private fun classic(): PeerStream {
         service.onStartCommand(intent, 0, 1)
         getField<TunnelSession>(service, "tunnel").attempt().use { it.attach({ tun }) { _, _ -> } }
         shadowOf(device).setFetchUuidsWithSdpResult(true)
@@ -128,7 +125,7 @@ class DirectServiceTest {
         adapter.cancelDiscovery()
         app.sendBroadcast(Intent(BluetoothAdapter.ACTION_DISCOVERY_FINISHED))
         main.idle()
-        val id = BluetoothProtocol.serviceId(Transport.CLASSIC, code, fixed)
+        val id = BluetoothProtocol.serviceId(Transport.CLASSIC, code)
         app.sendBroadcast(Intent(BluetoothDevice.ACTION_UUID).putExtra(BluetoothDevice.EXTRA_DEVICE, device)
             .putExtra(BluetoothDevice.EXTRA_UUID, arrayOf(ParcelUuid(id))))
         await { Link.inspect?.invoke()?.stage == Stage.TRANSFER }
@@ -136,7 +133,7 @@ class DirectServiceTest {
         val socket = synchronized(task) {
             getField<List<Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
         }
-        val peer = handshake(socket, Transport.CLASSIC, code, fixed)
+        val peer = handshake(socket, Transport.CLASSIC, code)
         assertEquals(LogEvent.CONNECTED, history.last().event)
         assertEquals(WireMethods.decode(offered), Link.switchOptions)
         assertNotNull(Link.switchTransport)
@@ -177,7 +174,7 @@ class DirectServiceTest {
         socket.connect()
         getField<() -> Unit>(link, "progress")()
         getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
-        return handshake(socket, Transport.CODED, session.secret(Transport.CODED), false)
+        return handshake(socket, Transport.CODED, session.secret(Transport.CODED))
     }
 
     private fun deliverPacket(peer: PeerStream) {
@@ -238,7 +235,7 @@ class DirectServiceTest {
         val socket = synchronized(task) {
             getField<List<Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
         }
-        val peer = handshake(socket, Transport.CODED, session.secret(Transport.CODED), false)
+        val peer = handshake(socket, Transport.CODED, session.secret(Transport.CODED))
         fun expectCoding(value: Int) {
             assertEquals(8, peer.control())
             assertEquals(value, peer.input.readUnsignedByte())
@@ -268,14 +265,10 @@ class DirectServiceTest {
     }
 
     private fun startCodedWithSavedClassic(): PeerStream {
-        val key = KeyGenerator.getInstance("AES").generateKey()
-        val codes = FixedCodes(app) { key }
-        codes.save(false, code)
         val memory = ClassicMemory(app, codes)
         memory.add("AA:BB:CC:DD:EE:FF", "Other")
         memory.add(device.address, "Test provider")
-        setField(service, "codes", codes)
-        intent.putExtra("transport", "CODED").putExtra("fixed", true)
+        intent.putExtra("transport", "CODED")
         service.onStartCommand(intent, 0, 1)
         getField<TunnelSession>(service, "tunnel").attempt().use { it.attach({ tun }) { _, _ -> } }
         val link = getField<CodedLink>(service, "link")
@@ -283,7 +276,7 @@ class DirectServiceTest {
         socket.connect()
         getField<() -> Unit>(link, "progress")()
         getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
-        return handshake(socket, Transport.CODED, code, true)
+        return handshake(socket, Transport.CODED, code)
     }
 
     @Test fun receiverAutoSwitchAuthenticatesSelectedClassicPeerAndKeepsVpnAfterCodedLoss() {
@@ -308,7 +301,7 @@ class DirectServiceTest {
         val socket = synchronized(task) {
             getField<List<Closeable>>(task, "resources").filterIsInstance<BluetoothSocket>().single()
         }
-        val next = handshake(socket, Transport.CLASSIC, session.secret(Transport.CLASSIC), true)
+        val next = handshake(socket, Transport.CLASSIC, session.secret(Transport.CLASSIC))
         assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
         assertEquals(listOf(emptyList<Network>(), null), routes)
         assertEquals(Transport.CLASSIC, history.single { it.event == LogEvent.AUTO_SWITCH }.transport)
@@ -341,7 +334,7 @@ class DirectServiceTest {
         val socket = device.createInsecureL2capChannel(0x81)
         socket.connect()
         getField<(BluetoothSocket) -> Unit>(link, "ready")(socket)
-        val peer = handshake(socket, Transport.CODED, session.secret(Transport.CODED), true)
+        val peer = handshake(socket, Transport.CODED, session.secret(Transport.CODED))
         main.idleFor(Duration.ofSeconds(91))
         assertTrue(history.none { it.event == LogEvent.AUTO_SWITCH })
         assertEquals(1, Link.recoveries)
@@ -396,7 +389,7 @@ class DirectServiceTest {
         assertEquals(LogEvent.RETRY, history.last().event)
     }
 
-    @Test fun oneTimeAutoSwitchLeavesDisabledClassicImmediatelyAndStopsAtTheOriginalDeadline() {
+    @Test fun autoSwitchLeavesDisabledClassicImmediatelyAndResumesRetriesAtTheOriginalDeadline() {
         app.getSharedPreferences("choices", 0).edit().putBoolean(RECEIVER_AUTO_SWITCH, true).apply()
         enableAware()
         offered = 7
@@ -411,10 +404,11 @@ class DirectServiceTest {
         main.idleFor(Duration.ofSeconds(89))
         assertFalse(tun.closed)
         main.idleFor(Duration.ofSeconds(1))
-        assertTrue(tun.closed)
-        assertNull(Link.provider)
+        assertFalse(tun.closed)
+        assertEquals(false, Link.provider)
         assertEquals(1, history.count { it.event == LogEvent.AUTO_SWITCH })
-        assertEquals(LogEvent.LOST, history.last().event)
+        assertEquals(R.string.recovering, Link.message)
+        assertEquals(LogEvent.RETRY, history.last().event)
     }
 
     @Test fun automaticSearchFallsBackFromAwareToClassicWithoutExtendingDeadline() {
@@ -508,25 +502,12 @@ class DirectServiceTest {
         ping(peer)
     }
 
-    @Test fun oneTimeRecoveryDeadlineClosesVpn() {
-        lose(classic())
-        main.idleFor(Duration.ofSeconds(89))
-        assertFalse(tun.closed)
-        main.idleFor(Duration.ofSeconds(1))
-        assertTrue(tun.closed)
-        assertNull(Link.provider)
-        assertNull(Link.switchTransport)
-        assertEquals(R.string.switch_failed, Link.message)
-        assertEquals(LogEvent.LOST, history.last().event)
-    }
-
     @Test fun fixedRecoveryDeadlineRestoresOrdinaryRetriesAndKeepsVpn() {
-        lose(classic(fixed = true))
+        lose(classic())
         main.idleFor(Duration.ofSeconds(90))
         assertNull(getField<StandbySession?>(service, "direct"))
         assertNull(Link.switchTransport)
         assertEquals(R.string.recovering, Link.message)
-        assertTrue(Link.fixed)
         assertFalse(tun.closed)
         assertTrue(history.any { it.event == LogEvent.SWITCH_FAILED })
         assertEquals(LogEvent.RETRY, history.last().event)
@@ -586,8 +567,10 @@ class DirectServiceTest {
         main.idleFor(Duration.ofSeconds(81))
         assertFalse(tun.closed)
         main.idleFor(Duration.ofSeconds(1))
-        assertTrue(tun.closed)
+        assertFalse(tun.closed)
         assertNull(Link.cancelSwitch)
+        assertEquals(R.string.recovering, Link.message)
+        assertEquals(LogEvent.RETRY, history.last().event)
     }
 
     private fun enableAware() {
@@ -600,135 +583,6 @@ class DirectServiceTest {
             setWifiAwareSession(ShadowWifiAwareManager.newWifiAwareSession(manager, android.os.Binder(), 1))
             setDiscoverySessionToSubscribe(ShadowWifiAwareManager.newSubscribeDiscoverySession(manager, 1, 2))
         }
-    }
-
-    private val virtuals = mutableListOf<VirtualPath>()
-    private inner class VirtualPath(val ready: (Network) -> Unit, val failed: (VirtualIssue) -> Unit) : ControlLink {
-        var closed = false
-        override fun start() { virtuals.add(this) }
-        override fun close() { closed = true }
-    }
-
-    private fun shizukuClassic(offline: Boolean = true): PeerStream {
-        enableAware()
-        allowCompanion = true // A offers WGB2 Aware support, but B chose a local virtual network.
-        app.getSharedPreferences("choices", 0).edit().putString("bt_receiver_network", "SHIZUKU").apply()
-        val cm = requireNotNull(service.getSystemService(ConnectivityManager::class.java))
-        if (offline) shadowOf(cm).setActiveNetworkInfo(null)
-        service.virtualFactory = { ready, failed -> VirtualPath(ready, failed) }
-        val peer = classic()
-        assertNull(peer.companionCode)
-        assertEquals(AppNetworkMode.SHIZUKU, Link.inspect?.invoke()?.apps?.mode)
-        return peer
-    }
-
-    private fun nextVirtual(): VirtualPath {
-        val count = virtuals.size
-        main.idleFor(Duration.ofMillis(1_499))
-        assertEquals(count, virtuals.size)
-        main.idleFor(Duration.ofMillis(1))
-        assertEquals(count + 1, virtuals.size)
-        assertEquals(CompanionState.STARTING, Link.inspect?.invoke()?.apps?.state)
-        return virtuals.last()
-    }
-
-    private fun checkVirtualReport(issue: VirtualIssue? = null) {
-        val count = history.count { it.event == LogEvent.APP_NETWORK }
-        main.idleFor(Duration.ofMillis(749))
-        assertEquals(count, history.count { it.event == LogEvent.APP_NETWORK })
-        main.idleFor(Duration.ofMillis(1))
-        val reports = history.filter { it.event == LogEvent.APP_NETWORK }
-        assertEquals(count + 1, reports.size)
-        val recorded = requireNotNull(reports.last().snapshot?.apps)
-        assertEquals(AppNetworkMode.SHIZUKU, recorded.mode)
-        assertEquals(if (issue == null) CompanionState.ACTIVE else CompanionState.UNAVAILABLE, recorded.state)
-        assertEquals(issue, recorded.issue)
-        assertEquals(Link.inspect?.invoke()?.apps, recorded)
-    }
-
-    @Test fun shizukuWaitsUntilOfflineAndPermissionDenialLeavesClassicWorking() {
-        val peer = shizukuClassic(offline = false)
-        main.idleFor(Duration.ofSeconds(2))
-        assertTrue(virtuals.isEmpty())
-        val cm = requireNotNull(service.getSystemService(ConnectivityManager::class.java))
-        shadowOf(cm).setActiveNetworkInfo(null)
-        main.idleFor(Duration.ofSeconds(20))
-        val attempt = virtuals.single()
-        attempt.failed(VirtualIssue.DENIED)
-        checkVirtualReport(VirtualIssue.DENIED)
-        assertTrue(attempt.closed)
-        assertTrue(routes.isEmpty())
-        ping(peer)
-        deliverPacket(peer)
-    }
-
-    @Test fun shizukuLossRestoresDefaultRouteAndFailedProbeKeepsTheOriginalTunnel() {
-        val peer = shizukuClassic()
-        val tunnel = getField<TunnelSession>(service, "tunnel")
-        val first = nextVirtual()
-        assertTrue(routes.isEmpty())
-        val path = ShadowNetwork.newInstance(71)
-        first.ready(path)
-        assertEquals(listOf(path), routes.single())
-        checkVirtualReport()
-        deliverPacket(peer)
-        first.failed(VirtualIssue.LOST)
-        checkVirtualReport(VirtualIssue.LOST)
-        assertTrue(first.closed)
-        assertEquals(listOf(listOf(path), null), routes)
-        main.idleFor(Duration.ofSeconds(10))
-        assertEquals(2, virtuals.size)
-        val retry = virtuals.last()
-        retry.failed(VirtualIssue.PROBE)
-        retry.ready(path)
-        checkVirtualReport(VirtualIssue.PROBE)
-        assertEquals(listOf(listOf(path), null), routes)
-        assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
-        assertFalse(tun.closed)
-        deliverPacket(peer)
-    }
-
-    @Test fun cancellingHandoverRestartsShizukuForTheSameClassicConnection() {
-        val peer = shizukuClassic()
-        val pending = nextVirtual()
-        selectCoded()
-        assertTrue(pending.closed)
-        pending.ready(ShadowNetwork.newInstance(72))
-        main.idleFor(Duration.ofSeconds(2))
-        assertTrue(routes.isEmpty())
-        assertEquals(1, virtuals.size)
-        requireNotNull(Link.cancelSwitch)()
-        val path = ShadowNetwork.newInstance(73)
-        nextVirtual().ready(path)
-        pending.failed(VirtualIssue.LOST)
-        checkVirtualReport()
-        assertEquals(listOf(path), routes.single())
-        assertEquals(Transport.CLASSIC, Link.transport)
-        assertTrue(history.any { it.event == LogEvent.SWITCH_CANCELLED })
-        ping(peer)
-    }
-
-    @Test fun oldShizukuCallbacksCannotOverwriteTheNewCodedRoute() {
-        shizukuClassic()
-        val tunnel = getField<TunnelSession>(service, "tunnel")
-        val first = nextVirtual()
-        val oldPath = ShadowNetwork.newInstance(74)
-        first.ready(oldPath)
-        val link = selectCoded()
-        assertTrue(first.closed)
-        assertEquals(listOf(listOf(oldPath), null), routes)
-        val peer = connectCoded(link)
-        assertNull(peer.companionCode)
-        val newPath = ShadowNetwork.newInstance(75)
-        nextVirtual().ready(newPath)
-        first.ready(oldPath)
-        first.failed(VirtualIssue.LOST)
-        checkVirtualReport()
-        assertEquals(listOf(listOf(oldPath), null, null, listOf(newPath)), routes)
-        assertSame(tunnel, getField<TunnelSession>(service, "tunnel"))
-        assertEquals(Transport.CODED, Link.transport)
-        assertEquals(Transport.CODED, history.single { it.event == LogEvent.APP_NETWORK }.transport)
-        deliverPacket(peer)
     }
 
     @Test fun onlineReceiverDefersDiscoveryUntilTheDefaultNetworkDisappears() {

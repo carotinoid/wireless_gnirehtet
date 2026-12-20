@@ -66,24 +66,12 @@ internal class LogText(private val context: Context) {
     }
 
     fun metadata(entry: ConnectionLog.Entry): String {
-        val mode = text(R.string.session_mode,
-            text(if (entry.host) R.string.provider else R.string.receiver),
-            text(if (entry.fixed) R.string.fixed else R.string.once))
-        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), mode, text(entry.transport.label))
+        val role = text(if (entry.host) R.string.provider else R.string.receiver)
+        val label = text(R.string.log_metadata, local(entry.time).toLocalDate(), role, text(entry.transport.label))
         return if (entry.session > 0) "$label  ·  ${text(R.string.log_session, entry.session)}" else label
     }
 
     fun reason(entry: ConnectionLog.Entry): String? {
-        // The compact history row has no readings. Details already include
-        // the virtual network failure alongside its status in readings().
-        val snapshot = entry.snapshot
-        if (entry.event == LogEvent.APP_NETWORK && !entry.host && snapshot?.transport?.isBluetooth == true) {
-            snapshot.apps?.let(::virtualFailure)?.let { return it }
-        }
-        return baseReason(entry)
-    }
-
-    private fun baseReason(entry: ConnectionLog.Entry): String? {
         val snapshot = entry.snapshot
         if (snapshot?.probe != null) {
             val result = text(R.string.diag_probe, text(snapshot.probe.title), snapshot.probeMs ?: 0L)
@@ -295,27 +283,6 @@ internal class LogText(private val context: Context) {
             CompanionState.ACTIVE -> R.string.app_network_active
             CompanionState.UNAVAILABLE -> R.string.app_network_unavailable
         }
-        AppNetworkMode.SHIZUKU -> when (apps.state) {
-            CompanionState.OFF -> R.string.app_virtual_off
-            CompanionState.STARTING -> R.string.app_virtual_starting
-            CompanionState.ACTIVE -> R.string.app_virtual_active
-            CompanionState.UNAVAILABLE -> R.string.app_virtual_unavailable
-        }
-    }
-
-    private fun virtualFailure(apps: AppConnectivity): String? {
-        if (apps.mode != AppNetworkMode.SHIZUKU || apps.state != CompanionState.UNAVAILABLE) return null
-        return text(when (apps.issue) {
-            VirtualIssue.MISSING -> R.string.app_virtual_missing
-            VirtualIssue.INCOMPATIBLE -> R.string.app_virtual_incompatible
-            VirtualIssue.DENIED -> R.string.app_virtual_denied
-            VirtualIssue.SETUP -> R.string.app_virtual_setup
-            VirtualIssue.TIMEOUT -> R.string.app_virtual_timeout
-            VirtualIssue.PROBE -> R.string.app_virtual_probe
-            VirtualIssue.ROUTE -> R.string.app_virtual_route
-            VirtualIssue.LOST -> R.string.app_virtual_lost
-            null -> return null
-        })
     }
 
     private fun MutableList<String>.addAppConnectivity(apps: AppConnectivity, bluetooth: Boolean) {
@@ -329,17 +296,8 @@ internal class LogText(private val context: Context) {
         add(text(R.string.diag_app_legacy, status(apps.legacyConnected)))
         if (!bluetooth) return
         add(text(appNetworkTitle(apps)))
-        when (apps.mode) {
-            AppNetworkMode.OFF -> Unit
-            AppNetworkMode.AWARE -> if (apps.state == CompanionState.ACTIVE) add(text(R.string.hint_app_network_active))
-            AppNetworkMode.SHIZUKU -> when (apps.state) {
-                CompanionState.ACTIVE -> add(text(R.string.hint_app_virtual_active))
-                CompanionState.UNAVAILABLE -> {
-                    virtualFailure(apps)?.let { add(it) }
-                    add(text(R.string.hint_app_virtual_failed))
-                }
-                else -> Unit
-            }
+        if (apps.mode == AppNetworkMode.AWARE && apps.state == CompanionState.ACTIVE) {
+            add(text(R.string.hint_app_network_active))
         }
     }
 
@@ -432,7 +390,7 @@ internal class LogText(private val context: Context) {
     }.joinToString("\n")
 
     fun details(entry: ConnectionLog.Entry) = listOfNotNull(
-        "${time(entry)}  ·  ${metadata(entry)}", baseReason(entry), code(entry), hint(entry),
+        "${time(entry)}  ·  ${metadata(entry)}", reason(entry), code(entry), hint(entry),
         entry.snapshot?.takeIf { it.transport != entry.transport }?.let {
             "${text(R.string.transport_method)} · ${text(it.transport.label)}"
         },

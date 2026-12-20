@@ -7,8 +7,6 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.RadioGroup
 import android.widget.TextView
-import io.github.gys0821.wgni.ShizukuClient.Status
-import java.io.Closeable
 
 class SettingsActivity : WgniActivity() {
     private val choices by lazy { getSharedPreferences("choices", MODE_PRIVATE) }
@@ -16,10 +14,8 @@ class SettingsActivity : WgniActivity() {
     private val aware by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) }
     private val receiverModes = mapOf(
         R.id.bt_receiver_off to AppNetworkMode.OFF,
-        R.id.bt_receiver_aware to AppNetworkMode.AWARE,
-        R.id.bt_receiver_shizuku to AppNetworkMode.SHIZUKU
+        R.id.bt_receiver_aware to AppNetworkMode.AWARE
     )
-    private var shizukuObserver: Closeable? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -50,16 +46,6 @@ class SettingsActivity : WgniActivity() {
                 render()
             }
         }
-        findViewById<View>(R.id.bt_shizuku_permission).setOnClickListener {
-            if (Link.provider != null || appNetworkMode() != AppNetworkMode.SHIZUKU) return@setOnClickListener
-            if (ShizukuClient.status() != Status.DENIED) {
-                showShizukuStatus()
-                return@setOnClickListener
-            }
-            it.isEnabled = false
-            if (!ShizukuClient.requestPermission(REQUEST_SHIZUKU)) showShizukuStatus(requestFailed = true)
-        }
-        if (appNetworkMode() == AppNetworkMode.SHIZUKU) showShizukuStatus()
     }
 
     private fun render() {
@@ -79,32 +65,6 @@ class SettingsActivity : WgniActivity() {
             group.findViewById<View>(id).isEnabled = idle && (mode != AppNetworkMode.AWARE || aware)
             if (mode == selected) group.check(id)
         }
-        val shizuku = selected == AppNetworkMode.SHIZUKU
-        findViewById<View>(R.id.bt_shizuku_details).visibility = if (shizuku) View.VISIBLE else View.GONE
-        if (shizuku) {
-            if (shizukuObserver == null) shizukuObserver = ShizukuClient.observe { showShizukuStatus() }
-            showShizukuStatus()
-        } else stopObservingShizuku()
-    }
-
-    private fun showShizukuStatus(requestFailed: Boolean = false) {
-        val status = ShizukuClient.status()
-        findViewById<TextView>(R.id.bt_shizuku_status).setText(when (status) {
-            Status.MISSING -> R.string.bt_shizuku_missing
-            Status.INCOMPATIBLE -> R.string.bt_shizuku_incompatible
-            Status.DENIED -> if (requestFailed) R.string.bt_shizuku_request_failed else R.string.bt_shizuku_denied
-            Status.READY -> R.string.bt_shizuku_ready
-            Status.FAILED -> R.string.bt_shizuku_failed
-        })
-        findViewById<Button>(R.id.bt_shizuku_permission).apply {
-            visibility = if (status == Status.READY) View.GONE else View.VISIBLE
-            isEnabled = Link.provider == null && status == Status.DENIED
-        }
-    }
-
-    private fun stopObservingShizuku() {
-        shizukuObserver?.close()
-        shizukuObserver = null
     }
 
     override fun onResume() {
@@ -115,12 +75,7 @@ class SettingsActivity : WgniActivity() {
 
     override fun onPause() {
         if (Link.listener == ::render) Link.listener = null
-        stopObservingShizuku()
         dns.dismiss()
         super.onPause()
-    }
-
-    private companion object {
-        const val REQUEST_SHIZUKU = 100
     }
 }

@@ -422,7 +422,7 @@ internal class Transfer(
 
     // Own the socket before scheduling work so even an immediate stop closes it.
     @Synchronized fun bluetooth(
-        peer: PeerStream, host: Boolean, transport: Transport, code: String, fixed: Boolean,
+        peer: PeerStream, host: Boolean, transport: Transport, code: String,
         relayPort: Int = RELAY_PORT, radio: CodedLink? = null
     ) {
         check(enhanced && transport.isBluetooth)
@@ -434,7 +434,7 @@ internal class Transfer(
         else if (transport == Transport.CODED) tunRetry = CodedTunRetry({ ended })
         track(peer.socket)
         runIo(Fault.BT_AUTH) {
-            val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code, fixed,
+            val encrypted = BluetoothProtocol.authenticate(peer, host, transport, code,
                 companion = allowCompanion && probeTarget == null)
             companionCode = encrypted.companionCode
             if (host) serve(encrypted, relayPort) else receive(encrypted)

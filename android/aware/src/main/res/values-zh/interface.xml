@@ -4,7 +4,6 @@
     <string name="language">语言</string>
     <string name="language_system">跟随系统</string>
     <string name="device_role">本机角色</string>
-    <string name="code_mode">配对方式</string>
     <string name="receiver_dns">接收端 DNS</string>
     <string name="dns_idle">在 B 下次连接 VPN 时生效。</string>
     <string name="dns_locked">请先结束当前会话再更改 DNS 设置。</string>

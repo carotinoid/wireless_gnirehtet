@@ -7,13 +7,4 @@
     <string name="bt_receiver_off">Off</string>
     <string name="bt_receiver_aware">Wi-Fi Aware control link</string>
     <string name="bt_aware_unsupported">Wi-Fi Aware · Unsupported on this device</string>
-    <string name="bt_receiver_shizuku">Shizuku (experimental)</string>
-    <string name="bt_shizuku_help">Shizuku grants WGNI privileged shell access. WGNI uses it to create and remove a temporary local test network on B. No Wi-Fi control link is needed.</string>
-    <string name="bt_shizuku_permission">Request Shizuku permission</string>
-    <string name="bt_shizuku_missing">Install and start Shizuku on B, then return here.</string>
-    <string name="bt_shizuku_incompatible">Update Shizuku on B. API 13 or later is required.</string>
-    <string name="bt_shizuku_denied">Shizuku permission is required for this option.</string>
-    <string name="bt_shizuku_ready">Shizuku permission granted</string>
-    <string name="bt_shizuku_failed">Could not check Shizuku. Restart it on B and try again.</string>
-    <string name="bt_shizuku_request_failed">Could not request permission. Check Shizuku on B and try again.</string>
 </resources>

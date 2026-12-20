@@ -126,8 +126,8 @@ class TransferSessionTest {
                                 inbound = server.accept()
                                 // Reversing the socket must never reverse WGB2 roles or move the relay to B.
                                 val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
-                                guest.bluetooth(stream(bSocket), false, transport, code, true)
-                                host.bluetooth(stream(aSocket), true, transport, code, true, server.localPort)
+                                guest.bluetooth(stream(bSocket), false, transport, code)
+                                host.bluetooth(stream(aSocket), true, transport, code, server.localPort)
                             }
                             server.accept().use { relay ->
                                 relay.soTimeout = 3000
@@ -310,8 +310,8 @@ class TransferSessionTest {
                     val outbound = Socket(local, server.localPort)
                     val inbound = server.accept()
                     val (aSocket, bSocket) = if (providerDials) outbound to inbound else inbound to outbound
-                    guest.bluetooth(stream(bSocket), false, method, code.reversed(), false)
-                    host.bluetooth(stream(aSocket), true, method, code, false, server.localPort)
+                    guest.bluetooth(stream(bSocket), false, method, code.reversed())
+                    host.bluetooth(stream(aSocket), true, method, code, server.localPort)
                     assertEquals("BT_AUTH", a.next())
                     assertEquals("BT_AUTH", b.next())
                     server.soTimeout = 100
@@ -326,9 +326,9 @@ class TransferSessionTest {
             listener().use { server ->
                 Socket(local, server.localPort).use { socket ->
                     socket.soTimeout = 3000
-                    host.bluetooth(stream(server.accept()), true, Transport.CLASSIC, code, false, server.localPort)
+                    host.bluetooth(stream(server.accept()), true, Transport.CLASSIC, code, server.localPort)
                     val raw = stream(socket)
-                    val secure = BluetoothProtocol.authenticate(raw, false, Transport.CLASSIC, code, false)
+                    val secure = BluetoothProtocol.authenticate(raw, false, Transport.CLASSIC, code)
                     assertEquals(0x57473031, secure.input.readInt())
                     assertEquals(window, secure.input.readLong())
                     // Correct length and ACK byte, forged authentication tag.
@@ -418,8 +418,8 @@ class TransferSessionTest {
                     listener().use { server ->
                         val outbound = Socket(local, server.localPort)
                         val inbound = server.accept()
-                        guest.bluetooth(stream(outbound), false, Transport.CODED, code, true)
-                        host.bluetooth(stream(inbound), true, Transport.CODED, code, true, server.localPort)
+                        guest.bluetooth(stream(outbound), false, Transport.CODED, code)
+                        host.bluetooth(stream(inbound), true, Transport.CODED, code, server.localPort)
                         server.accept().use { relay ->
                             relay.soTimeout = 3000
                             DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)

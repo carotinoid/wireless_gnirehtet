@@ -2,14 +2,14 @@
 
 This guide uses the signed 0.6.0 release. For a [local 0.6.1 build](../README.md#build), use its debug APK (version code 15) on both devices and substitute the version of your extracted relay in the commands below.
 
-**Upgrading from 0.2.0 or later?** Skip the 0.1.0 cleanup. Tap **Disconnect** on B and stop sharing on A. In fixed mode, tap **Stop allowing** on A. Install [WGNI Aware 0.6.0](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) (version code **14**) on both devices. The release uses the same signing certificate as the 0.5.0 release and the 0.6.0 preview with version code 14. In-place updates with a matching signature retain saved codes, the relay PIN and DNS settings.
+**Upgrading from 0.2.0 or later?** Skip the 0.1.0 cleanup. Tap **Disconnect** on B and stop sharing on A. Install [WGNI Aware 0.6.0](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) (version code **14**) on both devices. The release uses the same signing certificate as the 0.5.0 release and the 0.6.0 preview with version code 14. In-place updates with a matching signature retain saved codes, the relay PIN and DNS settings.
 
 If you already use the 0.5.0 relay, you can keep it and substitute `wgni-0.5.0` for `wgni-0.6.0` in the relay commands. Otherwise, stop any older relay on A with **Ctrl+C** and [extract the 0.6.0 ZIP](#3-extract-the-new-files-on-a).
 
 - For regular sharing, run `bash ~/wgni-0.6.0/relay.sh`.
 - For **Use --timer relay**, follow the [sharing timer instructions](../README.md#sharing-timer).
 - On each device, tap **Settings**. Choose **System default**, **English**, **Simplified Chinese** or **Korean**. See [language settings](../README.md#language-settings).
-- Adjust [DNS settings](../README.md#dns-settings) on B if needed, then connect with a [fixed code](../README.md#fixed-code) or [one-time code](../README.md#one-time-code). After a successful fixed-code connection, B [tries to reconnect automatically](../README.md#stop-and-reconnect) if the link drops while A still allows connections.
+- Adjust [DNS settings](../README.md#dns-settings) on B if needed, then connect with a [fixed code](../README.md#fixed-code). After a successful connection, B [tries to reconnect automatically](../README.md#stop-and-reconnect) if the link drops while A still allows connections.
 
 **Migrating from 0.1.0?** Follow the steps below. A shares internet access with B. Both devices need Android 11 or later. This walkthrough uses Wi-Fi Aware. You can also [connect over Bluetooth](../README.md#connect-the-devices). A also needs the 64-bit ARM build of Termux. Keep Termux and its data.
 
@@ -89,9 +89,9 @@ python "$HOME/wgni-0.6.0/clean-0.1.0.py"
 3. On A, use validated mobile data or an internet-capable VPN as WGNI’s default network. Wi-Fi alone is unsupported. To [share a VPN](../README.md#connect-the-devices), include both WGNI and Termux. On B, disable mobile data and disconnect from other internet connections for the test. Keep Wi-Fi enabled on both devices.
 4. If Wi-Fi Aware is temporarily unavailable, check Wi-Fi, location services, battery saver and other wireless sharing features, then reopen the app. Devices without Wi-Fi Aware can use a supported Bluetooth method. WGNI has no hotspot fallback.
 
-## 6. Connect with a one-time code
+## 6. Connect with a fixed code
 
-Before connecting, open **Settings → DNS settings** on B, or tap the **DNS settings** shortcut under **B · Receiver**. Choose a server and tap **Save**. Both code modes use the same settings. If you [enter a custom DNS server](../README.md#dns-settings) on a private network or in the CGNAT range, make sure A can reach it.
+Before connecting, open **Settings → DNS settings** on B, or tap the **DNS settings** shortcut under **B · Receiver**. Choose a server and tap **Save**. If you [enter a custom DNS server](../README.md#dns-settings) on a private network or in the CGNAT range, make sure A can reach it.
 
 Run the relay **once** in Termux on A and leave that session open.
 
@@ -99,16 +99,16 @@ Run the relay **once** in Termux on A and leave that session open.
 bash "$HOME/wgni-0.6.0/relay.sh"
 ```
 
-1. Select **Wi-Fi Aware** and **One-time code** on both devices. On A, tap **A · Provider → Start sharing**. Grant **Nearby devices** on Android 13 or later. On Android 11 and 12, grant **Precise location** and turn on location services.
-2. On B, select **B · Receiver**, enter the 16-character code shown on A and tap **Connect**. Grant the same device or location permission and approve the Android VPN request. If setup times out after two minutes, stop both sessions and retry with a new code.
+1. Select **A · Provider** on A and **B · Receiver** on B. Choose **Wi-Fi Aware** on both devices. On 0.6.0, choose **Fixed code** on both devices. The 0.6.1 build on this branch uses fixed codes automatically. [Save the same code](../README.md#fixed-code) on both devices before the first connection.
+2. Tap **Allow connections** on A and **Connect** on B. Grant **Nearby devices** on Android 13 or later. On Android 11 and 12, grant **Precise location** and turn on location services. Approve the VPN request on B. If setup times out after two minutes, check the saved codes and retry.
 3. Open a fresh HTTPS page and download a file on B. For VPN sharing, verify the expected public IP or an authorized internal site from B. Mobile data charges may apply on A. WGNI does not support `ping`. Version 0.6.0 works without wireless debugging, `wgni pair`, `wgni connect`, `wgni start` or a separate `gnirehtet.apk`.
-4. When finished, tap **Disconnect** on both devices and press **Ctrl+C** in Termux on A. Repeat only section 6 for later one-time sessions.
+4. When finished, tap **Disconnect** on B and **Stop allowing** on A. Press **Ctrl+C** in Termux on A. For later sessions, run the relay again and reconnect using the saved code.
 
 ## Verify the installation
 
 | Check | Expected result |
 | --- | --- |
-| Wi-Fi list | Refresh the list on a third device before starting, while A shows the code, during a transfer and after stopping. No WGNI access point appears. |
+| Wi-Fi list | Refresh the list on a third device before starting, while A waits for B, during a transfer and after stopping. No WGNI access point appears. |
 | Internet on B | With other internet connections disabled, fresh HTTPS requests succeed only while WGNI is connected. |
 | [Connection log](../README.md#connection-log) | On the main screen, tap **Log** for recent events or **Diagnostics** for the current status and most recent issue. |
 

@@ -1,12 +1,12 @@
 # WGNI Aware 0.6.1
 
-Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Use a one-time code for a single session or save a fixed code for repeat connections and an optional sharing timer.
+Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Save the same 16-character fixed code on both devices once. A can then allow repeat connections and set an optional sharing timer.
 
 [**Download the signed 0.6.0 release**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.0) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
 **0.6.1 source build (Android version code 15).** Long Range allows more time for Bluetooth setup and idle checks. B can combine duplicate DNS queries and reuse short-lived answers on the same Long Range connection. [Build 0.6.1 locally](#build) to try these changes.
 
-**Testing this branch?** The download above is the published v0.6.0 release. To test the Classic and Long Range changes, use the same [test build](#build) from this branch on both phones. You can keep the existing Termux relay.
+**Testing this branch?** The download above is the published v0.6.0 release. To test the Classic and Long Range changes, use the same [test build](#build) from this branch on both phones. You can keep the existing Termux relay. The **WGNI LR Test** preview has a separate application ID, so save the code in the test app on both phones.
 
 B can [manage saved Classic devices](#fixed-code) and [switch automatically after a disconnect](#switch-while-connected). Open **Diagnostics** directly from the main screen.
 
@@ -21,7 +21,7 @@ flowchart LR
 
 ## Requirements
 
-Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). Regular sharing requires no root access, wireless debugging or separate Gnirehtet APK. The optional Shizuku experiment on B requires a running Shizuku service.
+Both devices need **Android 11 or later** and support for the selected [connection method](#connect-the-devices). Sharing requires no root access, wireless debugging or separate Gnirehtet APK.
 
 | Device | What to install | What it does |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ Keep the devices nearby and turn off hotspots and Wi-Fi Direct. On A, WGNI’s d
 
 1. Select **A · Provider** and keep **Auto · B chooses**. Turn on the radios you want to offer and grant the relevant permissions. A lists the available methods while waiting. Denying temporary Bluetooth visibility excludes Classic for this session if another method is available.
 2. Select **B · Receiver** on B and choose **Wi-Fi Aware**, **Bluetooth Classic** or **Bluetooth LE Long Range**. Wi-Fi Aware is the initial receiver choice. Each role remembers its own selection.
-3. Choose the same code type under **Pairing method** on both devices and follow the [one-time](#one-time-code) or [fixed code](#fixed-code) steps. A accepts one receiver and keeps the other methods available for that receiver with separate session credentials. To restrict A to one method, choose it explicitly on both devices.
+3. Follow the [fixed code setup](#fixed-code) on both devices. A accepts one receiver and keeps the other methods available for that receiver with separate session credentials. To restrict A to one method, choose it explicitly on both devices.
 
 | Connection method | Setup |
 | --- | --- |
@@ -85,27 +85,26 @@ Keep the devices nearby and turn off hotspots and Wi-Fi Direct. On A, WGNI’s d
 | Bluetooth Classic | Allow temporary visibility on A when starting sharing. B searches for the service matching the code. If prompted, B can also allow temporary visibility so A can connect to B. Declining on B still lets B search for A. |
 | Bluetooth LE Long Range | Both devices need LE Coded PHY and extended advertising. A advertises the service for this code. B scans automatically and verifies LE Coded in both directions before opening a channel. |
 
-For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, enable Location services and grant **Precise location** on B and on A if you want A to scan for B. Wi-Fi can remain off. Start sharing on A and tap **Connect** on B using the same code and code type. No manual Bluetooth pairing is required. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
+For either Bluetooth method, turn Bluetooth on and keep the devices close for the first connection. Android 12 and later require **Nearby devices** permission. On Android 11, enable Location services and grant **Precise location** on B and on A if you want A to scan for B. Wi-Fi can remain off. Tap **Allow connections** on A and **Connect** on B. No manual Bluetooth pairing is required. WGNI authenticates and encrypts the connection in the app. Use a randomly generated code shared only with the intended peer.
 
-**Classic visibility** lets other nearby devices discover the phone you make visible. WGNI requests up to five minutes and Android controls the duration. With a fixed code on A, choose **Start without visibility (saved B)** for a known device. This keeps the Classic listener available in both Auto and Classic modes. B may ask when you first connect over Classic or choose Classic during a switch. Existing connections continue when visibility expires. If A is hidden, B can still try a known device or let A find it. You can also tap **Make A visible again** on A.
+**Classic visibility** lets other nearby devices discover the phone you make visible. WGNI requests up to five minutes and Android controls the duration. On A, choose **Start without visibility (saved B)** for a known device. This keeps the Classic listener available in both Auto and Classic modes. B may ask when you first connect over Classic or choose Classic during a switch. Existing connections continue when visibility expires. If A is hidden, B can still try a known device or let A find it. You can also tap **Make A visible again** on A.
 
 Classic can use ordinary Bluetooth LE advertisements to help the phones find each other. Internet traffic uses Classic RFCOMM. Both phones can group [complete packets](docs/how-it-works.md#3-one-round-trip-to-a-website) before sending them to reduce overhead during uploads and downloads.
 
 **Classic on this branch.** If B gets an exact service match from an earlier lookup while waiting for A to connect back, B can try A without closing its own listener. Either direction can succeed. Both still require the same authentication.
 
-**Long Range on this branch.** Both phones request **S=8** at all distances. A advertises more often during initial discovery. B can repeat discovery after a temporary connection failure within the original two-minute setup period. For automatic recovery after a disconnect with **Bluetooth LE Long Range** selected on both phones, use a [fixed code](#fixed-code) and leave sharing enabled on A.
+**Long Range on this branch.** Both phones request **S=8** at all distances. A advertises more often during initial discovery. B can repeat discovery after a temporary connection failure within the original two-minute setup period. For automatic recovery after a disconnect with **Bluetooth LE Long Range** selected on both phones, leave sharing enabled on A.
 
 The v0.6.0 release adjusts its S=2 or S=8 request based on signal and traffic. Android can confirm LE Coded in both directions but cannot report the actual coding scheme. S=8 can reduce throughput and does not guarantee a longer working distance. [Compare range, throughput and recovery on two phones](docs/aware-test.md#11-compare-le-long-range-downloads-and-uploads).
 
 ### Apps on B report being offline over Bluetooth
 
-On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support these options. WGNI starts a control network only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
+On B, end the session and open **Settings → Bluetooth · App connectivity → B · Receiver**. Both Bluetooth methods support an optional Wi-Fi Aware control link. WGNI requests the link only if the older Android connectivity check reports no connection. Internet packets continue over the chosen Bluetooth link even if control setup fails.
 
-* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A. This is the default on supported devices unless previously disabled.
-* **Shizuku (experimental)** creates a temporary test network on B only. [Install and start Shizuku](https://shizuku.rikka.app/guide/setup/) with API 13 or later on B, then tap **Request Shizuku permission** in WGNI. Grant this powerful shell permission only to trusted builds. No Aware control link is requested. Restart Shizuku after reboot if using ADB.
-* **Off** skips both controls. To revoke Shizuku access, remove WGNI in Shizuku’s authorized apps.
+* **Wi-Fi Aware control link** uses an authenticated connection to A. Enable Wi-Fi and grant Aware permissions on both devices. Enable **Allow Wi-Fi Aware control links** on A. This is the default on supported devices for new installations.
+* **Off** skips the control link. An in-place update also uses **Off** if B’s previous selection is no longer available.
 
-Check **Diagnostics** on B. Compare control status, the legacy Android connection result and **Check internet**. Reopen the affected app after the control connects. Android validation, app playback and speed depend on the device and the app. See [how the controls work](docs/how-it-works.md#app-connectivity-on-b) and [device tests](docs/bluetooth-test.md#shizuku-설치와-확인).
+Check **Diagnostics** on B. Compare control status, the legacy Android connection result and **Check internet**. Reopen the affected app after the control connects. Android validation, app playback and speed depend on the device and the app. See [how the control link works](docs/how-it-works.md#app-connectivity-on-b) and [device tests](docs/bluetooth-test.md#b-앱의-오프라인-표시-확인).
 
 ### Switch while connected
 
@@ -117,26 +116,22 @@ A keeps lower-power listeners on unused methods. When the link stalls or B asks 
 
 Tap **Cancel switch** on B during discovery or authentication to keep the current connection. If the link has already dropped, B resumes recovery on the original method within its remaining time. The button disappears when Android commits the VPN route to the authenticated target. **Disconnect** still ends the entire session. Android hardware and radio coexistence limit which methods can run together.
 
-B keeps the VPN, DNS settings and sharing deadline. During discovery the current connection can still carry traffic. A successful handover opens a new relay connection, so open TCP sessions may need to reconnect. If a manual switch fails, B stays on the working method or resumes recovery on the previous one after at most 45 seconds. After 90 seconds without recovery, a one-time session ends and fixed mode resumes normal retries. Check **Log** on both devices.
-
-### One-time code
-
-1. Select **One-time code** on both devices. Tap **Start sharing** on A.
-2. Enter A’s 16-character code on B, tap **Connect** and approve the VPN request. If setup takes more than two minutes, stop on both devices and try again with a new code.
-3. When B shows **Connected**, open a fresh HTTPS page on B. WGNI filters ICMP, loopback traffic and fragmented IPv4 packets, so `ping` cannot verify the connection.
+B keeps the VPN, DNS settings and sharing deadline. During discovery the current connection can still carry traffic. A successful handover opens a new relay connection, so open TCP sessions may need to reconnect. If a manual switch fails, B stays on the working method or resumes recovery on the previous one after at most 45 seconds. After 90 seconds without recovery, B resumes normal retries. Check **Log** on both devices.
 
 ### Fixed code
 
-1. On A, select **Fixed code → Set code → Generate → Save**. Tap **Show** to read the code. You can also enter 16 letters or digits from A–Z and 0–9. The app ignores spaces and letter case.
-2. On B, select **Fixed code → Set code**. Enter the same code and tap **Save**. Android Keystore protects the key used to encrypt each role’s code with AES-GCM.
+This branch accepts fixed codes only. If an older build offers a choice, select **Fixed code** there. If both devices already have the same code saved for their roles, start at step 3.
+
+1. On A, tap **Set code → Generate → Save**. Tap **Show** to read the code. You can also enter 16 letters or digits from A–Z and 0–9. The app ignores spaces and letter case.
+2. On B, tap **Set code**. Enter the same code and tap **Save**. Android Keystore protects the key used to encrypt each role’s code with AES-GCM.
 3. To control the timer, follow [Sharing timer](#sharing-timer). For the regular relay, leave **Use --timer relay** off and tap **Allow connections** on A. By default A waits indefinitely and accepts one receiver at a time.
-4. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout.
+4. Tap **Connect** on B, approve the VPN if prompted and open a new HTTPS page. The first connection attempt has a two-minute timeout. WGNI filters ICMP, loopback traffic and fragmented IPv4 packets, so `ping` cannot verify the connection.
 
 To revoke a shared code, tap **Stop allowing → Change** on A and save a new code. Update only trusted receivers. **Delete** clears the code for the selected role on the current device.
 
-**Saved Classic devices.** On B, choose **Bluetooth Classic** and **Fixed code**. Once you save the code, connect over Classic to save A automatically or tap **Save** to enter an address. Tap the current device to open **Saved A devices** and select a provider. Use **Alias** or **Delete** to edit or remove the selected entry. **Connect to saved device** is on by default. If that direct attempt fails, B searches by code. Turn it off to search for a new provider. Every connection still requires authentication.
+**Saved Classic devices.** On B, choose **Bluetooth Classic**. Once you save the code, connect over Classic to save A automatically or tap **Save** to enter an address. Tap the current device to open **Saved A devices** and select a provider. Use **Alias** or **Delete** to edit or remove the selected entry. **Connect to saved device** is on by default. If that direct attempt fails, B searches by code. Turn it off to search for a new provider. Every connection still requires authentication.
 
-B encrypts up to 32 addresses and aliases and excludes them from backups. Each entry expires seven days after addition or the latest successful connection. Changing or deleting B’s fixed code clears the list. One-time connections keep device information only for the session.
+B encrypts up to 32 addresses and aliases and excludes them from backups. Each entry expires seven days after addition or the latest successful connection. Changing or deleting B’s fixed code clears the list.
 
 ### Sharing timer
 
@@ -150,7 +145,7 @@ Use the [installed relay](#install-or-update) on **A**. Use the actual Termux fo
    ```
 
 3. The first time, choose an **8-digit Relay PIN** and enter it twice in Termux. The digits stay hidden as you type. Keep this PIN on A. B uses only the 16-character fixed code.
-4. On A, select **A · Provider → Fixed code → Use --timer relay**. Enter the PIN in **Relay PIN** once. The app saves it encrypted. Next time, leave the field blank to reuse it.
+4. On A, select **A · Provider → Use --timer relay**. Enter the PIN in **Relay PIN** once. The app saves it encrypted. Next time, leave the field blank to reuse it.
 5. For timed sharing, enable **Sharing timer** and select **15 min**, **30 min** or **60 min**, or enter 1–1440 whole minutes. Leave the timer off for unlimited sharing.
 6. Tap **Allow connections**. On Android 12 or later, grant **Alarms & reminders** access if prompted, return and retry. Check the countdown or **Timer off** on A, then tap **Connect** on B.
 
@@ -177,9 +172,9 @@ If B shows **DNS response delayed**, a tracked UDP DNS query has waited at least
 
 ## Stop and reconnect
 
-- **End sharing.** In one-time mode, tap **Disconnect**. In fixed mode, tap **Stop allowing** on A. If you started the regular relay without `--timer`, also press **Ctrl+C** in Termux on A to stop the relay.
-- **Pause only B.** In fixed mode, tap **Disconnect** on B. A returns to standby. Tap **Connect** on B when you want to resume.
-- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption in fixed mode, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network. One-time mode in Auto can recover for up to 90 seconds with the existing session. Once that session ends, start again with a new code.
+- **End sharing.** Tap **Stop allowing** on A. If you started the regular relay without `--timer`, also press **Ctrl+C** in Termux on A to stop the relay.
+- **Pause only B.** Tap **Disconnect** on B. A returns to standby. Tap **Connect** on B when you want to resume.
+- **Recover a dropped connection.** With 0.4.2 or later on both devices, WGNI checks idle links using `PING` and `PONG`. After an unexpected interruption, B keeps its VPN and DNS settings and retries while the same session is available. Tap **Disconnect** to use B’s own network.
 - **Restart the regular relay.** Run `bash "$HOME/wgni-0.6.0/relay.sh"` on A.
 
 ## Connection log
@@ -208,7 +203,7 @@ Open **Log** on **both devices** before retrying. Keep the pairing code and rela
 | `DATA_UNAVAILABLE` | Android could not open the Wi-Fi Aware data path. Check Wi-Fi Aware availability on both devices. |
 | Classic · 0 candidates, 0 SDP queries | Check for a direct or reverse connection first. If neither occurred, compare Android search requests, start and finish events, raw device reports and LE-only results. Follow the [two-phone checklist](docs/aware-test.md#10-test-classic-discovery-and-switching). |
 | `BT_PERMISSION`, `BT_SCAN` | Check the permissions above and turn Bluetooth on. For Classic, check temporary visibility on A. If Android limits repeated LE scans, let B wait for the next scan slot. |
-| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same code and code type. Check that A is sharing. |
+| `BT_LISTEN`, `BT_CONNECT`, `BT_AUTH` | Check that A offers the method selected by B, both APKs match and both devices use the same fixed code. Check that A is sharing. |
 | `BT_ADVERTISE`, `BT_PHY` | Confirm extended advertising and LE Coded PHY support. Start close together. |
 | `BT_LOST` | Check Bluetooth and battery settings on both devices and move closer. |
 | `RELAY_CONNECT`, `RELAY_ID` | Verify that the Termux relay is running on A. |

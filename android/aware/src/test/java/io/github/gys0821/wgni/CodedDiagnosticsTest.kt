@@ -76,7 +76,7 @@ class CodedDiagnosticsTest {
             queueMs = 0, replyMs = 8300, tunDrops = 2)
         val row = active.copy(coded = stats.copy(dnsRecovered = 3), dns = dns)
         val log = ConnectionLog(app)
-        log.record(false, true, LogEvent.DNS_SLOW, snapshot = row)
+        log.record(false, LogEvent.DNS_SLOW, snapshot = row)
         val entry = ConnectionLog(app).entries().first()
         assertEquals(row, entry.snapshot)
         for (lang in listOf("en", "ko", "zh-CN")) {
@@ -129,9 +129,9 @@ class CodedDiagnosticsTest {
             coded = CodedStats(scanError = 6))
         val path = scan.copy(stage = Stage.PATH, coded = CodedStats(rssi = -99, gattStatus = 147))
         val recovered = active.copy(coded = CodedStats(coding = 8, gattStatus = 147, phyStatus = 257))
-        log.record(false, true, LogEvent.RETRY, fault = Fault.BT_SCAN, snapshot = scan)
-        log.record(false, true, LogEvent.RETRY, fault = Fault.BT_CONNECT, snapshot = path)
-        log.record(false, true, LogEvent.RECOVERED, snapshot = recovered)
+        log.record(false, LogEvent.RETRY, fault = Fault.BT_SCAN, snapshot = scan)
+        log.record(false, LogEvent.RETRY, fault = Fault.BT_CONNECT, snapshot = path)
+        log.record(false, LogEvent.RECOVERED, snapshot = recovered)
         val entries = ConnectionLog(app).entries()
         assertEquals(listOf(recovered, path, scan), entries.map { it.snapshot })
         for (lang in listOf("en", "ko", "zh-CN")) {
@@ -175,9 +175,9 @@ class CodedDiagnosticsTest {
         val fresh = active.copy(coded = CodedStats(rssi = -72, lastRssi = -72, rssiAgeMs = 0))
         val provider = active.copy(coded = CodedStats(tcpLimit = 768))
         val log = ConnectionLog(app)
-        log.record(false, true, LogEvent.PEER_SLOW, snapshot = stale)
-        log.record(false, true, LogEvent.FLOW_RESUMED, snapshot = fresh)
-        log.record(true, true, LogEvent.WRITE_STALL, snapshot = provider)
+        log.record(false, LogEvent.PEER_SLOW, snapshot = stale)
+        log.record(false, LogEvent.FLOW_RESUMED, snapshot = fresh)
+        log.record(true, LogEvent.WRITE_STALL, snapshot = provider)
         val entries = ConnectionLog(app).entries()
         assertEquals(listOf(provider, fresh, stale), entries.map { it.snapshot })
         for (lang in listOf("en", "ko", "zh-CN")) {
@@ -221,8 +221,8 @@ class CodedDiagnosticsTest {
         val log = ConnectionLog(app)
         val a = active.copy(traffic = TrafficSample(ackDelay = AckDelay(5_000_000_000, 12, 25, 43, 510)))
         val b = active.copy(traffic = TrafficSample(ackDelay = AckDelay(1, 0, 0, 0, 0)))
-        log.record(true, true, LogEvent.STOPPED, snapshot = a)
-        log.record(false, true, LogEvent.STOPPED, snapshot = b)
+        log.record(true, LogEvent.STOPPED, snapshot = a)
+        log.record(false, LogEvent.STOPPED, snapshot = b)
         val entries = ConnectionLog(app).entries()
         assertEquals(listOf(b, a), entries.map { it.snapshot })
         for (lang in listOf("en", "ko", "zh-CN")) {
@@ -266,10 +266,10 @@ class CodedDiagnosticsTest {
 
     @Test fun tuningAndFallbackAreAdvisoryAndExportInTheSelectedLanguage() {
         val log = ConnectionLog(app)
-        log.record(false, false, LogEvent.CODED_TUNING, snapshot = active)
+        log.record(false, LogEvent.CODED_TUNING, snapshot = active)
         val limited = active.copy(coded = stats.copy(coding = 8, reason = CodingReason.PEER,
             high = null, failed = true, split = 17))
-        log.record(true, false, LogEvent.CODED_FALLBACK, snapshot = limited)
+        log.record(true, LogEvent.CODED_FALLBACK, snapshot = limited)
         val entries = ConnectionLog(app).entries()
         assertEquals(listOf(limited, active), entries.map { it.snapshot })
         assertTrue(entries.all { it.event.advisory && !it.event.terminal && !LogText(app).isIssue(it) })
@@ -319,7 +319,7 @@ class CodedDiagnosticsTest {
         val format = LogText(app)
         fun hint(method: Transport, writeMs: Long): String? {
             val row = Snapshot(transport = method, traffic = TrafficSample(writeMs = writeMs))
-            return format.hint(ConnectionLog.Entry(1, 1, false, false, LogEvent.STOPPED, null, null, 0,
+            return format.hint(ConnectionLog.Entry(1, 1, false, LogEvent.STOPPED, null, null, 0,
                 snapshot = row))
         }
         assertNull(hint(Transport.CODED, 9_999))

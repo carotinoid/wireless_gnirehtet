@@ -12,7 +12,6 @@ internal class AutoProvider(
     private val context: Context,
     private val main: Handler,
     private val code: String,
-    private val fixed: Boolean,
     private val window: Long,
     offers: Set<Transport>,
     private val listening: (Set<Transport>) -> Unit,
@@ -107,7 +106,7 @@ internal class AutoProvider(
         private var issued: StandbySession? = null
         private var channels = emptyList<Int>()
         private var methods = emptySet<Transport>()
-        private val timeout = Runnable { stop(if (fixed) R.string.fixed_timeout else R.string.timeout) }
+        private val timeout = Runnable { stop(R.string.fixed_timeout) }
 
         // Identity, not just method, distinguishes callbacks from a prior retry.
         private fun current() = candidates[method] === this && (winner == null || winner === this)
@@ -121,7 +120,7 @@ internal class AutoProvider(
             if (!current()) return
             try {
                 if (method == Transport.AWARE) {
-                    val aware = AwareLink(context, main, true, credential, fixed,
+                    val aware = AwareLink(context, main, true, credential,
                         frequencies = {
                             channels = it
                             if (current() && chosen == method) frequencies(it)
@@ -138,11 +137,11 @@ internal class AutoProvider(
                     link = aware
                     aware.start()
                 } else {
-                    val id = BluetoothProtocol.serviceId(method, credential, fixed)
+                    val id = BluetoothProtocol.serviceId(method, credential)
                     if (method == Transport.CLASSIC) {
                         val classic = ClassicLink(context, main, true, id, ::negotiating, ::ready, ::fault)
                         link = classic
-                        classic.assist(credential, fixed)
+                        classic.assist(credential)
                         classic.setStandby(if (direct) fastStandby else !main.hasCallbacks(boostClassic))
                         classic.start(null)
                     } else {
@@ -174,7 +173,7 @@ internal class AutoProvider(
                 // Bluetooth has no socket read timeout during the mutual proof.
                 main.postDelayed(timeout, method.handshakeTimeoutMs)
                 val peer = PeerStream(socket, socket.inputStream, socket.outputStream)
-                newTransfer(true).bluetooth(peer, true, method, credential, fixed, radio = link as? CodedLink)
+                newTransfer(true).bluetooth(peer, true, method, credential, radio = link as? CodedLink)
             } catch (e: Exception) {
                 runCatching { socket.close() }
                 fault(if (e is SecurityException) Fault.BT_PERMISSION else Fault.BT_CONNECT, e)

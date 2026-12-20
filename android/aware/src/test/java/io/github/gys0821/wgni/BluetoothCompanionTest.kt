@@ -71,7 +71,6 @@ class BluetoothCompanionTest {
         // carry the authenticated Bluetooth stream and the separate heartbeat.
         val aware = getField<AwareLink>(link, "aware")
         assertEquals(31419, getField<Int>(aware, "port"))
-        assertTrue(getField<Boolean>(aware, "fixed"))
         val open = getField<(Network, Inet6Address, Inet6Address) -> Unit>(aware, "ready")
         return { open(path, local, it) }
     }
@@ -105,7 +104,7 @@ class BluetoothCompanionTest {
         fun authenticate(socket: Socket, host: Boolean): PeerStream {
             socket.soTimeout = 3000
             return BluetoothProtocol.authenticate(PeerStream(socket), host, Transport.CODED,
-                "ABCDEFGHJKLMNPQR", fixed = false, companion = true)
+                "ABCDEFGHJKLMNPQR", companion = true)
         }
         ServerSocket(0, 1, local).use { relay ->
             Socket(local, relay.localPort).use { client ->

@@ -29,6 +29,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlarmManager
 import org.robolectric.shadows.ShadowAlertDialog
+import org.robolectric.shadows.ShadowVpnService
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
@@ -59,6 +60,7 @@ class TimerUiTest {
         codes = FixedCodes(app) { key }
         codes.save(true, PairCode.generate())
         ReflectionHelpers.setField(activity, "codes", codes)
+        Link.show(R.string.idle)
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
     }
 
@@ -68,9 +70,7 @@ class TimerUiTest {
         Link.show(R.string.idle)
     }
 
-    @Test fun onlyFixedProviderOffersTimerAndDefaultsToUnlimited() {
-        assertEquals(View.GONE, controls.visibility)
-        tap(R.id.fixed)
+    @Test fun onlyProviderOffersTimerAndDefaultsToUnlimited() {
         assertEquals(View.VISIBLE, controls.visibility)
         assertFalse(managed.isChecked)
         assertEquals(View.GONE, activity.findViewById<View>(R.id.timer_fields).visibility)
@@ -83,23 +83,24 @@ class TimerUiTest {
         assertFalse(intent.hasExtra("relayPin"))
     }
 
-    @Test fun switchingToOneTimeModeClearsPinAndIgnoresTimer() {
-        tap(R.id.fixed)
+    @Test fun switchingToReceiverClearsPinAndIgnoresTimer() {
+        ShadowVpnService.setPrepareResult(null)
+        codes.save(false, PairCode.generate())
         managed.performClick()
         minutes.setText("30")
         pin.setText("12345678")
-        tap(R.id.once)
+        tap(R.id.receiver)
         assertEquals(View.GONE, controls.visibility)
         assertTrue(pin.text.isEmpty())
         tap(R.id.toggle)
         val intent = requireNotNull(shadowOf(app).nextStartedService)
-        assertTrue(intent.hasExtra("code"))
+        assertFalse(intent.getBooleanExtra("host", true))
+        assertFalse(intent.hasExtra("code"))
         assertFalse(intent.hasExtra(ShareTimer.MINUTES))
         assertFalse(intent.hasExtra("relayPin"))
     }
 
     @Test fun invalidDurationOrPinNeverStartsSharing() {
-        tap(R.id.fixed)
         managed.performClick()
         assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.timer_fields).visibility)
         for (duration in listOf("", "0", "1441", "99999999999")) {
@@ -120,7 +121,6 @@ class TimerUiTest {
 
     @Test @Config(sdk = [30, 35])
     fun timerRequiresExactAlarmAccessOnNewerAndroidAndPreservesLeadingZeros() {
-        tap(R.id.fixed)
         managed.performClick()
         minutes.setText("1440")
         pin.setText("00123456")
@@ -138,7 +138,7 @@ class TimerUiTest {
         }
         val intent = requireNotNull(shadowOf(app).nextStartedService)
         assertTrue(intent.getBooleanExtra("host", false))
-        assertTrue(intent.getBooleanExtra("fixed", false))
+        assertFalse(intent.hasExtra("fixed"))
         assertEquals(1440, intent.getIntExtra(ShareTimer.MINUTES, 0))
         assertFalse(intent.hasExtra("relayPin"))
         assertEquals("00123456", codes.readPin())
@@ -152,7 +152,6 @@ class TimerUiTest {
         codes.savePin("00900001")
         val stored = app.noBackupFilesDir.resolve("relay.pin").readBytes()
         assertFalse(stored.decodeToString().contains("00900001"))
-        tap(R.id.fixed)
         managed.performClick()
         enabled.performClick()
         assertEquals(View.GONE, activity.findViewById<View>(R.id.timer_duration_fields).visibility)
@@ -178,7 +177,7 @@ class TimerUiTest {
     @Test fun liveControlsValidateChangesAndAllowCancellationEvenWithInvalidInput() {
         val changes = mutableListOf<Int>()
         Link.changeTimer = { changes.add(it) }
-        Link.show(R.string.fixed_waiting, true, fixed = true)
+        Link.show(R.string.fixed_waiting, true)
         val apply = activity.findViewById<TextView>(R.id.timer_apply)
         val disable = activity.findViewById<TextView>(R.id.timer_disable)
         assertEquals(View.VISIBLE, controls.visibility)
@@ -193,7 +192,7 @@ class TimerUiTest {
         ShadowAlarmManager.setCanScheduleExactAlarms(true)
         apply.performClick()
         Link.deadlineMs = SystemClock.elapsedRealtime() + 25 * 60_000L
-        Link.show(R.string.active, true, fixed = true)
+        Link.show(R.string.active, true)
         assertEquals(View.VISIBLE, disable.visibility)
         assertEquals(app.getString(R.string.timer_apply), apply.text)
         minutes.setText("120")
@@ -221,7 +220,7 @@ class TimerUiTest {
         val deadline = SystemClock.elapsedRealtime() + 60_000L
         Link.deadlineMs = deadline
         Link.changeTimer = { changes.add(it) }
-        Link.show(R.string.fixed_waiting, true, fixed = true)
+        Link.show(R.string.fixed_waiting, true)
         for ((id, duration) in listOf(R.id.quick_15 to 15, R.id.quick_30 to 30, R.id.quick_60 to 60)) {
             tap(id)
             assertEquals(duration.toString(), minutes.text.toString())
@@ -239,19 +238,19 @@ class TimerUiTest {
     @Test fun countdownIncludesStandbyAndContinuesAcrossConnectionAndPause() {
         fun remaining(seconds: Long) = app.getString(R.string.timer_remaining, DateUtils.formatElapsedTime(seconds))
         Link.deadlineMs = SystemClock.elapsedRealtime() + 60_000
-        Link.show(R.string.fixed_waiting, true, fixed = true)
+        Link.show(R.string.fixed_waiting, true)
         assertEquals(View.GONE, controls.visibility)
         assertEquals(View.VISIBLE, timing.visibility)
         assertEquals(remaining(60), timing.text.toString())
         main.idleFor(Duration.ofSeconds(3))
         assertEquals(remaining(57), timing.text.toString())
-        Link.show(R.string.active, true, fixed = true)
+        Link.show(R.string.active, true)
         val elapsed = app.getString(R.string.link_duration, DateUtils.formatElapsedTime(0))
         assertEquals(listOf(remaining(57), elapsed), timing.text.lines())
         controller.pause()
         main.idleFor(Duration.ofSeconds(5))
         controller.resume()
-        Link.show(R.string.fixed_restarting, true, fixed = true)
+        Link.show(R.string.fixed_restarting, true)
         assertEquals(remaining(52), timing.text.toString())
         Link.show(R.string.idle)
         assertNull(Link.deadlineMs)

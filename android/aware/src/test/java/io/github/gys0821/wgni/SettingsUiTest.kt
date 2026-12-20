@@ -21,10 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.annotation.Implementation
-import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowAlertDialog
-import rikka.shizuku.Shizuku
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -83,7 +80,7 @@ class SettingsUiTest {
         settings.pause().stop().destroy()
     }
 
-    @Test fun receiverMigratesLegacyOptOutAndKeepsShizukuIndependentOfProvider() {
+    @Test fun receiverMigratesLegacyOptOutAndKeepsAwareIndependentOfProvider() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
         options.edit().putBoolean("bt_app_network", false).apply()
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
@@ -91,23 +88,35 @@ class SettingsUiTest {
         assertEquals(R.id.bt_receiver_off, selected())
         settings.get().findViewById<View>(R.id.bt_app_network).performClick()
         assertEquals(AppNetworkMode.OFF, app.appNetworkMode())
-        settings.get().findViewById<View>(R.id.bt_receiver_shizuku).performClick()
-        assertEquals("SHIZUKU", options.getString("bt_receiver_network", null))
         assertTrue(app.companionEnabled())
+        settings.get().findViewById<View>(R.id.bt_receiver_aware).performClick()
         settings.get().findViewById<View>(R.id.bt_app_network).performClick()
         settings.recreate()
-        assertEquals(R.id.bt_receiver_shizuku, selected())
-        assertFalse(app.companionEnabled())
-        settings.get().findViewById<View>(R.id.bt_receiver_aware).performClick()
+        assertEquals(R.id.bt_receiver_aware, selected())
         assertEquals(AppNetworkMode.AWARE, app.appNetworkMode())
-        assertEquals(View.GONE, settings.get().findViewById<View>(R.id.bt_shizuku_details).visibility)
         assertFalse(app.companionEnabled())
+        settings.pause().stop().destroy()
+    }
+
+    @Test fun removedReceiverModeStaysOffUntilExplicitlyChanged() {
+        shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
+        options.edit().putString("bt_receiver_network", "SHIZUKU").putBoolean("bt_app_network", true).apply()
+        assertEquals(AppNetworkMode.OFF, app.appNetworkMode())
+        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val receiver = settings.get().findViewById<RadioGroup>(R.id.bt_receiver_network)
+        assertEquals(2, receiver.childCount)
+        assertEquals(R.id.bt_receiver_off, receiver.checkedRadioButtonId)
+        assertTrue(app.companionEnabled())
+        assertNull(shadowOf(app).nextStartedService)
+        receiver.findViewById<View>(R.id.bt_receiver_aware).performClick()
+        settings.recreate()
+        assertEquals(AppNetworkMode.AWARE, app.appNetworkMode())
         settings.pause().stop().destroy()
     }
 
     @Test fun bluetoothControlLinkLocksUntilSharingOrReceivingEnds() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
-        Link.show(R.string.waiting, true, fixed = true)
+        Link.show(R.string.fixed_waiting, true)
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         val toggle = settings.get().findViewById<CheckBox>(R.id.bt_app_network)
         val note = settings.get().findViewById<View>(R.id.bt_app_locked)
@@ -132,7 +141,7 @@ class SettingsUiTest {
     }
 
     @Test @Config(sdk = [30])
-    fun shizukuRemainsSelectableWithoutAwareAndMissingServiceDoesNotPrompt() {
+    fun unsupportedAwareLeavesOnlyOffSelected() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, false)
         options.edit().putBoolean("bt_app_network", true).apply()
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
@@ -142,76 +151,8 @@ class SettingsUiTest {
         assertFalse(screen.findViewById<View>(R.id.bt_receiver_aware).isEnabled)
         assertTrue(screen.findViewById<View>(R.id.bt_receiver_off).isEnabled)
         assertEquals(AppNetworkMode.OFF, app.appNetworkMode())
-        val shizuku = screen.findViewById<View>(R.id.bt_receiver_shizuku)
-        assertTrue(shizuku.isEnabled)
-        shizuku.performClick()
-        assertEquals(AppNetworkMode.SHIZUKU, app.appNetworkMode())
-        assertEquals(View.VISIBLE, screen.findViewById<View>(R.id.bt_shizuku_details).visibility)
-        assertEquals(screen.getString(R.string.bt_shizuku_missing),
-            screen.findViewById<TextView>(R.id.bt_shizuku_status).text)
-        assertFalse(screen.findViewById<View>(R.id.bt_shizuku_permission).isEnabled)
-        assertNull(shadowOf(screen).nextStartedActivity)
+        assertEquals(R.id.bt_receiver_off, screen.findViewById<RadioGroup>(R.id.bt_receiver_network).checkedRadioButtonId)
         assertNull(shadowOf(app).nextStartedService)
-        screen.findViewById<View>(R.id.bt_receiver_off).performClick()
-        assertEquals(View.GONE, screen.findViewById<View>(R.id.bt_shizuku_details).visibility)
-        settings.pause().stop().destroy()
-    }
-
-    @Implements(Shizuku::class, isInAndroidSdk = false)
-    class PermissionApi {
-        companion object {
-            var permission = PackageManager.PERMISSION_DENIED
-            val requests = mutableListOf<Int>()
-            var result: Shizuku.OnRequestPermissionResultListener? = null
-            @JvmStatic @Implementation fun pingBinder() = true
-            @JvmStatic @Implementation fun isPreV11() = false
-            @JvmStatic @Implementation fun getVersion() = 13
-            @JvmStatic @Implementation fun checkSelfPermission() = permission
-            @JvmStatic @Implementation fun requestPermission(code: Int) { requests.add(code) }
-            @JvmStatic @Implementation
-            fun addRequestPermissionResultListener(listener: Shizuku.OnRequestPermissionResultListener) {
-                check(result == null)
-                result = listener
-            }
-            @JvmStatic @Implementation
-            fun removeRequestPermissionResultListener(listener: Shizuku.OnRequestPermissionResultListener): Boolean {
-                if (result !== listener) return false
-                result = null
-                return true
-            }
-        }
-    }
-
-    @Test @Config(shadows = [PermissionApi::class], instrumentedPackages = ["rikka.shizuku"])
-    fun shizukuRequiresAnExplicitRequestAndRefreshesPermissionWhileVisible() {
-        val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
-        val screen = settings.get()
-        val status = screen.findViewById<TextView>(R.id.bt_shizuku_status)
-        val request = screen.findViewById<Button>(R.id.bt_shizuku_permission)
-        screen.findViewById<View>(R.id.bt_receiver_shizuku).performClick()
-        assertEquals(screen.getString(R.string.bt_shizuku_denied), status.text)
-        Link.show(R.string.active, false)
-        assertFalse(request.isEnabled)
-        Link.show(R.string.idle)
-        assertTrue(request.isEnabled)
-        assertTrue(PermissionApi.requests.isEmpty())
-        request.performClick()
-        assertFalse(request.isEnabled)
-        PermissionApi.permission = PackageManager.PERMISSION_GRANTED
-        requireNotNull(PermissionApi.result).onRequestPermissionResult(
-            PermissionApi.requests.single(), PermissionApi.permission)
-        main.idle()
-        assertEquals(screen.getString(R.string.bt_shizuku_ready), status.text)
-        assertEquals(View.GONE, request.visibility)
-        settings.pause()
-        assertNull(PermissionApi.result)
-        PermissionApi.permission = PackageManager.PERMISSION_DENIED
-        settings.resume()
-        assertTrue(request.isEnabled)
-        assertEquals(View.VISIBLE, request.visibility)
-        screen.findViewById<View>(R.id.bt_receiver_off).performClick()
-        assertNull(PermissionApi.result)
-        assertEquals(1, PermissionApi.requests.size)
         settings.pause().stop().destroy()
     }
 
@@ -250,7 +191,7 @@ class SettingsUiTest {
         val end = SystemClock.elapsedRealtime() + 30 * 60_000L
         Link.deadlineMs = end
         Link.changeTimer = {}
-        Link.show(R.string.active, true, fixed = true)
+        Link.show(R.string.active, true)
         val since = Link.activeSince
         val home = Robolectric.buildActivity(MainActivity::class.java).setup()
         home.pause().stop()

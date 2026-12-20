@@ -47,25 +47,23 @@ class DnsUiTest {
         main.idle()
     }
 
-    @Test fun receiverSharesDnsAcrossModesButLocksItDuringConnection() {
+    @Test fun receiverPreservesDnsAcrossRoleChangesAndLocksItDuringConnection() {
         val controls = activity.findViewById<View>(R.id.dns_controls)
         val edit = activity.findViewById<View>(R.id.dns_edit)
         assertEquals(View.GONE, controls.visibility)
         tap(R.id.receiver)
         assertEquals(View.VISIBLE, controls.visibility)
         assertTrue(summary.contains("8.8.8.8"))
-        val code = activity.findViewById<EditText>(R.id.code)
-        code.setText("1234")
         val dialog = editor(DnsPreset.CLOUDFLARE)
         assertEquals(View.GONE, dialog.findViewById<View>(R.id.dns_custom).visibility)
         assertTrue(dialog.findViewById<TextView>(R.id.dns_preview).text.contains("1.1.1.1"))
         dialog.confirm()
-        assertEquals("1234", code.text.toString())
-        tap(R.id.fixed)
+        tap(R.id.provider)
+        tap(R.id.receiver)
         assertTrue(summary.contains("Cloudflare") && summary.contains("1.1.1.1") && summary.contains("1.0.0.1"))
-        Link.show(R.string.connecting, false, fixed = true)
+        Link.show(R.string.connecting, false)
         assertEquals(View.GONE, edit.visibility)
-        Link.show(R.string.active, false, fixed = true)
+        Link.show(R.string.active, false)
         assertEquals(View.GONE, edit.visibility)
         assertTrue(activity.findViewById<View>(R.id.toggle).isEnabled)
         Link.show(R.string.idle)
@@ -138,7 +136,7 @@ class DnsUiTest {
     }
 
     @Test fun selectionRoundTripsWithoutAddingOrDroppingResolvers() {
-        options.edit().putBoolean("fixed", true).apply()
+        options.edit().putBoolean("host", true).apply()
         assertEquals(DnsSettings(), DnsSettings.load(options))
         val custom = DnsSettings(DnsPreset.CUSTOM, "1.1.1.1", "1.0.0.1")
         custom.save(options)
@@ -152,6 +150,6 @@ class DnsUiTest {
         assertNull(DnsSettings.load(options).servers())
         options.edit().remove("dns_preset").apply()
         assertNull(DnsSettings.load(options).servers())
-        assertTrue(options.getBoolean("fixed", false))
+        assertTrue(options.getBoolean("host", false))
     }
 }

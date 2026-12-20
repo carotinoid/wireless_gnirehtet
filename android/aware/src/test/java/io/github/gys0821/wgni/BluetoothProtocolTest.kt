@@ -23,11 +23,17 @@ class BluetoothProtocolTest {
     private val message = "WG01 confidential test payload".toByteArray()
 
     @Test fun publicServiceIdsAreStableAndScoped() {
-        val id = BluetoothProtocol.serviceId(Transport.CLASSIC, code, false)
-        assertEquals("eaae59c8-2fb3-84ab-936f-83f13cff2482", id.toString())
-        assertNotEquals(id, BluetoothProtocol.serviceId(Transport.CODED, code, false))
-        assertNotEquals(id, BluetoothProtocol.serviceId(Transport.CLASSIC, code, true))
-        assertNotEquals(id, BluetoothProtocol.serviceId(Transport.CLASSIC, code.reversed(), false))
+        val id = BluetoothProtocol.serviceId(Transport.CLASSIC, code)
+        assertEquals("b82f5db4-db60-8fc1-9e0b-897b85418adb", id.toString())
+        assertEquals("22b97cb9-477e-810c-af8f-5ddaf09d6636", BluetoothProtocol.serviceId(Transport.CODED, code).toString())
+        assertEquals("52bf83cf-ff2f-8d0a-bb92-246413317e5b", BluetoothProtocol.reverseId(code).toString())
+        val beacon = BluetoothProtocol.beaconId(code)
+        assertEquals("e4b08a47-e9fb-8e9a-8b00-3200d0c29e17", beacon.toString())
+        assertEquals("e95f0298-07c8-8d94-98d3-d97366d7d46b",
+            BluetoothProtocol.beaconRoleId(beacon, provider = true).toString())
+        assertEquals("9254a037-8ff0-8e9d-a533-74aab3619434",
+            BluetoothProtocol.beaconRoleId(beacon, provider = false).toString())
+        assertNotEquals(id, BluetoothProtocol.serviceId(Transport.CLASSIC, code.reversed()))
     }
 
     // By default fragment every read, even the proof and tag.
@@ -76,8 +82,7 @@ class BluetoothProtocolTest {
     }
 
     private inner class Session(
-        transport: Transport = Transport.CLASSIC, fixed: Boolean = false,
-        peerTransport: Transport = transport, peerFixed: Boolean = fixed,
+        transport: Transport = Transport.CLASSIC, peerTransport: Transport = transport,
         peerCode: String = code, peerHost: Boolean = false, tamper: Boolean = false,
         companion: Boolean = false, peerCompanion: Boolean = companion, alterGreeting: Int? = null
     ) {
@@ -93,11 +98,11 @@ class BluetoothProtocolTest {
 
         init {
             val host = FutureTask {
-                runCatching { BluetoothProtocol.authenticate(rawA, true, transport, code, fixed, companion) }
+                runCatching { BluetoothProtocol.authenticate(rawA, true, transport, code, companion) }
             }
             thread(isDaemon = true) { host.run() }
             resultB = runCatching {
-                BluetoothProtocol.authenticate(rawB, peerHost, peerTransport, peerCode, peerFixed, peerCompanion)
+                BluetoothProtocol.authenticate(rawB, peerHost, peerTransport, peerCode, peerCompanion)
             }
             resultA = host.get(3, TimeUnit.SECONDS)
         }
@@ -105,31 +110,29 @@ class BluetoothProtocolTest {
 
     @Test fun mutualProofWorksOnBothBearersAndCannotBeReplayed() {
         for (transport in listOf(Transport.CLASSIC, Transport.CODED)) {
-            for (fixed in listOf(false, true)) {
-                val s = Session(transport, fixed)
-                assertSame(s.rawA.socket, s.a.socket)
-                assertSame(s.rawB.socket, s.b.socket)
-                val recorded = s.toA.sent.toByteArray()
-                val replay = PeerStream(Closeable {}, recorded.inputStream(), ByteArrayOutputStream())
-                assertThrows(IOException::class.java) {
-                    BluetoothProtocol.authenticate(replay, true, transport, code, fixed)
-                }
-                s.a.output.write(message)
-                s.b.output.write(message)
-                val first = s.toB.pending.single()
-                assertFalse(first.contentEquals(s.toA.pending.single()))
-                assertFalse(s.toA.sent.toString("ISO-8859-1").contains(code))
-                assertFalse(s.toB.sent.toString("ISO-8859-1").contains(message.toString(Charsets.US_ASCII)))
-                assertArrayEquals(message, ByteArray(message.size).also(s.a.input::readFully))
-                assertArrayEquals(message, ByteArray(message.size).also(s.b.input::readFully))
-                s.a.output.write(message)
-                assertFalse(first.contentEquals(s.toB.pending.single()))
+            val s = Session(transport)
+            assertSame(s.rawA.socket, s.a.socket)
+            assertSame(s.rawB.socket, s.b.socket)
+            val recorded = s.toA.sent.toByteArray()
+            val replay = PeerStream(Closeable {}, recorded.inputStream(), ByteArrayOutputStream())
+            assertThrows(IOException::class.java) {
+                BluetoothProtocol.authenticate(replay, true, transport, code)
             }
+            s.a.output.write(message)
+            s.b.output.write(message)
+            val first = s.toB.pending.single()
+            assertFalse(first.contentEquals(s.toA.pending.single()))
+            assertFalse(s.toA.sent.toString("ISO-8859-1").contains(code))
+            assertFalse(s.toB.sent.toString("ISO-8859-1").contains(message.toString(Charsets.US_ASCII)))
+            assertArrayEquals(message, ByteArray(message.size).also(s.a.input::readFully))
+            assertArrayEquals(message, ByteArray(message.size).also(s.b.input::readFully))
+            s.a.output.write(message)
+            assertFalse(first.contentEquals(s.toB.pending.single()))
         }
     }
 
-    @Test fun wrongCodeModeRoleBearerAndModifiedProofAreRejected() {
-        for (s in listOf(Session(peerCode = code.reversed()), Session(peerFixed = true),
+    @Test fun wrongCodeRoleBearerAndModifiedProofAreRejected() {
+        for (s in listOf(Session(peerCode = code.reversed()),
             Session(peerHost = true), Session(peerTransport = Transport.CODED))) {
             assertTrue(s.resultA.exceptionOrNull() is IOException)
             assertTrue(s.resultB.exceptionOrNull() is IOException)
@@ -160,14 +163,13 @@ class BluetoothProtocolTest {
             val altered = Session(method, companion = true, alterGreeting = start)
             assertTrue(altered.resultA.exceptionOrNull() is IOException)
             assertTrue(altered.resultB.exceptionOrNull() is IOException)
-            for (fixed in listOf(false, true)) repeat(2) {
-                val s = Session(method, fixed, companion = true)
+            repeat(2) {
+                val s = Session(method, companion = true)
                 val passphrase = requireNotNull(s.a.companionCode)
                 assertTrue(passphrase == s.b.companionCode)
                 assertTrue(passphrase.matches(Regex("[A-Za-z0-9_-]{43}")))
                 assertTrue(passphrases.add(passphrase))
-                val mode = if (fixed) "fixed" else "once"
-                val expected = expandedKey(s, method, "$mode/Wi-Fi-Aware/companion/v1")
+                val expected = expandedKey(s, method, "Wi-Fi-Aware/companion/v1")
                 assertTrue(expected.contentEquals(Base64.getUrlDecoder().decode(passphrase)))
                 for (channel in listOf(s.toA, s.toB)) {
                     val bytes = channel.sent.toByteArray()
@@ -241,12 +243,12 @@ class BluetoothProtocolTest {
             doFinal(data)
         }
         val salt = s.toB.sent.toByteArray().copyOf(37) + s.toA.sent.toByteArray().copyOf(37)
-        val info = "WGB2/${transport.name}/$label".toByteArray()
+        val info = "WGB2/${transport.name}/fixed/$label".toByteArray()
         return hmac(hmac(salt, code.toByteArray()), info + 1.toByte())
     }
 
     private fun originalKey(s: Session, transport: Transport, direction: String) =
-        SecretKeySpec(expandedKey(s, transport, "once/AES-256-GCM/$direction"), "AES")
+        SecretKeySpec(expandedKey(s, transport, "AES-256-GCM/$direction"), "AES")
 
     private fun originalRecord(key: SecretKeySpec, sequence: Long, data: ByteArray): ByteArray {
         val nonce = ByteBuffer.allocate(12).putInt(0).putLong(sequence).array()

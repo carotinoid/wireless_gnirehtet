@@ -139,8 +139,8 @@ class CodedAckTransferTest {
                     transfer(session).use { guest ->
                         val b = Gate(Socket(local, server.localPort))
                         val a = Gate(server.accept())
-                        guest.bluetooth(b.stream, false, Transport.CODED, code, true)
-                        host.bluetooth(a.stream, true, Transport.CODED, code, true, server.localPort)
+                        guest.bluetooth(b.stream, false, Transport.CODED, code)
+                        host.bluetooth(a.stream, true, Transport.CODED, code, server.localPort)
                         server.accept().use { relay ->
                             relay.soTimeout = 3000
                             DataOutputStream(relay.getOutputStream()).writeInt(1)

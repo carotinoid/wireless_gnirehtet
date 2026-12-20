@@ -46,7 +46,7 @@ class StandbyProviderTest {
     private var boosts = 0
 
     private fun provider(direct: Boolean, key: StandbySession? = session) =
-        AutoProvider(app, main, code, true, 17L, methods, listening = {}, progress = {},
+        AutoProvider(app, main, code, 17L, methods, listening = {}, progress = {},
             selected = { _, _, _ -> }, frequencies = {}, connected = { connected++ },
             checkQuality = {}, requestSwitch = {},
             failed = { method, _, fault, _ -> failures.add(method to fault) },
@@ -92,7 +92,7 @@ class StandbyProviderTest {
         val raw = shadowOf(socket)
         await { raw.outputStreamSink.available() > 0 }
         return BluetoothProtocol.authenticate(PeerStream(socket, raw.outputStreamSink, raw.inputStreamFeeder),
-            false, Transport.CLASSIC, secret, true)
+            false, Transport.CLASSIC, secret)
     }
 
     // Hold the main looper until B has seen the authenticated probe response.
@@ -253,7 +253,7 @@ class StandbyProviderTest {
                 host.start(setOf(Transport.CLASSIC))
                 val key = if (direct) session.secret(Transport.CLASSIC) else code
                 val classic = host.link<ClassicLink>(Transport.CLASSIC)
-                assertEquals(BluetoothProtocol.serviceId(Transport.CLASSIC, key, true), getField<UUID>(classic, "service"))
+                assertEquals(BluetoothProtocol.serviceId(Transport.CLASSIC, key), getField<UUID>(classic, "service"))
                 val peer = host.authenticate(key)
                 assertEquals(0x57473033, peer.input.readInt())
                 assertEquals(17L, peer.input.readLong())
@@ -310,7 +310,7 @@ class StandbyProviderTest {
             direct.setStandby(true)
             direct.start(coded)
             val link = direct.link<CodedLink>(Transport.CODED)
-            val id = BluetoothProtocol.serviceId(Transport.CODED, session.secret(Transport.CODED), true)
+            val id = BluetoothProtocol.serviceId(Transport.CODED, session.secret(Transport.CODED))
             assertEquals(id, getField<ParcelUuid>(link, "service").uuid)
             assertEquals(AdvertisingSetParameters.INTERVAL_LOW, interval(link))
             direct.setStandby(false)
