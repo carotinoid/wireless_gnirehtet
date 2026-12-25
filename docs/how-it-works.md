@@ -317,35 +317,35 @@ Open the file links in the [source repository](https://github.com/gys0821/wirele
 
 | Implementation | Responsibility |
 | --- | --- |
-| [MainActivity.kt](../android/aware/src/main/java/io/github/gys0821/wgni/MainActivity.kt) · [CodeDialogs.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodeDialogs.kt) | Role and connection method selection, code setup and deletion |
-| [SettingsActivity.kt](../android/aware/src/main/java/io/github/gys0821/wgni/SettingsActivity.kt) · [AppLanguage.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AppLanguage.kt) | App language and DNS shortcut |
-| [ConnectionLog.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ConnectionLog.kt) · [ConnectionLogActivity.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ConnectionLogActivity.kt) | Local event history, export and deletion |
-| [DiagnosticsActivity.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DiagnosticsActivity.kt) · [Diagnostics.kt](../android/aware/src/main/java/io/github/gys0821/wgni/Diagnostics.kt) · [QualityWatch.kt](../android/aware/src/main/java/io/github/gys0821/wgni/QualityWatch.kt) | Live diagnostics, snapshots, error classification and quality warnings |
-| [InternetCheck.kt](../android/aware/src/main/java/io/github/gys0821/wgni/InternetCheck.kt) | Optional HTTPS reachability check |
-| [DnsDialog.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsDialog.kt) · [DnsSettings.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsSettings.kt) | DNS selection, validation and storage |
-| [DnsCache.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsCache.kt) | Receiver DNS caching and duplicate query handling on LE Coded |
-| [DnsMonitor.kt](../android/aware/src/main/java/io/github/gys0821/wgni/DnsMonitor.kt) | Delayed UDP DNS response notice |
-| [FixedCodes.kt](../android/aware/src/main/java/io/github/gys0821/wgni/FixedCodes.kt) | Encrypted storage for fixed codes and the relay PIN |
-| [PairCode.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PairCode.kt) | Code generation and service name derivation |
-| [AwareLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AwareLink.kt) | Discovery, rediscovery and encrypted data path |
-| [AutoProvider.kt](../android/aware/src/main/java/io/github/gys0821/wgni/AutoProvider.kt) · [StandbyPolicy.kt](../android/aware/src/main/java/io/github/gys0821/wgni/StandbyPolicy.kt) · [StandbySession.kt](../android/aware/src/main/java/io/github/gys0821/wgni/StandbySession.kt) | Parallel discovery, relay admission and session-bound switching |
-| [ClassicLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicLink.kt) · [ClassicInquiry.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicInquiry.kt) | Classic socket direction, discovery, SDP queries and retry |
-| [ClassicBeacon.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicBeacon.kt) · [ClassicVisibility.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicVisibility.kt) | BLE assistance and visibility status |
-| [ClassicDeviceDialogs.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicDeviceDialogs.kt) · [ClassicMemory.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicMemory.kt) | Encrypted, expiring addresses and aliases on B |
-| [BluetoothConnector.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
-| [CodedPolicy.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedPolicy.kt) · [CodedProviderPhy.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedProviderPhy.kt) | S=8 preferences, connection retries and diagnostic signal readings |
-| [ClassicBatcher.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ClassicBatcher.kt) | Bounded RFCOMM packet queues and grouping in both directions |
-| [BluetoothRelay.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothRelay.kt) | TCP acknowledgement grouping on A |
-| [CodedSender.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedSender.kt) | Long Range ACK priority, per-connection ordering and local send delay on both phones |
-| [CodedDnsQueries.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedDnsQueries.kt) · [CodedTunRetry.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedTunRetry.kt) | Matching short replies on A and retrying TCP delivery on B |
-| [CodedTcp.kt](../android/aware/src/main/java/io/github/gys0821/wgni/CodedTcp.kt) | TCP segmentation for Long Range downloads |
-| [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/gys0821/wgni/BluetoothProtocol.kt) | Bluetooth service UUID, mutual authentication and encrypted records |
-| [LinkService.kt](../android/aware/src/main/java/io/github/gys0821/wgni/LinkService.kt) | Standby, retries, VPN setup and cleanup |
-| [TimerControls.kt](../android/aware/src/main/java/io/github/gys0821/wgni/TimerControls.kt) | Duration, Relay PIN and alarm access |
-| [ShareTimer.kt](../android/aware/src/main/java/io/github/gys0821/wgni/ShareTimer.kt) · [timed_relay.py](../termux/timed_relay.py) | Sharing deadline and relay shutdown |
-| [Transfer.kt](../android/aware/src/main/java/io/github/gys0821/wgni/Transfer.kt) | Sockets, packet checks and bidirectional transfer |
-| [PeerWire.kt](../android/aware/src/main/java/io/github/gys0821/wgni/PeerWire.kt) | Idle link checks and stop signals |
-| [TunnelSession.kt](../android/aware/src/main/java/io/github/gys0821/wgni/TunnelSession.kt) | B’s VPN during recovery |
+| [MainActivity.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/MainActivity.kt) · [CodeDialogs.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodeDialogs.kt) | Role and connection method selection, code setup and deletion |
+| [SettingsActivity.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/SettingsActivity.kt) · [AppLanguage.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/AppLanguage.kt) | App language and DNS shortcut |
+| [ConnectionLog.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ConnectionLog.kt) · [ConnectionLogActivity.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ConnectionLogActivity.kt) | Local event history, export and deletion |
+| [DiagnosticsActivity.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/DiagnosticsActivity.kt) · [Diagnostics.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/Diagnostics.kt) · [QualityWatch.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/QualityWatch.kt) | Live diagnostics, snapshots, error classification and quality warnings |
+| [InternetCheck.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/InternetCheck.kt) | Optional HTTPS reachability check |
+| [DnsDialog.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/DnsDialog.kt) · [DnsSettings.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/DnsSettings.kt) | DNS selection, validation and storage |
+| [DnsCache.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/DnsCache.kt) | Receiver DNS caching and duplicate query handling on LE Coded |
+| [DnsMonitor.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/DnsMonitor.kt) | Delayed UDP DNS response notice |
+| [FixedCodes.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/FixedCodes.kt) | Encrypted storage for fixed codes and the relay PIN |
+| [PairCode.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/PairCode.kt) | Code generation and service name derivation |
+| [AwareLink.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/AwareLink.kt) | Discovery, rediscovery and encrypted data path |
+| [AutoProvider.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/AutoProvider.kt) · [StandbyPolicy.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/StandbyPolicy.kt) · [StandbySession.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/StandbySession.kt) | Parallel discovery, relay admission and session-bound switching |
+| [ClassicLink.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicLink.kt) · [ClassicInquiry.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicInquiry.kt) | Classic socket direction, discovery, SDP queries and retry |
+| [ClassicBeacon.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicBeacon.kt) · [ClassicVisibility.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicVisibility.kt) | BLE assistance and visibility status |
+| [ClassicDeviceDialogs.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicDeviceDialogs.kt) · [ClassicMemory.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicMemory.kt) | Encrypted, expiring addresses and aliases on B |
+| [BluetoothConnector.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/BluetoothConnector.kt) · [CodedLink.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedLink.kt) | RFCOMM, extended advertising, PHY checks and LE L2CAP sockets |
+| [CodedPolicy.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedPolicy.kt) · [CodedProviderPhy.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedProviderPhy.kt) | S=8 preferences, connection retries and diagnostic signal readings |
+| [ClassicBatcher.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ClassicBatcher.kt) | Bounded RFCOMM packet queues and grouping in both directions |
+| [BluetoothRelay.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/BluetoothRelay.kt) | TCP acknowledgement grouping on A |
+| [CodedSender.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedSender.kt) | Long Range ACK priority, per-connection ordering and local send delay on both phones |
+| [CodedDnsQueries.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedDnsQueries.kt) · [CodedTunRetry.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedTunRetry.kt) | Matching short replies on A and retrying TCP delivery on B |
+| [CodedTcp.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/CodedTcp.kt) | TCP segmentation for Long Range downloads |
+| [BluetoothProtocol.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/BluetoothProtocol.kt) | Bluetooth service UUID, mutual authentication and encrypted records |
+| [LinkService.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/LinkService.kt) | Standby, retries, VPN setup and cleanup |
+| [TimerControls.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/TimerControls.kt) | Duration, Relay PIN and alarm access |
+| [ShareTimer.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/ShareTimer.kt) · [timed_relay.py](../termux/timed_relay.py) | Sharing deadline and relay shutdown |
+| [Transfer.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/Transfer.kt) | Sockets, packet checks and bidirectional transfer |
+| [PeerWire.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/PeerWire.kt) | Idle link checks and stop signals |
+| [TunnelSession.kt](../android/aware/src/main/java/io/github/carotinoid/wgni/TunnelSession.kt) | B’s VPN during recovery |
 | [relay.sh](../termux/relay.sh) · [gnirehtet v2.5.1](https://github.com/Genymobile/gnirehtet/tree/67e1fafcc2cb8bbe0f04606ddb2b108dee9bebb6/relay-rust/src/relay) | Termux relay and outbound sockets |
 
 [Android Wi-Fi Aware](https://developer.android.com/develop/connectivity/wifi/wifi-aware) · [Android VpnService](https://developer.android.com/reference/android/net/VpnService) · [addDnsServer](https://developer.android.com/reference/android/net/VpnService.Builder#addDnsServer(java.net.InetAddress))

@@ -7,18 +7,18 @@ plugins {
 def preview = providers.gradleProperty('wgniPreview').orNull
 
 android {
-    namespace 'io.github.gys0821.wgni'
+    namespace 'io.github.carotinoid.wgni'
     compileSdk 35
     buildFeatures {
         buildConfig true
     }
     bundle { language { enableSplit = false } }
     defaultConfig {
-        applicationId 'io.github.gys0821.wgni'
+        applicationId 'io.github.carotinoid.wgni'
         minSdk 30
         targetSdk 35
-        versionCode 16
-        versionName '0.6.2'
+        versionCode 17
+        versionName '0.6.3'
     }
     if (preview != null) {
         if (!(preview ==~ /[a-z][a-z0-9]{0,31}/)) {
@@ -33,6 +33,9 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
     }
     testOptions {
         unitTests.includeAndroidResources = true

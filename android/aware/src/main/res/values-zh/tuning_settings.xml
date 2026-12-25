@@ -1,0 +1,179 @@
+<resources>
+    <string name="tune_locked_hint">请先结束当前会话再更改设置。连接期间仍可展开/折叠分组并查看说明(?)。</string>
+    <string name="tune_scope_a">仅 A · 在 B 连接前生效</string>
+    <string name="tune_scope_b">仅 B · 仅在接收端生效</string>
+    <string name="tune_scope_sync">连接时自动同步至 A</string>
+    <string name="tune_badge_a">仅 A</string>
+    <string name="tune_badge_b">仅 B</string>
+    <string name="tune_badge_sync">自动同步 A</string>
+    <string name="tune_help_cd">%1$s 说明</string>
+    <string name="tune_help_button">\?</string>
+    <string name="tune_group_toggle_cd">展开或折叠 %1$s</string>
+    <string name="tune_group_modified">已修改 %1$d 项</string>
+    <string name="tune_default_value">默认值 · %1$s</string>
+    <string name="tune_range_hint">范围 · %1$s</string>
+    <string name="tune_invalid_number">请输入 %1$d 到 %2$d 之间的整数。</string>
+    <string name="tune_invalid_decimal">请输入 %1$s 到 %2$s 之间的数字（最多一位小数）。</string>
+    <string name="tune_reset_default">恢复默认</string>
+    <string name="tune_reset_a">将 A 设置恢复为默认值</string>
+    <string name="tune_reset_b">将 B 设置恢复为默认值</string>
+    <string name="tune_reset_a_confirm">要将 A · 提供端的所有高级设置恢复为默认值吗？</string>
+    <string name="tune_reset_b_confirm">要将 B · 接收端及自动同步的所有高级设置恢复为默认值吗？DNS 和蓝牙控制连接选择将保留。</string>
+    <string name="tune_reset_done">已恢复默认值。</string>
+    <string name="tune_on">开</string>
+    <string name="tune_off">关</string>
+    <string name="tune_unit_sec">%1$d 秒</string>
+    <string name="tune_unit_ms">%1$d ms</string>
+    <string name="tune_unit_bytes">%1$d B</string>
+    <string name="tune_unit_kb">%1$d KiB</string>
+    <string name="tune_unit_count">%1$d</string>
+    <string name="tune_unit_tenths_ms">%1$s ms</string>
+    <string name="tune_immediate">0 ms（立即发送）</string>
+    <string name="tune_split_off_bytes">关闭</string>
+
+    <string name="tune_group_a_policy">允许与同步策略</string>
+    <string name="tune_group_a_discovery">初始发现与广播</string>
+    <string name="tune_group_b_network">DNS 与应用联网状态</string>
+    <string name="tune_group_b_mtu">VPN 数据包大小 (MTU)</string>
+    <string name="tune_group_b_link">链路与心跳</string>
+    <string name="tune_group_b_coded">蓝牙 LE 长距离</string>
+    <string name="tune_group_b_classic">蓝牙经典</string>
+    <string name="tune_group_b_aware">Wi-Fi Aware 与非 Coded 分片</string>
+    <string name="tune_group_b_advanced">接收端 DNS、TUN 与切换</string>
+
+    <string name="tune_a_allow_peer_title">允许 B 自动同步传输设置</string>
+    <string name="tune_a_allow_peer_help">范围 · 仅 A\n默认值 · 开\n\n控制 A 在握手期间是否接受 B 推送的数据包大小、批处理、队列、编码和心跳设置。\n\n效果 · 关闭后 A 将强制使用默认值。连接不会中断，B 也会安全回退（含 VPN MTU 1500）。</string>
+
+    <string name="tune_a_adv_interval_title">LE Coded 初始广播间隔</string>
+    <string name="tune_a_adv_interval_low">低 (~100 ms · 更快发现)</string>
+    <string name="tune_a_adv_interval_medium">中 (~250 ms · 平衡)</string>
+    <string name="tune_a_adv_interval_high">高 (~1000 ms · 更省电)</string>
+    <string name="tune_a_adv_interval_help">范围 · 仅 A\n默认值 · 低 (~100 ms)\n\nA 等待 B 连接时发送扩展 LE Coded 广播的频率。\n\n效果 · 间隔越短，B 越快发现 A（尤其在远距离），但待机功耗更高；间隔越长越省电但发现可能变慢。</string>
+
+    <string name="tune_a_tx_power_title">LE Coded 初始广播发射功率</string>
+    <string name="tune_a_tx_power_high">高（最大距离）</string>
+    <string name="tune_a_tx_power_medium">中（平衡）</string>
+    <string name="tune_a_tx_power_low">低（近距离）</string>
+    <string name="tune_a_tx_power_help">范围 · 仅 A\n默认值 · 高\n\nA 为初始 LE Coded 广播请求的发射功率等级，实际 dBm 由系统和控制器决定。\n\n效果 · 更高功率有利于穿墙和远距离发现；更低功率可降低待机功耗和覆盖范围。</string>
+
+    <string name="tune_a_classic_delay_title">自动模式经典蓝牙信标延迟</string>
+    <string name="tune_a_classic_delay_help">范围 · 仅 A\n默认值 · 8 秒（范围 · 0–30 秒）\n\n自动模式同时提供经典和长距离 LE 时，在此时间内保持经典 BLE 1M 信标处于低功耗模式，以便 LE Coded 优先获得初始空口时间。\n\n效果 · 设为 0 秒会立即开启经典 BLE 辅助；增大数值有利于初始 LE Coded 发现，但可能略微延缓经典发现。</string>
+
+    <string name="tune_a_setup_timeout_title">A 端初始连接超时</string>
+    <string name="tune_a_setup_timeout_help">范围 · 仅 A\n默认值 · 120 秒（范围 · 30–300 秒）\n\nA 等待已选中对端完成路径建立的最长时间。\n\n效果 · 缩短可更快释放卡住的尝试；延长适合较慢或较远的链路。</string>
+
+    <string name="tune_help_bt_app_a">范围 · 仅 A\n默认值 · 关\n\n允许 B 打开可选的 Wi-Fi Aware 控制链路，同时互联网数据仍通过蓝牙传输。\n\n效果 · 开启且 B 也选择控制链路时可帮助部分应用识别联网，但会增加 Wi-Fi 功耗并需要双端权限。</string>
+    <string name="tune_help_dns">范围 · 仅 B\n默认值 · 8.8.8.8\n\n设置注册到 B 本地 VPN 的 IPv4 DNS 服务器，查询经无线链路发往 A 的 Termux 中继。\n\n效果 · 不同解析器会影响延迟、过滤以及能否访问 A 所在内网域名。</string>
+    <string name="tune_help_bt_app_b">范围 · 仅 B（需 A 允许）\n默认值 · 关\n\n请求可选的 Wi-Fi Aware 控制链路，让旧版 Android 联网检测看到在线底层网络，实际流量仍在蓝牙上。\n\n效果 · 可改善部分应用在蓝牙下显示离线的问题，但会增加 Wi-Fi 功耗且控制链路距离较短。</string>
+
+    <string name="tune_b_vpn_mtu_title">VPN TUN MTU</string>
+    <string name="tune_b_vpn_mtu_help">范围 · B 本地 + 自动同步 A 下行上限\n默认值 · 1500 B（范围 · 576–1500 B）\n\n设置 B 本地 VPN 接口的最大 IPv4 数据包大小。同步后 A 也会将下行 TCP 分片上限限制到此值。\n\n效果 · 降低 MTU 可减少单包传输时间，但会增加协议头开销并降低峰值吞吐。若 A 不支持或拒绝同步，B 会安全回退为 1500 B。</string>
+
+    <string name="tune_b_hb_idle_title">心跳空闲间隔 (PING)</string>
+    <string name="tune_b_hb_idle_help">范围 · 自动同步至 A\n默认值 · 20 秒（范围 · 5–120 秒）\n\n连接未收到任何数据多久后发送 PING 探测。\n\n效果 · 更短能更快检测断线，但增加控制流量且可能因短暂拥塞误判；更长可减少开销。</string>
+
+    <string name="tune_b_hb_resp_title">心跳等待时间（Aware / 经典）</string>
+    <string name="tune_b_hb_resp_help">范围 · 自动同步至 A\n默认值 · 10 秒（范围 · 3–60 秒）\n\nWi-Fi Aware 与蓝牙经典下每次 PING 等待回应的时间。\n\n效果 · 更短更快断开失效链路；更长更能容忍短暂卡顿。</string>
+
+    <string name="tune_b_coded_hb_resp_title">心跳等待时间（LE Coded）</string>
+    <string name="tune_b_coded_hb_resp_help">范围 · 自动同步至 A\n默认值 · 15 秒（范围 · 5–60 秒）\n\n蓝牙 LE 长距离下每次 PING 等待回应的时间。\n\n效果 · 增大可减少弱信号或拥塞时的误断线，但发现真正断线会更慢。</string>
+
+    <string name="tune_b_hb_misses_title">心跳允许失败次数（Aware / 经典）</string>
+    <string name="tune_b_hb_misses_help">范围 · 自动同步至 A\n默认值 · 3 次（范围 · 1–10 次）\n\nWi-Fi Aware 与经典下允许连续未回应的 PING 次数。\n\n效果 · 总超时 ≈ 空闲 + (次数+1) × 等待。减少更快失败，增加更耐停顿。</string>
+
+    <string name="tune_b_coded_hb_misses_title">心跳允许失败次数（LE Coded）</string>
+    <string name="tune_b_coded_hb_misses_help">范围 · 自动同步至 A\n默认值 · 4 次（范围 · 1–10 次）\n\n蓝牙 LE 长距离下允许连续未回应的 PING 次数。\n\n效果 · 增大在远距离更稳定，但真正断线后进入自动恢复会更晚。</string>
+
+    <string name="tune_b_recovery_window_title">WG03 恢复保持窗口</string>
+    <string name="tune_b_recovery_window_help">范围 · 自动同步至 A\n默认值 · 90 秒（范围 · 30–300 秒）\n\n意外断开后 A 保持备用凭据、B 可自动或手动切换方式的时间窗口。\n\n效果 · 延长提供更多恢复与切换机会；缩短会更快退回常规重连。</string>
+
+    <string name="tune_b_write_stall_title">写入阻塞警告（Aware / 经典）</string>
+    <string name="tune_b_write_stall_help">范围 · 自动同步至 A\n默认值 · 5 秒（范围 · 2–30 秒）\n\nWi-Fi Aware 与经典下写入阻塞达到此时间后记录 WRITE_STALL 并加速备用监听。\n\n效果 · 更低会更早警告与加速；更高可忽略短暂突发。</string>
+
+    <string name="tune_b_coded_write_stall_title">写入阻塞警告（LE Coded）</string>
+    <string name="tune_b_coded_write_stall_help">范围 · 自动同步至 A\n默认值 · 10 秒（范围 · 3–60 秒）\n\n蓝牙 LE 长距离下记录 WRITE_STALL 的写入阻塞阈值。\n\n效果 · 更低更早发现卡顿；更高减少大包占用慢速链路时的误报。</string>
+
+    <string name="tune_b_coded_phy_title">LE Coded 发射编码偏好</string>
+    <string name="tune_b_coded_phy_s8">S=8（距离优先 · 默认）</string>
+    <string name="tune_b_coded_phy_s2">S=2（速度优先）</string>
+    <string name="tune_b_coded_phy_help">范围 · 自动同步至 A\n默认值 · S=8\n\n向 A 和 B 请求 S=8（更强纠错）或 S=2（更高速率）。Android 不会报告控制器实际选用的编码。\n\n效果 · S=8 利于远距离稳定；S=2 在近距离可能更快，但远距离更易断开。</string>
+
+    <string name="tune_b_coded_split_mode_title">下行 TCP 分片模式</string>
+    <string name="tune_b_coded_split_adaptive">自适应（默认）</string>
+    <string name="tune_b_coded_split_fixed">固定上限大小</string>
+    <string name="tune_b_coded_split_off">关闭（原始数据包）</string>
+    <string name="tune_b_coded_split_mode_help">范围 · 自动同步至 A\n默认值 · 自适应\n\n控制 A 是否在加密发送前拆分来自 Termux 的大 TCP 包（最高 16 KiB）。\n\n效果 · 自适应会在写入变慢时缩小分片以方便 ACK/控制插入；固定保持所设上限；关闭减少头部开销但下载时控制与 ACK 可能阻塞数秒。</string>
+
+    <string name="tune_b_coded_tcp_max_title">下行 TCP 分片上限</string>
+    <string name="tune_b_coded_tcp_max_help">范围 · 自动同步至 A\n默认值 · 1500 B（范围 · 512–1500 B）\n\nLE 长距离下行 TCP 分片的最大 IP 包大小（含头部），同步后亦受 B 的 VPN MTU 限制。\n\n效果 · 减小可让 ACK 与 DNS 更快插入分片间，但会增加头部与加密标签开销。</string>
+
+    <string name="tune_b_coded_tcp_min_title">下行 TCP 分片下限</string>
+    <string name="tune_b_coded_tcp_min_help">范围 · 自动同步至 A\n默认值 · 768 B（范围 · 512–1500 B，≤ 上限）\n\n自适应分片在拥塞时缩小的最小包大小。\n\n效果 · 更低在极慢链路下响应更好但开销更大。</string>
+
+    <string name="tune_b_coded_tcp_trim_title">CoC 发送尺寸对齐裁剪</string>
+    <string name="tune_b_coded_tcp_trim_help">范围 · 自动同步至 A\n默认值 · 32 B（范围 · 0–64 B）\n\n为使加密记录对齐 L2CAP CoC 发送 SDU 整数倍而允许裁剪的最大字节数。\n\n效果 · 仅在能减少尾包写入时生效；设为 0 则关闭裁剪。</string>
+
+    <string name="tune_b_coded_q_packets_title">发送队列最大包数</string>
+    <string name="tune_b_coded_q_packets_help">范围 · 自动同步至 A\n默认值 · 32（范围 · 4–128）\n\nLE 长距离普通数据包的队列上限（ACK 与 DNS 各保留 1 个额外槽位）。\n\n效果 · 减小可降低缓冲延迟；增大有助于吸收突发。</string>
+
+    <string name="tune_b_coded_q_adaptive_title">自适应队列字节预算</string>
+    <string name="tune_b_coded_q_adaptive_help">范围 · 自动同步至 A\n默认值 · 开\n\n根据实测大包写入速率在最小与最大预算间自动调整队列字节数（约 2 秒缓冲）。\n\n效果 · 关闭则固定使用最大 KiB 预算。</string>
+
+    <string name="tune_b_coded_q_max_kb_title">队列最大字节预算</string>
+    <string name="tune_b_coded_q_max_kb_help">范围 · 自动同步至 A\n默认值 · 32 KiB（范围 · 4–128 KiB）\n\nLE 长距离发送队列允许的最大明文字节数。\n\n效果 · 增大在良好链路下有助于吞吐；减小可降低延迟。</string>
+
+    <string name="tune_b_coded_q_min_kb_title">队列最小字节预算</string>
+    <string name="tune_b_coded_q_min_kb_help">范围 · 自动同步至 A\n默认值 · 4 KiB（范围 · 2–64 KiB，≤ 最大）\n\n自适应队列在写入变慢时的最小字节预算。\n\n效果 · 更低可更强地抑制缓冲膨胀。</string>
+
+    <string name="tune_b_coded_ack_priority_title">ACK / DNS / SYN-ACK 优先</string>
+    <string name="tune_b_coded_ack_priority_help">范围 · 自动同步至 A\n默认值 · 开\n\n保持同一连接内顺序不变，允许纯 TCP ACK、UDP/53 DNS 与 SYN-ACK 优先于其他连接的待发数据。\n\n效果 · 开启可提升下载期间的网页响应和上传速度；关闭则严格 FIFO。</string>
+
+    <string name="tune_b_coded_ack_group_title">LE Coded ACK 合并上限</string>
+    <string name="tune_b_coded_ack_group_help">范围 · 自动同步至 A\n默认值 · 4（范围 · 1–16）\n\n将缓冲中同一连接的连续 40 字节纯 ACK 合并到同一加密记录的最大数量。\n\n效果 · 增大可为每个额外 ACK 节省 18 B 开销；1 表示不合并。</string>
+
+    <string name="tune_b_classic_batch_title">经典蓝牙批处理上限</string>
+    <string name="tune_b_classic_batch_help">范围 · 自动同步至 A\n默认值 · 3942 B（范围 · 512–16384 B）\n\n经典蓝牙单个加密 RFCOMM 记录合并的最大明文字节数。更大的单包会单独发送。\n\n效果 · 增大降低记录开销利于吞吐；减小降低小包延迟。</string>
+
+    <string name="tune_b_classic_coalesce_title">经典蓝牙突发等待时间</string>
+    <string name="tune_b_classic_coalesce_help">范围 · 自动同步至 A\n默认值 · 1.5 ms（范围 · 0–20 ms）\n\n空闲突发开始时为合并完整 IPv4 包而进行的短暂等待。\n\n效果 · 0 ms 立即发送以获得最低延迟；稍长可提高小包合并效率。</string>
+
+    <string name="tune_b_classic_ack_group_title">经典蓝牙 ACK 合并上限</string>
+    <string name="tune_b_classic_ack_group_help">范围 · 自动同步至 A\n默认值 · 8（范围 · 1–16）\n\nA 端单个 RFCOMM 记录中合并的连续纯 ACK 最大数量。\n\n效果 · 每个额外 ACK 节省 18 B；1 表示单独发送。</string>
+
+    <string name="tune_b_bt_max_record_title">蓝牙加密记录上限</string>
+    <string name="tune_b_bt_max_record_help">范围 · 自动同步至 A（经典与 LE Coded）\n默认值 · 16384 B（范围 · 512–16384 B）\n\n限制 A 与 B 发送的每个 WGB2 AES-256-GCM 记录最大明文大小。为兼容旧版上限为 16384 B。\n\n效果 · 减小有利于控制帧穿插并缩小解密单元，但每增加一条记录多出 18 B 开销。</string>
+
+    <string name="tune_b_aware_nodelay_title">Wi-Fi Aware TCP_NODELAY</string>
+    <string name="tune_b_aware_nodelay_help">范围 · 自动同步至 A\n默认值 · 开\n\n在 Wi-Fi Aware 链路本地 TCP 套接字上禁用 Nagle 算法。\n\n效果 · 开启立即发送小包以降低延迟；关闭可能略微合并小包但增加延迟。</string>
+
+    <string name="tune_b_non_coded_split_title">下行 TCP 分片（Aware / 经典）</string>
+    <string name="tune_b_non_coded_split_help">范围 · 自动同步至 A\n默认值 · 关闭（0 B；范围 · 0 或 512–1500 B）\n\n可选在 Wi-Fi Aware 和蓝牙经典上按固定大小拆分下行 TCP 包。当 VPN MTU &lt; 1500 时 A 也会自动遵循该 MTU。\n\n效果 · 适合在经典/Aware 上测试较小包尺寸；关闭保持原始中继包以获最高吞吐。</string>
+
+    <string name="tune_b_dns_cache_title">LE Coded DNS 缓存与合并</string>
+    <string name="tune_b_dns_cache_help">范围 · 仅 B\n默认值 · 开\n\n在 LE 长距离连接期间于 B 内存缓存正向 UDP/53 应答，并合并相同在途查询。\n\n效果 · 显著减少慢速链路上的重复 DNS 查询；关闭则直接转发所有查询。</string>
+
+    <string name="tune_b_dns_cache_entries_title">DNS 缓存最大条目数</string>
+    <string name="tune_b_dns_cache_entries_help">范围 · 仅 B\n默认值 · 512（范围 · 32–2048）\n\nLE 长距离连接期间内存中保留的 DNS 应答上限。\n\n效果 · 增大可提高多域名缓存命中率。</string>
+
+    <string name="tune_b_dns_cache_ttl_title">DNS 缓存最大 TTL</string>
+    <string name="tune_b_dns_cache_ttl_help">范围 · 仅 B\n默认值 · 300 秒（范围 · 30–1800 秒）\n\n正向 DNS 应答在 B 上的最长缓存时间（不超过记录自身 TTL）。\n\n效果 · 增大减少重复查询；减小更快获取新 IP。</string>
+
+    <string name="tune_b_dns_slow_sec_title">DNS 延迟警告阈值</string>
+    <string name="tune_b_dns_slow_sec_help">范围 · 仅 B\n默认值 · 8 秒（范围 · 2–30 秒）\n\n待回应的 UDP/53 查询超过该时间后在 B 显示“DNS 响应延迟”。\n\n效果 · 降低更早提醒；提高减少高延迟网络下的误报。</string>
+
+    <string name="tune_b_tun_retry_title">LE Coded TUN 写入重试</string>
+    <string name="tune_b_tun_retry_help">范围 · 仅 B\n默认值 · 开\n\nLE 长距离下 B 的非阻塞 VPN TUN 队列满时，对 TCP 包和指定 DNS 应答进行短暂重试（1、4、12 ms）。\n\n效果 · 减少突发时不必要的丢包；关闭则在 EAGAIN 时立即丢弃。</string>
+
+    <string name="tune_b_tun_retry_budget_title">TUN 重试每秒等待预算</string>
+    <string name="tune_b_tun_retry_budget_help">范围 · 仅 B\n默认值 · 24 ms（范围 · 5–100 ms）\n\nB 上 TUN 重试每秒共享的最大累计等待时间。\n\n效果 · 增大可挽救更多数据包；减小限制读取线程等待上限。</string>
+
+    <string name="tune_b_setup_timeout_title">B 端初始连接超时</string>
+    <string name="tune_b_setup_timeout_help">范围 · 仅 B\n默认值 · 120 秒（范围 · 30–300 秒）\n\nB 用于首次发现和建立连接的最长时间。\n\n效果 · 缩短在 A 不可达时更快结束；延长适合远距离蓝牙重试。</string>
+
+    <string name="tune_b_auto_switch_delay_title">自动切换前原方式等待</string>
+    <string name="tune_b_auto_switch_delay_help">范围 · 仅 B\n默认值 · 8 秒（范围 · 0–30 秒）\n\n启用断线自动切换后，尝试备用方式前优先重试原方式的时间。\n\n效果 · 0 秒断开即切换；延长可等待短暂干扰自行恢复。</string>
+
+    <string name="diag_tuning_synced">已从 B 同步</string>
+    <string name="diag_tuning_default">默认值</string>
+    <string name="diag_tuning_summary">调优 · %1$s · MTU %2$d · Coded TCP %3$d · 经典批处理 %4$d · PHY S=%5$d · HB %6$d秒</string>
+</resources>

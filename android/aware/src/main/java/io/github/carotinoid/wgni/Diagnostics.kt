@@ -1,0 +1,352 @@
+package io.github.carotinoid.wgni
+
+import android.net.NetworkCapabilities
+import android.system.ErrnoException
+import android.system.OsConstants
+import java.io.EOFException
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.BindException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal enum class Route {
+    NONE, WIFI, VPN, OTHER, CELLULAR_UNVALIDATED, CELLULAR;
+
+    companion object {
+        fun from(caps: NetworkCapabilities?): Route = when {
+            caps == null -> NONE
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> VPN
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ->
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) CELLULAR
+                else CELLULAR_UNVALIDATED
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> WIFI
+            else -> OTHER
+        }
+    }
+}
+
+internal enum class Stage { PREPARE, DISCOVERY, REPLY, PATH, TRANSFER, ACTIVE, WAITING }
+
+// Only these categories can enter the history, even for custom exception subclasses.
+internal data class ErrorInfo(val type: Type, val errno: Errno?) {
+    enum class Type(val standard: Class<out Exception>) {
+        TIMEOUT(SocketTimeoutException::class.java), CONNECT(ConnectException::class.java),
+        BIND(BindException::class.java), ROUTE(NoRouteToHostException::class.java),
+        HOST(UnknownHostException::class.java), SOCKET(SocketException::class.java),
+        EOF(EOFException::class.java), INTERRUPTED(InterruptedIOException::class.java),
+        IO(IOException::class.java), SYSTEM(ErrnoException::class.java),
+        SECURITY(SecurityException::class.java), STATE(IllegalStateException::class.java),
+        ARGUMENT(IllegalArgumentException::class.java), OTHER(Exception::class.java)
+    }
+
+    enum class Errno {
+        EACCES, EADDRINUSE, EADDRNOTAVAIL, EAFNOSUPPORT, EAGAIN, EBADF, ECONNABORTED,
+        ECONNREFUSED, ECONNRESET, EHOSTUNREACH, EINTR, EINVAL, EIO, EMFILE, EMSGSIZE,
+        ENETDOWN, ENETRESET, ENETUNREACH, ENFILE, ENOBUFS, ENODEV, ENOMEM, ENOTCONN,
+        ENOTSOCK, EPERM, EPIPE, EPROTO, ETIMEDOUT
+    }
+
+    fun label(): String = listOfNotNull(type.standard.simpleName, errno?.name).joinToString(" · ")
+
+    fun json(): JSONObject = JSONObject().put("type", type.standard.simpleName).put("errno", errno?.name)
+
+    companion object {
+        fun from(error: Exception?): ErrorInfo? {
+            if (error == null) return null
+            val number = generateSequence<Throwable>(error) { it.cause }
+                .take(5).filterIsInstance<ErrnoException>().firstOrNull()?.errno
+            val name = number?.let(OsConstants::errnoName)
+            return ErrorInfo(Type.entries.first { it.standard.isInstance(error) },
+                Errno.entries.firstOrNull { it.name == name })
+        }
+
+        fun read(json: JSONObject): ErrorInfo {
+            val type = json.getString("type")
+            val errno = json.optString("errno")
+            return ErrorInfo(Type.entries.first { it.standard.simpleName == type },
+                Errno.entries.firstOrNull { it.name == errno })
+        }
+    }
+}
+
+internal data class TransferRate(val sent: Long, val received: Long)
+
+internal enum class CodingReason { START, STRONG, WEAK, STALL, RECOVERY, PEER, RANGE }
+
+// Accept only nonnegative integer readings. Missing or malformed optional
+// fields must not discard old log entries or introduce bogus zero timings.
+private fun JSONObject.measurement(key: String): Long? = when (val number = opt(key)) {
+    is Int -> number.toLong()
+    is Long -> number
+    else -> null
+}?.takeIf { it >= 0 }
+
+// Android accepts a local TX preference but does not report the actual S value.
+internal data class CodedStats(
+    val coding: Int? = null,
+    val rssi: Int? = null,
+    val mtu: Int? = null,
+    val tx: Int? = null,
+    val rx: Int? = null,
+    val high: Boolean? = null,
+    val coordinated: Boolean = false,
+    val changes: Int = 0,
+    val failed: Boolean = false,
+    val split: Long = 0,
+    val reason: CodingReason? = null,
+    // Last nonzero callback codes in this attempt, including recovered failures.
+    val scanError: Int? = null,
+    val gattStatus: Int? = null,
+    val phyStatus: Int? = null,
+    // Keep the last observation for outages even when rssi is no longer fresh.
+    val lastRssi: Int? = null,
+    val rssiAgeMs: Long? = null,
+    val tcpLimit: Int? = null,
+    val tcpRecovered: Long = 0,
+    val tcpDropped: Long = 0,
+    val udpDropped: Long = 0,
+    val advertisingDbm: Int? = null,
+    val scanRssi: Int? = null,
+    val discoveryMs: Long? = null,
+    val dnsRecovered: Long = 0
+) {
+    fun json(): JSONObject = JSONObject()
+        .put("coding", coding).put("rssi", rssi).put("mtu", mtu)
+        .put("tx", tx).put("rx", rx).put("high", high)
+        .put("coordinated", coordinated).put("changes", changes)
+        .put("failed", failed).put("split", split).put("reason", reason?.name)
+        .put("scanError", scanError).put("gattStatus", gattStatus).put("phyStatus", phyStatus)
+        .put("lastRssi", lastRssi).put("rssiAgeMs", rssiAgeMs).put("tcpLimit", tcpLimit)
+        .put("tcpRecovered", tcpRecovered.takeIf { it > 0 })
+        .put("tcpDropped", tcpDropped.takeIf { it > 0 })
+        .put("udpDropped", udpDropped.takeIf { it > 0 })
+        .put("dnsRecovered", dnsRecovered.takeIf { it > 0 })
+        .put("advertisingDbm", advertisingDbm).put("scanRssi", scanRssi).put("discoveryMs", discoveryMs)
+
+    companion object {
+        fun read(data: JSONObject): CodedStats = with(data) {
+            fun reading(key: String) = (opt(key) as? Number)?.toInt()
+            fun errorCode(key: String) = (opt(key) as? Int)?.takeIf { it > 0 }
+            CodedStats(
+                coding = reading("coding")?.takeIf { it == 2 || it == 8 },
+                rssi = reading("rssi"), mtu = reading("mtu"), tx = reading("tx"), rx = reading("rx"),
+                high = opt("high") as? Boolean, coordinated = optBoolean("coordinated"),
+                changes = optInt("changes"), failed = optBoolean("failed"), split = optLong("split"),
+                reason = CodingReason.entries.firstOrNull { it.name == optString("reason") },
+                scanError = errorCode("scanError"), gattStatus = errorCode("gattStatus"),
+                phyStatus = errorCode("phyStatus"),
+                lastRssi = (opt("lastRssi") as? Int)?.takeIf { it in -127..-1 },
+                rssiAgeMs = (opt("rssiAgeMs") as? Number)?.toLong()?.takeIf { it >= 0 },
+                tcpLimit = (opt("tcpLimit") as? Int)?.takeIf { it in 41..65535 },
+                tcpRecovered = optLong("tcpRecovered").coerceAtLeast(0),
+                tcpDropped = optLong("tcpDropped").coerceAtLeast(0),
+                udpDropped = optLong("udpDropped").coerceAtLeast(0),
+                advertisingDbm = (opt("advertisingDbm") as? Int)?.takeIf { it in -127..20 },
+                scanRssi = (opt("scanRssi") as? Int)?.takeIf { it in -127..-1 },
+                discoveryMs = (opt("discoveryMs") as? Number)?.toLong()?.takeIf { it >= 0 },
+                dnsRecovered = measurement("dnsRecovered") ?: 0L
+            )
+        }
+    }
+}
+
+// Keep discovery evidence independent of device names, addresses and service IDs.
+internal data class ClassicStats(
+    val found: Int = 0,
+    val queried: Int = 0,
+    val missed: Int = 0,
+    val timedOut: Int = 0,
+    val matched: Boolean = false,
+    val reused: Boolean = false,
+    val late: Boolean = false,
+    val requests: Int = 0,
+    val started: Int = 0,
+    val finished: Int = 0,
+    val raw: Int = 0,
+    val leOnly: Int = 0,
+    val filtered: Int = 0,
+    val busy: Int = 0,
+    val bonded: Int = 0,
+    val dials: Int = 0,
+    val reverseScans: Int = 0,
+    val listening: Boolean = false,
+    val bleScanning: Boolean = false,
+    val bleAdvertising: Boolean = false,
+    val bleFound: Boolean = false,
+    val bleFailed: Boolean = false,
+    val reverseReady: Boolean = false,
+    val reverse: Boolean = false,
+    val remembered: Boolean = false,
+    val estimated: Boolean = false,
+    val host: Boolean = false
+) {
+    fun json(): JSONObject = JSONObject()
+        .put("found", found).put("queried", queried).put("missed", missed).put("timedOut", timedOut)
+        .put("matched", matched).put("reused", reused).put("late", late)
+        .put("requests", requests).put("started", started).put("finished", finished)
+        .put("raw", raw).put("leOnly", leOnly).put("filtered", filtered).put("busy", busy)
+        .put("bonded", bonded).put("dials", dials).put("reverseScans", reverseScans)
+        .put("listening", listening).put("bleScanning", bleScanning).put("bleAdvertising", bleAdvertising)
+        .put("bleFound", bleFound).put("bleFailed", bleFailed).put("reverseReady", reverseReady)
+        .put("reverse", reverse).put("remembered", remembered).put("estimated", estimated).put("host", host)
+
+    companion object {
+        // Earlier builds only recorded the SDP summary and the three result flags.
+        fun read(data: JSONObject): ClassicStats = with(data) {
+            ClassicStats(
+                found = getInt("found"), queried = getInt("queried"), missed = getInt("missed"),
+                timedOut = getInt("timedOut"), matched = getBoolean("matched"),
+                reused = getBoolean("reused"), late = getBoolean("late"),
+                requests = optInt("requests"), started = optInt("started"), finished = optInt("finished"),
+                raw = optInt("raw"), leOnly = optInt("leOnly"), filtered = optInt("filtered"),
+                busy = optInt("busy"), bonded = optInt("bonded"), dials = optInt("dials"),
+                reverseScans = optInt("reverseScans"), listening = optBoolean("listening"),
+                bleScanning = optBoolean("bleScanning"), bleAdvertising = optBoolean("bleAdvertising"),
+                bleFound = optBoolean("bleFound"), bleFailed = optBoolean("bleFailed"),
+                reverseReady = optBoolean("reverseReady"), reverse = optBoolean("reverse"),
+                remembered = optBoolean("remembered"), estimated = optBoolean("estimated"),
+                host = optBoolean("host")
+            )
+        }
+    }
+}
+
+private fun AckDelay.json() = JSONObject()
+    .put("count", count).put("prioritized", prioritized)
+    .put("p95Ms", p95Ms).put("p99Ms", p99Ms).put("maxMs", maxMs)
+
+// A partial or malformed reading must not discard the rest of a history entry.
+private fun readAckDelay(data: JSONObject): AckDelay? {
+    fun value(key: String) = when (val number = data.opt(key)) {
+        is Int -> number.toLong()
+        is Long -> number
+        else -> -1L
+    }
+    val delay = AckDelay(value("count"), value("prioritized"), value("p95Ms"), value("p99Ms"), value("maxMs"))
+    return delay.takeIf {
+        it.count > 0 && it.prioritized in 0..it.count && it.p95Ms in 0..it.p99Ms && it.p99Ms <= it.maxMs
+    }
+}
+
+internal data class Snapshot(
+    val stage: Stage = Stage.PREPARE,
+    val route: Route? = null,
+    val interactive: Boolean = true,
+    val saving: Boolean = false,
+    val idle: Boolean = false,
+    val elapsedMs: Long? = null,
+    val channels: List<Int> = emptyList(),
+    val traffic: TrafficSample? = null,
+    val dns: DnsSample? = null,
+    val replyTimeouts: Int = 0,
+    val error: ErrorInfo? = null,
+    val probe: ProbeResult? = null,
+    val probeMs: Long? = null,
+    val rate: TransferRate? = null,
+    val transport: Transport = Transport.AWARE,
+    val standbyFast: Boolean? = null,
+    val classic: ClassicStats? = null,
+    val classicVisible: Boolean? = null,
+    val assisting: Set<Transport> = emptySet(),
+    val switchTarget: Transport? = null,
+    val coded: CodedStats? = null,
+    val apps: AppConnectivity? = null
+) {
+    fun json(): JSONObject = JSONObject().apply {
+        put("transport", transport.name)
+        put("standbyFast", standbyFast)
+        classic?.let { put("classic", it.json()) }
+        coded?.let { put("coded", it.json()) }
+        apps?.let { put("apps", it.json()) }
+        put("classicVisible", classicVisible)
+        if (assisting.isNotEmpty()) put("assisting", JSONArray(assisting.map { it.name }))
+        put("switchTarget", switchTarget?.name)
+        put("stage", stage.name)
+        put("route", route?.name)
+        put("interactive", interactive)
+        put("saving", saving)
+        put("idle", idle)
+        put("elapsedMs", elapsedMs)
+        if (channels.isNotEmpty()) put("channels", JSONArray(channels))
+        traffic?.let {
+            put("traffic", JSONObject()
+                .put("sent", it.sent).put("received", it.received)
+                .put("filtered", it.filtered).put("dropped", it.dropped)
+                .put("peerAgeMs", it.peerAgeMs).put("dataAgeMs", it.dataAgeMs)
+                .put("pings", it.pings).put("pongs", it.pongs)
+                .put("tcpAttempts", it.tcpAttempts).put("writeMs", it.writeMs)
+                .put("ackSavedBytes", it.ackSavedBytes)
+                .put("ackDelay", it.ackDelay?.json()))
+        }
+        dns?.let {
+            put("dns", JSONObject().put("pending", it.pending).put("slow", it.slow)
+                .put("errors", it.errors).put("lastMs", it.lastMs).put("lastError", it.lastError)
+                .put("p50Ms", it.p50Ms).put("p95Ms", it.p95Ms).put("maxMs", it.maxMs)
+                .put("queueMs", it.queueMs).put("replyMs", it.replyMs)
+                .put("tunDrops", it.tunDrops.takeIf { count -> count > 0 }))
+        }
+        if (replyTimeouts != 0) put("replyTimeouts", replyTimeouts)
+        put("error", error?.json())
+        put("probe", probe?.name)
+        put("probeMs", probeMs)
+        rate?.let { put("rate", JSONObject().put("sent", it.sent).put("received", it.received)) }
+    }
+
+    companion object {
+        // Absent readings must stay distinct from a measurement of zero.
+        private fun JSONObject.millis(key: String) = if (isNull(key)) null else getLong(key)
+        private fun method(name: String) = Transport.entries.firstOrNull { it.name == name }
+
+        fun read(json: JSONObject): Snapshot = with(json) {
+            Snapshot(
+                stage = Stage.valueOf(getString("stage")),
+                route = if (isNull("route")) null else Route.valueOf(getString("route")),
+                interactive = getBoolean("interactive"),
+                saving = getBoolean("saving"),
+                idle = getBoolean("idle"),
+                elapsedMs = millis("elapsedMs"),
+                channels = optJSONArray("channels")?.let { List(it.length(), it::getInt) }.orEmpty(),
+                traffic = optJSONObject("traffic")?.let {
+                    TrafficSample(
+                        sent = it.getLong("sent"), received = it.getLong("received"),
+                        filtered = it.getLong("filtered"), dropped = it.getLong("dropped"),
+                        peerAgeMs = it.millis("peerAgeMs"), dataAgeMs = it.millis("dataAgeMs"),
+                        pings = it.getInt("pings"), pongs = it.getInt("pongs"),
+                        tcpAttempts = it.getInt("tcpAttempts"), writeMs = it.getLong("writeMs"),
+                        ackSavedBytes = it.optLong("ackSavedBytes", -1L).takeIf { bytes -> bytes >= 0 },
+                        ackDelay = it.optJSONObject("ackDelay")?.let(::readAckDelay)
+                    )
+                },
+                dns = optJSONObject("dns")?.let {
+                    DnsSample(it.getInt("pending"), it.getInt("slow"), it.getInt("errors"),
+                        it.millis("lastMs"), if (it.isNull("lastError")) null else it.getInt("lastError"),
+                        p50Ms = it.measurement("p50Ms"), p95Ms = it.measurement("p95Ms"),
+                        maxMs = it.measurement("maxMs"), queueMs = it.measurement("queueMs"),
+                        replyMs = it.measurement("replyMs"), tunDrops = it.measurement("tunDrops") ?: 0L)
+                },
+                replyTimeouts = optInt("replyTimeouts"),
+                error = optJSONObject("error")?.let(ErrorInfo::read),
+                probe = if (isNull("probe")) null else ProbeResult.valueOf(getString("probe")),
+                probeMs = millis("probeMs"),
+                rate = optJSONObject("rate")?.let { TransferRate(it.getLong("sent"), it.getLong("received")) },
+                transport = Transport.valueOf(optString("transport", Transport.AWARE.name)),
+                standbyFast = if (isNull("standbyFast")) null else getBoolean("standbyFast"),
+                classic = optJSONObject("classic")?.let(ClassicStats::read),
+                classicVisible = if (isNull("classicVisible")) null else getBoolean("classicVisible"),
+                assisting = optJSONArray("assisting")?.let { methods ->
+                    (0 until methods.length()).mapNotNull { method(methods.optString(it)) }.toSet()
+                }.orEmpty(),
+                switchTarget = method(optString("switchTarget")),
+                coded = optJSONObject("coded")?.let(CodedStats::read),
+                apps = optJSONObject("apps")?.let(AppConnectivity::fromJson)
+            )
+        }
+    }
+}

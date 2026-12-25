@@ -1,0 +1,224 @@
+package io.github.carotinoid.wgni
+
+import android.os.Handler
+import android.os.SystemClock
+import java.net.InetAddress
+
+internal data class DnsSample(
+    val pending: Int = 0, val slow: Int = 0, val errors: Int = 0,
+    val lastMs: Long? = null, val lastError: Int? = null,
+    val p50Ms: Long? = null, val p95Ms: Long? = null, val maxMs: Long? = null,
+    val queueMs: Long? = null, val replyMs: Long? = null, val tunDrops: Long = 0
+) {
+    companion object {
+        const val WINDOW = 128
+    }
+}
+
+// Track plain UDP/53 on B. Only a resolver index, client port and transaction
+// ID are needed for matching. Never retain packets or inspect query names.
+internal class DnsMonitor(
+    servers: List<InetAddress>,
+    private val main: Handler,
+    private val coded: Boolean = false,
+    private val showDelay: (Boolean) -> Unit
+) {
+    constructor(
+        servers: List<InetAddress>,
+        main: Handler,
+        coded: Boolean = false,
+        slowMs: Long,
+        showDelay: (Boolean) -> Unit
+    ) : this(servers, main, coded, showDelay) {
+        slowThresholdMs = slowMs.coerceIn(2_000L, 30_000L)
+    }
+
+    private var slowThresholdMs = SLOW_MS
+    private companion object {
+        const val SLOW_MS = 8_000L
+        const val RECOVERY_MS = 5_000L
+        const val EXPIRE_MS = 30_000L
+        const val LIMIT = 128
+    }
+
+    private class Request(val start: Long, var warned: Boolean = false, var sentAt: Long? = null)
+    private val addresses = servers.map { it.address }
+    private val requests = mutableMapOf<Long, Request>()
+    private var slow = 0
+    private var errors = 0
+    private var lastMs: Long? = null
+    private var lastError: Int? = null
+    private val recent = if (coded) LongArray(DnsSample.WINDOW) else null
+    private var count = 0
+    private var cursor = 0
+    private var queueMs: Long? = null
+    private var replyMs: Long? = null
+    private var tunDrops = 0L
+    private var delayed = false
+    private var needsAnswer = false
+    private var recoverAt: Long? = null
+    private var closed = false
+    private var deadline = Long.MAX_VALUE
+    private val timeout = Runnable { refresh() }
+
+    // Nearest ranks over the last 128 matched, delivered network answers.
+    // Do not sort on the reader or writer threads.
+    @Synchronized fun sample(): DnsSample {
+        val sorted = recent?.takeIf { count > 0 }?.copyOf(count)?.apply { sort() }
+        fun percentile(p: Int) = sorted?.get((count * p - 1) / 100)
+        return DnsSample(requests.size, slow, errors, lastMs, lastError, percentile(50), percentile(95),
+            sorted?.last(), queueMs, replyMs, tunDrops)
+    }
+
+    private fun ByteArray.word(i: Int) = (this[i].toInt() and 255) * 256 + (this[i + 1].toInt() and 255)
+
+    // Both directions reuse their packet buffers. Filter before taking the lock.
+    private fun key(packet: ByteArray, size: Int, reply: Boolean): Long? {
+        if (size !in 40..packet.size || packet[0] != 0x45.toByte() || packet[9] != 17.toByte()) return null
+        if (packet.word(if (reply) 20 else 22) != 53 || (packet[30] < 0) != reply) return null
+        if (packet.word(24) != size - 20 || packet.word(6) and 0x3fff != 0) return null
+        val ip = if (reply) 12 else 16
+        val server = addresses.indexOfFirst { addr ->
+            addr.size == 4 && addr.indices.all { packet[ip + it] == addr[it] }
+        }
+        if (server < 0) return null
+        val client = packet.word(if (reply) 22 else 20)
+        return (server.toLong() shl 32) or (client.toLong() shl 16) or packet.word(28).toLong()
+    }
+
+    fun observe(packet: ByteArray, size: Int, reply: Boolean) {
+        val key = key(packet, size, reply) ?: return
+        track(key, if (reply) packet[31].toInt() and 15 else null)
+    }
+
+    // A reply may race the local write completion. Never re-create a request
+    // or shift its first send time when the same query is retransmitted.
+    fun sent(packet: ByteArray, size: Int) {
+        if (!coded) return
+        val key = key(packet, size, false) ?: return
+        synchronized(this) {
+            val request = requests[key] ?: return
+            if (request.sentAt == null) request.sentAt = SystemClock.elapsedRealtime()
+        }
+    }
+
+    // A synthesized answer can fulfill a forwarded retry, but its wait is
+    // not another network latency sample or evidence of link recovery.
+    fun satisfied(packet: ByteArray, size: Int) = retire(packet, size, dropped = false)
+
+    fun deliveryFailed(packet: ByteArray, size: Int) = retire(packet, size, dropped = true)
+
+    private fun retire(packet: ByteArray, size: Int, dropped: Boolean) {
+        if (!coded) return
+        val key = key(packet, size, true) ?: return
+        synchronized(this) {
+            if (closed) return
+            if (dropped) tunDrops++
+            val request = requests.remove(key) ?: return
+            val now = SystemClock.elapsedRealtime()
+            if (!request.warned && now - request.start >= slowThresholdMs) slow++
+            if (delayed && request.warned) {
+                if (dropped) needsAnswer = true
+                schedule(now, now)
+            }
+        }
+    }
+
+    @Synchronized private fun track(key: Long, rcode: Int?) {
+        if (closed) return
+        val now = SystemClock.elapsedRealtime()
+        if (rcode == null) {
+            // Retransmission of the same query keeps its initial deadline.
+            if (requests.size == LIMIT || key in requests) return
+            requests[key] = Request(now)
+            schedule(now + slowThresholdMs, now)
+            return
+        }
+
+        val request = requests.remove(key) ?: return
+        val elapsed = now - request.start
+        if (elapsed >= slowThresholdMs) {
+            if (!request.warned) slow++
+            // The main thread can be late running the next deadline.
+            recoverAt = null
+        }
+        if (elapsed >= EXPIRE_MS) return
+        lastMs = elapsed
+        if (recent != null) {
+            recent[cursor] = elapsed
+            cursor = (cursor + 1) % recent.size
+            count = minOf(count + 1, recent.size)
+            queueMs = request.sentAt?.let { it - request.start }
+            replyMs = request.sentAt?.let { now - it }
+        }
+        // NXDOMAIN is a valid negative answer. SERVFAIL, REFUSED and other
+        // resolver errors are evidence of a problem even if the reply was fast.
+        if (rcode != 0 && rcode != 3) {
+            errors++
+            lastError = rcode
+            if (request.warned) needsAnswer = true
+        } else if (delayed) {
+            needsAnswer = false
+            if (recoverAt == null) schedule(now, now)
+        }
+    }
+
+    // At most one main-thread task, regardless of DNS traffic volume.
+    private fun schedule(at: Long, now: Long) {
+        if (at >= deadline) return
+        if (deadline != Long.MAX_VALUE) main.removeCallbacks(timeout)
+        deadline = at
+        main.postDelayed(timeout, (at - now).coerceAtLeast(0))
+    }
+
+    private fun refresh() {
+        val warn = synchronized(this) {
+            if (closed) return
+            deadline = Long.MAX_VALUE
+            val now = SystemClock.elapsedRealtime()
+            var nextCheck = Long.MAX_VALUE
+            var overdue = false
+            val iterator = requests.values.iterator()
+            while (iterator.hasNext()) {
+                val request = iterator.next()
+                val age = now - request.start
+                if (!request.warned && age >= slowThresholdMs) {
+                    slow++
+                    request.warned = true
+                    needsAnswer = true
+                }
+                if (age >= EXPIRE_MS) {
+                    iterator.remove()
+                } else {
+                    if (request.warned) overdue = true
+                    val interval = if (request.warned) EXPIRE_MS else slowThresholdMs
+                    nextCheck = minOf(nextCheck, request.start + interval)
+                }
+            }
+            // Expiry alone never indicates recovery. Require a matched answer
+            // and wait for other overdue requests to finish or age out.
+            var next = overdue || needsAnswer
+            if (coded && delayed && !next) {
+                // A burst of replies crossing eight seconds in succession
+                // should yield one warning. Fast replies don't extend the wait.
+                val until = recoverAt ?: (now + RECOVERY_MS)
+                if (now < until) {
+                    recoverAt = until
+                    next = true
+                    nextCheck = minOf(nextCheck, until)
+                } else recoverAt = null
+            } else recoverAt = null
+            schedule(nextCheck, now)
+            if (next == delayed) return
+            delayed = next
+            next
+        }
+        showDelay(warn)
+    }
+
+    @Synchronized fun close() {
+        closed = true
+        requests.clear()
+        main.removeCallbacks(timeout)
+    }
+}

@@ -1,0 +1,179 @@
+<resources>
+    <string name="tune_locked_hint">End the current session to change these settings. You can still expand groups and view help (?) while connected.</string>
+    <string name="tune_scope_a">A only · Applies before B connects</string>
+    <string name="tune_scope_b">B only · Local to receiver</string>
+    <string name="tune_scope_sync">Auto-synced to A on connect</string>
+    <string name="tune_badge_a">A only</string>
+    <string name="tune_badge_b">B only</string>
+    <string name="tune_badge_sync">A auto-sync</string>
+    <string name="tune_help_cd">Help for %1$s</string>
+    <string name="tune_help_button">\?</string>
+    <string name="tune_group_toggle_cd">Toggle %1$s</string>
+    <string name="tune_group_modified">%1$d modified</string>
+    <string name="tune_default_value">Default · %1$s</string>
+    <string name="tune_range_hint">Range · %1$s</string>
+    <string name="tune_invalid_number">Enter a whole number between %1$d and %2$d.</string>
+    <string name="tune_invalid_decimal">Enter a number between %1$s and %2$s (one decimal place max).</string>
+    <string name="tune_reset_default">Use default</string>
+    <string name="tune_reset_a">Reset A settings to defaults</string>
+    <string name="tune_reset_b">Reset B settings to defaults</string>
+    <string name="tune_reset_a_confirm">Reset all A · Provider tuning settings to their defaults?</string>
+    <string name="tune_reset_b_confirm">Reset all B · Receiver and auto-synced settings to their defaults? DNS and Bluetooth control link choices are kept.</string>
+    <string name="tune_reset_done">Defaults restored.</string>
+    <string name="tune_on">On</string>
+    <string name="tune_off">Off</string>
+    <string name="tune_unit_sec">%1$d s</string>
+    <string name="tune_unit_ms">%1$d ms</string>
+    <string name="tune_unit_bytes">%1$d B</string>
+    <string name="tune_unit_kb">%1$d KiB</string>
+    <string name="tune_unit_count">%1$d</string>
+    <string name="tune_unit_tenths_ms">%1$s ms</string>
+    <string name="tune_immediate">0 ms (immediate)</string>
+    <string name="tune_split_off_bytes">Off</string>
+
+    <string name="tune_group_a_policy">Policy &amp; allowances</string>
+    <string name="tune_group_a_discovery">Initial discovery &amp; advertising</string>
+    <string name="tune_group_b_network">DNS &amp; app connectivity</string>
+    <string name="tune_group_b_mtu">VPN packet size (MTU)</string>
+    <string name="tune_group_b_link">Link &amp; heartbeat</string>
+    <string name="tune_group_b_coded">Bluetooth LE Long Range</string>
+    <string name="tune_group_b_classic">Bluetooth Classic</string>
+    <string name="tune_group_b_aware">Wi-Fi Aware &amp; non-Coded split</string>
+    <string name="tune_group_b_advanced">Receiver DNS, TUN &amp; switching</string>
+
+    <string name="tune_a_allow_peer_title">Allow B tuning auto-sync</string>
+    <string name="tune_a_allow_peer_help">Scope · A only\nDefault · On\n\nControls whether A accepts packet-size, batching, queue, coding, and heartbeat settings pushed by B during handshake.\n\nEffect · Turn Off to force A defaults even if B has custom settings. B will fall back safely (including VPN MTU 1500) without disconnecting.</string>
+
+    <string name="tune_a_adv_interval_title">LE Coded initial advertising interval</string>
+    <string name="tune_a_adv_interval_low">Low (~100 ms · faster discovery)</string>
+    <string name="tune_a_adv_interval_medium">Medium (~250 ms · balanced)</string>
+    <string name="tune_a_adv_interval_high">High (~1000 ms · lower power)</string>
+    <string name="tune_a_adv_interval_help">Scope · A only\nDefault · Low (~100 ms)\n\nSets how often A broadcasts extended LE Coded advertisements while waiting for B.\n\nEffect · Shorter intervals let B discover A faster, especially at range, at the cost of higher radio power while waiting. Longer intervals save battery while idle but can make discovery slower.</string>
+
+    <string name="tune_a_tx_power_title">LE Coded initial advertising TX power</string>
+    <string name="tune_a_tx_power_high">High (max range)</string>
+    <string name="tune_a_tx_power_medium">Medium (balanced)</string>
+    <string name="tune_a_tx_power_low">Low (shorter range)</string>
+    <string name="tune_a_tx_power_help">Scope · A only\nDefault · High\n\nRequests the transmit power level for A’s initial LE Coded advertisements. Android and the radio controller choose the actual dBm.\n\nEffect · Higher power improves discovery range through obstacles. Lower power reduces standby radio power and reach.</string>
+
+    <string name="tune_a_classic_delay_title">Auto mode Classic beacon delay</string>
+    <string name="tune_a_classic_delay_help">Scope · A only\nDefault · 8 s (Range · 0–30 s)\n\nWhen A offers both Bluetooth Classic and LE Coded in Auto mode, keeps Classic’s 1M BLE beacon at low power for this duration so LE Coded gets clean initial airtime.\n\nEffect · 0 s starts Classic BLE assistance immediately. Higher values favor faster initial LE Coded discovery at the cost of slightly slower Classic discovery.</string>
+
+    <string name="tune_a_setup_timeout_title">A peer setup timeout</string>
+    <string name="tune_a_setup_timeout_help">Scope · A only\nDefault · 120 s (Range · 30–300 s)\n\nLimits how long A waits for a selected peer to finish path negotiation before returning to standby.\n\nEffect · Shorter timeouts release stalled attempts sooner. Longer timeouts help on slow or distant links.</string>
+
+    <string name="tune_help_bt_app_a">Scope · A only\nDefault · Off\n\nAllows B to open an optional authenticated Wi-Fi Aware control link while internet packets stay on Bluetooth.\n\nEffect · Turning On lets B’s apps detect connectivity when B also enables the control link. Uses extra Wi-Fi power when active and requires Wi-Fi Aware permissions on both phones.</string>
+    <string name="tune_help_dns">Scope · B only\nDefault · 8.8.8.8\n\nSelects the IPv4 DNS resolvers registered on B’s local VPN. Queries still travel through the wireless link to A’s Termux relay.\n\nEffect · Switching resolvers can change latency, filtering, or access to private/internal domains reachable from A.</string>
+    <string name="tune_help_bt_app_b">Scope · B only (requires A allowance)\nDefault · Off\n\nRequests an optional Wi-Fi Aware control link so Android’s legacy connectivity check sees an active underlying network while traffic stays on Bluetooth.\n\nEffect · Helps apps that otherwise show offline over Bluetooth, at the cost of extra Wi-Fi power and shorter control-link range.</string>
+
+    <string name="tune_b_vpn_mtu_title">VPN TUN MTU</string>
+    <string name="tune_b_vpn_mtu_help">Scope · B local + auto-synced cap to A\nDefault · 1500 B (Range · 576–1500 B)\n\nSets the maximum IPv4 packet size for B’s local VPN interface. When synced, A also caps downstream TCP segments to this MTU.\n\nEffect · Smaller MTU reduces per-packet transmission time and may help responsiveness on very slow links, but adds IP/TCP header overhead and lowers peak throughput. If A does not support or rejects sync, B safely falls back to 1500 B for that session.</string>
+
+    <string name="tune_b_hb_idle_title">Heartbeat idle interval</string>
+    <string name="tune_b_hb_idle_help">Scope · Auto-synced to A\nDefault · 20 s (Range · 5–120 s)\n\nHow long a connection can receive nothing before sending a PING check.\n\nEffect · Shorter intervals detect silent drops faster but send more control traffic and risk false disconnects during brief congestion. Longer intervals reduce overhead and tolerate pauses.</string>
+
+    <string name="tune_b_hb_resp_title">Heartbeat wait (Aware / Classic)</string>
+    <string name="tune_b_hb_resp_help">Scope · Auto-synced to A\nDefault · 10 s (Range · 3–60 s)\n\nWait time per unanswered PING on Wi-Fi Aware and Bluetooth Classic before sending the next probe or timing out.\n\nEffect · Shorter values drop dead links faster; longer values survive temporary stalls better.</string>
+
+    <string name="tune_b_coded_hb_resp_title">Heartbeat wait (LE Coded)</string>
+    <string name="tune_b_coded_hb_resp_help">Scope · Auto-synced to A\nDefault · 15 s (Range · 5–60 s)\n\nWait time per unanswered PING on LE Long Range.\n\nEffect · Longer waits avoid false HEARTBEAT disconnects under heavy Long Range load or weak signal, but take longer to notice a lost link.</string>
+
+    <string name="tune_b_hb_misses_title">Heartbeat retries (Aware / Classic)</string>
+    <string name="tune_b_hb_misses_help">Scope · Auto-synced to A\nDefault · 3 (Range · 1–10)\n\nNumber of consecutive unanswered PING intervals before declaring HEARTBEAT timeout on Wi-Fi Aware and Classic.\n\nEffect · Total quiet timeout ≈ Idle + (Retries + 1) × Wait. Fewer retries fail fast; more retries tolerate longer outages.</string>
+
+    <string name="tune_b_coded_hb_misses_title">Heartbeat retries (LE Coded)</string>
+    <string name="tune_b_coded_hb_misses_help">Scope · Auto-synced to A\nDefault · 4 (Range · 1–10)\n\nNumber of consecutive unanswered PING intervals before declaring HEARTBEAT timeout on LE Long Range.\n\nEffect · Higher counts reduce false drops at long range, but delay automatic recovery when the link truly dies.</string>
+
+    <string name="tune_b_recovery_window_title">WG03 recovery window</string>
+    <string name="tune_b_recovery_window_help">Scope · Auto-synced to A\nDefault · 90 s (Range · 30–300 s)\n\nDuration after an unexpected drop during which A keeps standby credentials active and B can switch methods automatically or manually.\n\nEffect · Longer windows give more time to recover or switch radios; shorter windows return to normal retries sooner.</string>
+
+    <string name="tune_b_write_stall_title">Write stall warning (Aware / Classic)</string>
+    <string name="tune_b_write_stall_help">Scope · Auto-synced to A\nDefault · 5 s (Range · 2–30 s)\n\nTime a socket write must stay blocked before logging WRITE_STALL and accelerating standby listeners on Wi-Fi Aware or Classic.\n\nEffect · Lower values warn and boost standby earlier; higher values avoid noise from short bursts.</string>
+
+    <string name="tune_b_coded_write_stall_title">Write stall warning (LE Coded)</string>
+    <string name="tune_b_coded_write_stall_help">Scope · Auto-synced to A\nDefault · 10 s (Range · 3–60 s)\n\nTime a socket write must stay blocked before logging WRITE_STALL on LE Long Range.\n\nEffect · Lower values surface stalls sooner; higher values prevent false warnings when a large packet occupies the slow radio.</string>
+
+    <string name="tune_b_coded_phy_title">LE Coded transmit coding</string>
+    <string name="tune_b_coded_phy_s8">S=8 (range first · default)</string>
+    <string name="tune_b_coded_phy_s2">S=2 (speed first)</string>
+    <string name="tune_b_coded_phy_help">Scope · Auto-synced to A\nDefault · S=8\n\nRequests S=8 (stronger error correction) or S=2 (higher symbol rate) on both B and A. Android does not report which coding the controller actually applies.\n\nEffect · S=8 favors stability at long range. S=2 can increase throughput when signal is strong, but may drop sooner at distance.</string>
+
+    <string name="tune_b_coded_split_mode_title">Download TCP split mode</string>
+    <string name="tune_b_coded_split_adaptive">Adaptive (default)</string>
+    <string name="tune_b_coded_split_fixed">Fixed max size</string>
+    <string name="tune_b_coded_split_off">Off (raw relay packets)</string>
+    <string name="tune_b_coded_split_mode_help">Scope · Auto-synced to A\nDefault · Adaptive\n\nControls how A splits large TCP packets (up to 16 KiB) from Termux before encrypting and sending over LE Long Range.\n\nEffect · Adaptive lowers the limit under slow writes for faster ACK/control interleaving. Fixed keeps the configured max size. Off minimizes header overhead but can block controls and ACKs for seconds during downloads.</string>
+
+    <string name="tune_b_coded_tcp_max_title">Download TCP split max size</string>
+    <string name="tune_b_coded_tcp_max_help">Scope · Auto-synced to A\nDefault · 1500 B (Range · 512–1500 B)\n\nUpper bound (including IP/TCP headers) for downstream TCP segments on LE Long Range. Also capped by B’s VPN MTU when synced.\n\nEffect · Smaller sizes let ACKs and DNS slip between segments sooner and shorten each CoC write, but add header and encryption tag overhead.</string>
+
+    <string name="tune_b_coded_tcp_min_title">Download TCP split min size</string>
+    <string name="tune_b_coded_tcp_min_help">Scope · Auto-synced to A\nDefault · 768 B (Range · 512–1500 B, ≤ max)\n\nLower bound when adaptive TCP splitting shrinks segment sizes during congestion.\n\nEffect · Lower minimums keep controls responsive on very slow links at the cost of extra overhead. Raising it toward max prevents heavy shrinking.</string>
+
+    <string name="tune_b_coded_tcp_trim_title">CoC transmit alignment trim</string>
+    <string name="tune_b_coded_tcp_trim_help">Scope · Auto-synced to A\nDefault · 32 B (Range · 0–64 B)\n\nMaximum bytes A may trim from a segment to align the encrypted record to a multiple of the L2CAP CoC transmit SDU size.\n\nEffect · Reduces wasted tail writes when beneficial. Set to 0 to disable trimming and always use the full segment limit.</string>
+
+    <string name="tune_b_coded_q_packets_title">Queue max pending packets</string>
+    <string name="tune_b_coded_q_packets_help">Scope · Auto-synced to A\nDefault · 32 (Range · 4–128)\n\nMaximum ordinary packets queued before applying backpressure on LE Long Range (one extra slot each remains reserved for ACK and DNS).\n\nEffect · Smaller queues cut latency/bufferbloat and improve responsiveness. Larger queues can smooth bursty traffic.</string>
+
+    <string name="tune_b_coded_q_adaptive_title">Adaptive queue byte budget</string>
+    <string name="tune_b_coded_q_adaptive_help">Scope · Auto-synced to A\nDefault · On\n\nWhen On, shrinks and grows the queue byte limit between min and max based on measured bulk write times (~2 seconds of buffer).\n\nEffect · Turn Off to keep the queue fixed at the max KiB limit.</string>
+
+    <string name="tune_b_coded_q_max_kb_title">Queue max byte budget</string>
+    <string name="tune_b_coded_q_max_kb_help">Scope · Auto-synced to A\nDefault · 32 KiB (Range · 4–128 KiB)\n\nUpper bound of queued plaintext bytes in the LE Long Range sender.\n\nEffect · Larger budgets absorb bursts and can raise throughput on good links, while smaller budgets lower queuing delay.</string>
+
+    <string name="tune_b_coded_q_min_kb_title">Queue min byte budget</string>
+    <string name="tune_b_coded_q_min_kb_help">Scope · Auto-synced to A\nDefault · 4 KiB (Range · 2–64 KiB, ≤ max)\n\nLower bound when the adaptive queue budget shrinks during slow writes.\n\nEffect · Lower values reduce bufferbloat when radio throughput drops; higher values avoid stalling producers early.</string>
+
+    <string name="tune_b_coded_ack_priority_title">ACK / DNS / SYN-ACK priority</string>
+    <string name="tune_b_coded_ack_priority_help">Scope · Auto-synced to A\nDefault · On\n\nLets pure TCP ACKs, eligible UDP/53 DNS packets, and SYN-ACKs overtake queued data from other flows at packet/segment boundaries while preserving order inside each flow.\n\nEffect · Turning On improves page-load responsiveness and upload speed during downloads. Turning Off sends strictly FIFO.</string>
+
+    <string name="tune_b_coded_ack_group_title">LE Coded ACK group max</string>
+    <string name="tune_b_coded_ack_group_help">Scope · Auto-synced to A\nDefault · 4 (Range · 1–16)\n\nMaximum consecutive 40-byte pure TCP ACKs from the same flow that A packs into one encrypted record when already buffered.\n\nEffect · Larger groups save 18 bytes per extra ACK in encryption overhead. Value 1 disables ACK packing.</string>
+
+    <string name="tune_b_classic_batch_title">Classic batch max size</string>
+    <string name="tune_b_classic_batch_help">Scope · Auto-synced to A\nDefault · 3942 B (Range · 512–16384 B)\n\nMaximum plaintext bytes grouped into one encrypted RFCOMM record on Bluetooth Classic. Single larger packets travel alone.\n\nEffect · Larger batches reduce per-record overhead and can raise bulk throughput. Smaller batches lower head-of-line delay for interactive traffic.</string>
+
+    <string name="tune_b_classic_coalesce_title">Classic burst coalesce wait</string>
+    <string name="tune_b_classic_coalesce_help">Scope · Auto-synced to A\nDefault · 1.5 ms (Range · 0–20 ms)\n\nBrief wait at the start of an idle burst to combine complete IPv4 packets into one RFCOMM record.\n\nEffect · 0 ms sends immediately for lowest latency. Slightly longer waits increase batching efficiency for small packet bursts.</string>
+
+    <string name="tune_b_classic_ack_group_title">Classic ACK group max</string>
+    <string name="tune_b_classic_ack_group_help">Scope · Auto-synced to A\nDefault · 8 (Range · 1–16)\n\nMaximum consecutive pure TCP ACKs packed into one RFCOMM record on A.\n\nEffect · Larger groups save 18 bytes per extra ACK. Value 1 sends each ACK separately.</string>
+
+    <string name="tune_b_bt_max_record_title">Bluetooth max encrypted record</string>
+    <string name="tune_b_bt_max_record_help">Scope · Auto-synced to A (Classic &amp; LE Coded)\nDefault · 16384 B (Range · 512–16384 B)\n\nCaps the plaintext size of each WGB2 AES-256-GCM record sent by both A and B. Cannot exceed 16384 B without breaking compatibility.\n\nEffect · Smaller records let control frames interleave sooner and bound decryption units, at the cost of 18 bytes of overhead per extra record.</string>
+
+    <string name="tune_b_aware_nodelay_title">Wi-Fi Aware TCP_NODELAY</string>
+    <string name="tune_b_aware_nodelay_help">Scope · Auto-synced to A\nDefault · On\n\nDisables Nagle’s algorithm on the Wi-Fi Aware link-local TCP socket.\n\nEffect · Turning On sends small packets (ACKs, DNS, controls) immediately for lower latency. Turning Off may slightly coalesce tiny writes at the cost of added delay.</string>
+
+    <string name="tune_b_non_coded_split_title">Download TCP split (Aware / Classic)</string>
+    <string name="tune_b_non_coded_split_help">Scope · Auto-synced to A\nDefault · Off (0 B; Range · 0 or 512–1500 B)\n\nOptionally splits downstream TCP packets on Wi-Fi Aware and Bluetooth Classic to a fixed max IP size. When VPN MTU &lt; 1500, A also respects that MTU automatically.\n\nEffect · Useful for testing smaller segment sizes on Classic/Aware. Off leaves relay packets untouched for maximum throughput.</string>
+
+    <string name="tune_b_dns_cache_title">LE Coded DNS cache &amp; coalescing</string>
+    <string name="tune_b_dns_cache_help">Scope · B only\nDefault · On\n\nCaches positive UDP/53 replies in memory on B during an LE Long Range connection and merges identical in-flight queries.\n\nEffect · Greatly cuts repeated DNS lookups over slow links. Turn Off to forward every query directly to A.</string>
+
+    <string name="tune_b_dns_cache_entries_title">DNS cache max entries</string>
+    <string name="tune_b_dns_cache_entries_help">Scope · B only\nDefault · 512 (Range · 32–2048)\n\nMaximum number of cached DNS answers held in memory while connected over LE Long Range.\n\nEffect · Larger caches reduce misses across many domains; smaller caches use slightly less memory.</string>
+
+    <string name="tune_b_dns_cache_ttl_title">DNS cache max TTL</string>
+    <string name="tune_b_dns_cache_ttl_help">Scope · B only\nDefault · 300 s (Range · 30–1800 s)\n\nUpper cap on how long positive DNS answers stay cached on B (still bounded by the record’s own TTL).\n\nEffect · Higher TTLs avoid re-querying unchanged records; lower TTLs pick up IP changes faster.</string>
+
+    <string name="tune_b_dns_slow_sec_title">DNS delay warning threshold</string>
+    <string name="tune_b_dns_slow_sec_help">Scope · B only\nDefault · 8 s (Range · 2–30 s)\n\nWait time before a pending UDP/53 query triggers the “DNS response delayed” banner on B.\n\nEffect · Lower thresholds warn earlier; higher thresholds reduce false warnings on high-latency links.</string>
+
+    <string name="tune_b_tun_retry_title">LE Coded TUN write retry</string>
+    <string name="tune_b_tun_retry_help">Scope · B only\nDefault · On\n\nRetries TCP packets and configured DNS replies briefly (1, 4, 12 ms) when B’s nonblocking VPN TUN queue is full on LE Long Range.\n\nEffect · Reduces avoidable packet drops during bursts. Turn Off to drop immediately on EAGAIN.</string>
+
+    <string name="tune_b_tun_retry_budget_title">TUN retry wait budget per second</string>
+    <string name="tune_b_tun_retry_budget_help">Scope · B only\nDefault · 24 ms (Range · 5–100 ms)\n\nMaximum cumulative sleep time per second shared across TUN retries on B.\n\nEffect · Higher budgets recover more packets under brief pressure; lower budgets cap reader stall time.</string>
+
+    <string name="tune_b_setup_timeout_title">B initial setup timeout</string>
+    <string name="tune_b_setup_timeout_help">Scope · B only\nDefault · 120 s (Range · 30–300 s)\n\nMaximum time B spends on initial discovery and setup before giving up.\n\nEffect · Shorter values fail fast if A is unreachable. Longer values allow more retries on distant Bluetooth links.</string>
+
+    <string name="tune_b_auto_switch_delay_title">Auto-switch retry head start</string>
+    <string name="tune_b_auto_switch_delay_help">Scope · B only\nDefault · 8 s (Range · 0–30 s)\n\nWhen automatic switching on disconnect is enabled, gives the previous method this head start before trying alternatives.\n\nEffect · 0 s switches to another radio right away on drop. Higher values give temporary interference more time to clear.</string>
+
+    <string name="diag_tuning_synced">Synced from B</string>
+    <string name="diag_tuning_default">Defaults</string>
+    <string name="diag_tuning_summary">Tuning · %1$s · MTU %2$d · Coded TCP %3$d · Classic batch %4$d · PHY S=%5$d · HB %6$ds</string>
+</resources>

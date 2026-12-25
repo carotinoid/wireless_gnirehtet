@@ -10,6 +10,7 @@
                 android:layout_width="48dp" android:layout_height="48dp"/>
             <TextView style="@style/Heading" android:text="@string/settings" android:layout_marginStart="14dp"/>
         </LinearLayout>
+
         <TextView style="@style/Section" android:text="@string/language"
             android:drawableStart="@drawable/ic_globe" android:drawablePadding="9dp" android:gravity="center_vertical"/>
         <RadioGroup android:id="@+id/languages" android:orientation="vertical" android:saveEnabled="false"
@@ -19,35 +20,212 @@
             <RadioButton android:id="@+id/language_chinese" style="@style/Option" android:text="@string/language_chinese" android:saveEnabled="false" android:layout_marginTop="8dp"/>
             <RadioButton android:id="@+id/language_korean" style="@style/Option" android:text="@string/language_korean" android:saveEnabled="false" android:layout_marginTop="8dp"/>
         </RadioGroup>
-        <TextView style="@style/Section" android:text="@string/receiver_dns"
-            android:drawableStart="@drawable/ic_dns" android:drawablePadding="9dp" android:gravity="center_vertical"/>
-        <LinearLayout style="@style/Panel" android:layout_marginTop="0dp">
-            <TextView android:id="@+id/dns_summary" style="@style/Label" android:textSize="16sp"/>
-            <TextView android:id="@+id/dns_note" style="@style/Body" android:layout_marginTop="6dp"/>
-            <Button android:id="@+id/dns_edit" style="@style/Control" android:text="@string/dns_settings"
-                android:drawableEnd="@drawable/ic_next" android:gravity="start|center_vertical"
-                android:textColor="@color/button_text" android:layout_marginTop="12dp"/>
+
+        <TextView android:id="@+id/bt_app_locked" style="@style/Body" android:text="@string/tune_locked_hint"
+            android:background="@drawable/panel" android:padding="12dp"
+            android:layout_marginTop="16dp" android:visibility="gone"/>
+
+        <!-- A · Provider -->
+        <TextView style="@style/Section" android:text="@string/provider"/>
+        <TextView style="@style/Body" android:text="@string/tune_scope_a"/>
+
+        <LinearLayout android:id="@+id/group_a_policy" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_a_policy_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_a_policy_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_a_policy_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_a_policy_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp">
+                <LinearLayout android:id="@+id/bt_app_settings" android:orientation="vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+                    <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+                        android:layout_width="match_parent" android:layout_height="wrap_content">
+                        <CheckBox android:id="@+id/bt_app_network" style="@style/Option"
+                            android:layout_width="0dp" android:layout_weight="1"
+                            android:text="@string/bt_app_network" android:saveEnabled="false"/>
+                        <Button android:id="@+id/help_bt_app_a" style="@style/Control"
+                            android:layout_width="40dp" android:layout_height="40dp" android:minHeight="40dp"
+                            android:layout_marginStart="8dp" android:paddingHorizontal="0dp" android:paddingVertical="0dp"
+                            android:text="@string/tune_help_button" android:contentDescription="@string/bt_app_network"/>
+                    </LinearLayout>
+                    <TextView style="@style/Body" android:text="@string/bt_aware_help" android:layout_marginTop="6dp"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/rows_a_policy" android:orientation="vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"/>
+            </LinearLayout>
         </LinearLayout>
-        <TextView style="@style/Section" android:text="@string/bt_app_section"/>
-        <TextView style="@style/Body" android:text="@string/bt_app_help"/>
-        <TextView android:id="@+id/bt_app_locked" style="@style/Body" android:text="@string/bt_app_locked"
-            android:layout_marginTop="6dp" android:visibility="gone"/>
-        <LinearLayout android:id="@+id/bt_app_settings" style="@style/Panel" android:visibility="gone">
-            <TextView style="@style/Label" android:text="@string/provider" android:accessibilityHeading="true"/>
-            <CheckBox android:id="@+id/bt_app_network" style="@style/Option" android:layout_marginTop="8dp"
-                android:text="@string/bt_app_network" android:saveEnabled="false"/>
-            <TextView style="@style/Body" android:text="@string/bt_aware_help" android:layout_marginTop="8dp"/>
+
+        <LinearLayout android:id="@+id/group_a_discovery" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_a_discovery_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_a_discovery_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_a_discovery_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_a_discovery_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
         </LinearLayout>
-        <LinearLayout style="@style/Panel">
-            <TextView style="@style/Label" android:text="@string/receiver" android:accessibilityHeading="true"/>
-            <RadioGroup android:id="@+id/bt_receiver_network" android:orientation="vertical" android:saveEnabled="false"
-                android:layout_width="match_parent" android:layout_height="wrap_content">
-                <RadioButton android:id="@+id/bt_receiver_off" style="@style/Option" android:saveEnabled="false"
-                    android:text="@string/bt_receiver_off" android:layout_marginTop="8dp"/>
-                <RadioButton android:id="@+id/bt_receiver_aware" style="@style/Option" android:saveEnabled="false"
-                    android:text="@string/bt_receiver_aware" android:layout_marginTop="8dp"/>
-            </RadioGroup>
+
+        <Button android:id="@+id/a_reset_defaults" style="@style/Control"
+            android:text="@string/tune_reset_a" android:layout_marginTop="10dp"/>
+
+        <!-- B · Receiver -->
+        <TextView style="@style/Section" android:text="@string/receiver"/>
+        <TextView style="@style/Body" android:text="@string/tune_scope_sync"/>
+
+        <LinearLayout android:id="@+id/group_b_network" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_network_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_network_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_network_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_network_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp">
+                <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
+                        android:text="@string/receiver_dns"
+                        android:drawableStart="@drawable/ic_dns" android:drawablePadding="9dp" android:gravity="center_vertical"/>
+                    <Button android:id="@+id/help_dns" style="@style/Control"
+                        android:layout_width="40dp" android:layout_height="40dp" android:minHeight="40dp"
+                        android:layout_marginStart="8dp" android:paddingHorizontal="0dp" android:paddingVertical="0dp"
+                        android:text="@string/tune_help_button" android:contentDescription="@string/receiver_dns"/>
+                </LinearLayout>
+                <TextView android:id="@+id/dns_summary" style="@style/Label" android:textSize="16sp" android:layout_marginTop="6dp"/>
+                <TextView android:id="@+id/dns_note" style="@style/Body" android:layout_marginTop="6dp"/>
+                <Button android:id="@+id/dns_edit" style="@style/Control" android:text="@string/dns_settings"
+                    android:drawableEnd="@drawable/ic_next" android:gravity="start|center_vertical"
+                    android:textColor="@color/button_text" android:layout_marginTop="12dp"/>
+
+                <View android:layout_width="match_parent" android:layout_height="1dp"
+                    android:background="@color/line" android:layout_marginVertical="14dp"/>
+
+                <LinearLayout android:orientation="horizontal" android:gravity="center_vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <TextView style="@style/Label" android:layout_width="0dp" android:layout_weight="1"
+                        android:text="@string/bt_app_section"/>
+                    <Button android:id="@+id/help_bt_app_b" style="@style/Control"
+                        android:layout_width="40dp" android:layout_height="40dp" android:minHeight="40dp"
+                        android:layout_marginStart="8dp" android:paddingHorizontal="0dp" android:paddingVertical="0dp"
+                        android:text="@string/tune_help_button" android:contentDescription="@string/bt_app_section"/>
+                </LinearLayout>
+                <TextView style="@style/Body" android:text="@string/bt_app_help" android:layout_marginTop="4dp"/>
+                <RadioGroup android:id="@+id/bt_receiver_network" android:orientation="vertical" android:saveEnabled="false"
+                    android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <RadioButton android:id="@+id/bt_receiver_off" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/bt_receiver_off" android:layout_marginTop="8dp"/>
+                    <RadioButton android:id="@+id/bt_receiver_aware" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/bt_receiver_aware" android:layout_marginTop="8dp"/>
+                </RadioGroup>
+            </LinearLayout>
         </LinearLayout>
+
+        <LinearLayout android:id="@+id/group_b_mtu" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_mtu_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_mtu_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_mtu_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_mtu_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/group_b_link" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_link_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_link_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_link_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_link_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/group_b_coded" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_coded_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_coded_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_coded_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_coded_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/group_b_classic" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_classic_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_classic_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_classic_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_classic_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/group_b_aware" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_aware_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_aware_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_aware_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_aware_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
+        </LinearLayout>
+
+        <LinearLayout android:id="@+id/group_b_advanced" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_advanced_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_advanced_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_advanced_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_advanced_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp" android:visibility="gone"/>
+        </LinearLayout>
+
+        <Button android:id="@+id/b_reset_defaults" style="@style/Control"
+            android:text="@string/tune_reset_b" android:layout_marginTop="10dp"/>
+
         <TextView style="@style/Section" android:text="@string/title"/>
         <TextView style="@style/Body" android:text="@string/intro"/>
         <TextView android:id="@+id/version" style="@style/Body" android:layout_marginTop="20dp" android:gravity="center"/>

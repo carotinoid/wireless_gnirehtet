@@ -1,0 +1,185 @@
+package io.github.carotinoid.wgni
+
+// gnirehtet can return 16 KiB TCP packets. On LE Coded that can hold up
+// IPv4 delivery and peer controls for seconds. Split only the relay's plain
+// data packets, before framing and encryption on the A-to-B path.
+internal class CodedTcp(
+    maxTx: Int? = null,
+    maxLimit: Int = MTU,
+    minLimit: Int = MIN_SEGMENT,
+    private val splitMode: TcpSplitMode = TcpSplitMode.ADAPTIVE,
+    maxTrim: Int = MAX_TRIM,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L }
+) {
+    constructor(maxTx: Int?, clock: () -> Long) :
+        this(maxTx, MTU, MIN_SEGMENT, TcpSplitMode.ADAPTIVE, MAX_TRIM, clock)
+
+    companion object {
+        const val MTU = 1500
+        private const val MEDIUM = 1024
+        const val MIN_SEGMENT = 768
+        private const val IP = 20
+        private const val HEADERS = IP + 20
+        private const val TCP = 6
+        private const val ACK = 0x10
+        private const val PUSH_ACK = 0x18
+        private const val MAX_TRIM = 32
+    }
+
+    private val maxCap = maxLimit.coerceIn(512, MTU)
+    private val minCap = minLimit.coerceIn(512, maxCap)
+    private val midCap = if (maxCap == MTU && minCap == MIN_SEGMENT) MEDIUM else (maxCap + minCap) / 2
+    private val trimLimit = maxTrim.coerceIn(0, 64)
+    val minSegment: Int = minCap
+
+    // The LE CoC peer's maximum SDU size, independent of ATT and the link-layer PDU.
+    private val transmitSize = maxTx?.takeIf { it in 23..0xffff }
+
+    // One instance per provider sender. This limit includes the IP and TCP headers
+    // and has no effect on the VPN MTU, the CoC or other connections.
+    private val segment = ByteArray(MTU)
+    @Volatile var limit = maxCap
+        private set
+    private var lastWrite = Long.MIN_VALUE
+    private var slowWrites = 0
+    private var quickWrites = 0
+    private var quickSince = 0L
+
+    // Measure completed writes, including the wait for the shared writer. A
+    // tiny final segment is not evidence of recovery. Ignore gaps between bursts.
+    private fun write(packet: ByteArray, size: Int, send: (ByteArray, Int) -> Unit) {
+        if (splitMode != TcpSplitMode.ADAPTIVE || size < minCap || minCap == maxCap) {
+            return send(packet, size)
+        }
+        val start = clock()
+        send(packet, size)
+        val end = clock()
+        if (lastWrite != Long.MIN_VALUE && start - lastWrite >= 5_000) {
+            slowWrites = 0
+            quickWrites = 0
+        }
+        lastWrite = end
+        val elapsed = end - start
+        // Two long waits in four writes allow for short bursts of socket
+        // buffering. Require sustained recovery before trying a larger size.
+        slowWrites = ((slowWrites shl 1) and 0xf) or (if (elapsed >= 1_000) 1 else 0)
+        if (elapsed > 400 || limit == maxCap) quickWrites = 0
+        else if (quickWrites++ == 0) quickSince = start
+        limit = when {
+            slowWrites.countOneBits() >= 2 -> if (limit == maxCap) midCap else minCap
+            quickWrites >= 8 && end - quickSince >= 2_000 -> if (limit == minCap) midCap else maxCap
+            else -> return
+        }
+        slowWrites = 0
+        quickWrites = 0
+    }
+
+    // Android can divide a single encrypted write into multiple CoC SDUs.
+    // Trim a small overflow only when the tail still fits in the same number
+    // of TCP packets and the whole remaining packet needs fewer socket writes.
+    private fun payloadLimit(remaining: Int, cap: Int): Int {
+        val normal = cap - HEADERS
+        val tx = transmitSize ?: return normal
+        if (trimLimit <= 0) return normal
+        val trim = (cap + BluetoothProtocol.RECORD_OVERHEAD) % tx
+        if (remaining <= normal || trim !in 1..trimLimit || cap - trim < minCap) return normal
+        val aligned = normal - trim
+        val full = (remaining - 1) / normal // All records except the last.
+        if (remaining > (full + 1) * aligned) return normal
+
+        fun writes(payload: Int) = (payload + HEADERS + BluetoothProtocol.RECORD_OVERHEAD + tx - 1) / tx
+        fun total(payload: Int) = full * writes(payload) + writes(remaining - full * payload)
+        return if (total(aligned) < total(normal)) aligned else normal
+    }
+
+    /**
+     * Returns the number of packets sent. [send] consumes the first n bytes
+     * synchronously and must not modify or retain the buffer. One scratch
+     * buffer is reused across segments. Any send failure aborts the transfer.
+     */
+    fun forward(
+        packet: ByteArray, size: Int, betweenSegments: () -> Unit = {}, send: (ByteArray, Int) -> Unit
+    ): Int {
+        require(size in 0..packet.size)
+        if (splitMode == TcpSplitMode.OFF || size < minCap || !eligible(packet, size)) {
+            send(packet, size)
+            return 1
+        }
+        if (size <= limit) {
+            write(packet, size, send)
+            return 1
+        }
+
+        packet.copyInto(segment, endIndex = HEADERS)
+        val id = packet.word(4)
+        val sequence = (packet.word(24) shl 16) or packet.word(26)
+        var count = 0
+        var start = HEADERS
+        var cap = limit
+        var payload = payloadLimit(size - start, cap)
+        while (start < size) {
+            // Exclude intervening ACK writes from the segment's adaptive timing.
+            if (count > 0) betweenSegments()
+            if (cap != limit) {
+                cap = limit
+                payload = payloadLimit(size - start, cap)
+            }
+            val end = minOf(size, start + payload)
+            val length = HEADERS + (end - start)
+            packet.copyInto(segment, HEADERS, start, end)
+
+            // IP IDs wrap at 16 bits. Only payload advances the 32-bit
+            // sequence number. Preserve ACK, window and the final PSH.
+            segment.putWord(2, length)
+            segment.putWord(4, id + count)
+            val seq = sequence + (start - HEADERS)
+            segment.putWord(24, seq ushr 16)
+            segment.putWord(26, seq)
+            segment[33] = if (end == size) packet[33] else ACK.toByte()
+
+            segment.putWord(10, 0)
+            segment.putWord(36, 0)
+            segment.putWord(10, checksum(segment, 0, IP))
+            segment.putWord(36, tcpChecksum(segment, length))
+            write(segment, length, send)
+            count++
+            start = end
+        }
+        return count
+    }
+
+    private fun eligible(packet: ByteArray, size: Int): Boolean {
+        if (packet[0].toInt() != 0x45 || packet.word(2) != size || packet[9].toInt() != TCP) return false
+        val fragment = packet.word(6)
+        if (fragment != 0 && fragment != 0x4000) return false // Only DF may be set.
+        if (packet[32].toInt() != 0x50 || packet.word(38) != 0) return false
+        val flags = packet[33].toInt()
+        if (flags != ACK && flags != PUSH_ACK) return false
+        // Never turn a corrupt packet into valid segments by recomputing its checksums.
+        return checksum(packet, 0, IP) == 0 && tcpChecksum(packet, size) == 0
+    }
+
+    // The last eight IPv4 header bytes are the pseudo-header addresses.
+    // Add the protocol and TCP length to complete the pseudo-header sum.
+    private fun tcpChecksum(packet: ByteArray, size: Int) = checksum(packet, 12, size, TCP + size - IP)
+
+    private fun checksum(packet: ByteArray, start: Int, end: Int, seed: Int = 0): Int {
+        var sum = seed.toLong()
+        var i = start
+        while (i + 1 < end) {
+            sum += packet.word(i)
+            i += 2
+        }
+        if (i < end) sum += (packet[i].toInt() and 255) shl 8
+        while (sum > 0xffff) sum = (sum and 0xffffL) + (sum ushr 16)
+        return sum.toInt() xor 0xffff
+    }
+
+    private fun ByteArray.word(at: Int) =
+        ((this[at].toInt() and 255) shl 8) or (this[at + 1].toInt() and 255)
+
+    private fun ByteArray.putWord(at: Int, value: Int) {
+        this[at] = (value ushr 8).toByte()
+        this[at + 1] = value.toByte()
+    }
+}

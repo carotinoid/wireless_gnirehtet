@@ -1,0 +1,105 @@
+package io.github.carotinoid.wgni
+
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.io.DataInputStream
+import java.io.IOException
+import java.io.InputStream
+import org.junit.Assert.*
+import org.junit.Test
+
+class BluetoothRelayTest {
+    private val ack = relayTcpPacket(40, flags = 0x10)
+    private val buf = ByteArray(65535)
+
+    @Test fun boundedBurstsRetainEveryAckAndLeaveLargeFramesForNormalHandling() {
+        val acks = List(9) { i -> ack.clone().apply { this[31] = (i / 2).toByte() } }
+        val large = relayTcpPacket(16_384)
+        val bytes = acks.reduce(ByteArray::plus) + large + ack
+        for ((method, limit) in listOf(Transport.CLASSIC to 8, Transport.CODED to 4)) {
+            val relay = BluetoothRelay(bytes.inputStream(), method)
+            val incoming = DataInputStream(relay)
+            val out = ByteArrayOutputStream()
+            val stream = PeerStream(Closeable {}, byteArrayOf().inputStream(), out)
+            PeerWire(stream, {}, { fail() }, host = true).use { wire ->
+                var left = acks.size
+                while (left > 0) {
+                    val n = Frames.read(incoming, buf)
+                    assertEquals(40, n)
+                    val leading = method == Transport.CODED && left == acks.size
+                    val count = if (leading) 1 else minOf(left, limit)
+                    assertEquals(40 * count, wire.write(buf, n, relay))
+                    left -= count
+                }
+                assertArrayEquals(acks.reduce(ByteArray::plus), out.toByteArray())
+                assertEquals(large.size, Frames.read(incoming, buf))
+                assertArrayEquals(large, buf.copyOf(large.size))
+                val last = Frames.read(incoming, buf)
+                assertEquals(40, wire.write(buf, last, relay))
+                assertEquals(-1, incoming.read())
+            }
+        }
+    }
+
+    @Test fun codedDeliversTheFirstAckOfEachFreshReadBeforeTheGroup() {
+        val chunk = ack + ack + ack
+        val source = object : InputStream() {
+            override fun read() = error("Unexpected single byte read")
+            override fun read(b: ByteArray, off: Int, len: Int): Int {
+                chunk.copyInto(b, off)
+                return chunk.size
+            }
+        }
+        val relay = BluetoothRelay(source, Transport.CODED)
+        val incoming = DataInputStream(relay)
+        repeat(3) {
+            assertEquals(40, relay.appendAcks(buf, Frames.read(incoming, buf)))
+            assertEquals(80, relay.appendAcks(buf, Frames.read(incoming, buf)))
+        }
+    }
+
+    @Test fun singletonAndPartialNextFrameNeverTriggerAnExtraSocketRead() {
+        for (split in 0 until ack.size) {
+            var reads = 0
+            val source = object : InputStream() {
+                override fun available() = 65535 // Must not trust kernel estimates.
+                override fun read() = error("Unexpected single byte read")
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val bytes = when (++reads) {
+                        1 -> ack + ack.copyOf(split)
+                        2 -> ack.copyOfRange(split, ack.size)
+                        else -> error("Unexpected read")
+                    }
+                    bytes.copyInto(b, off)
+                    return bytes.size
+                }
+            }
+            val relay = BluetoothRelay(source, Transport.CLASSIC)
+            val incoming = DataInputStream(relay)
+            repeat(2) {
+                val size = Frames.read(incoming, buf)
+                assertEquals(40, relay.appendAcks(buf, size))
+                assertArrayEquals(ack, buf.copyOf(40))
+                assertEquals(it + 1, reads)
+            }
+        }
+    }
+
+    @Test fun neverCombinesControlFlagsDataFragmentsOrInvalidFrames() {
+        val invalid = ack.clone().apply { this[0] = 3 }
+        for (other in listOf(ack.clone().apply { this[9] = 17 }, relayTcpPacket(40, flags = 0x12),
+            relayTcpPacket(41, flags = 0x10), ack.clone().apply { this[7] = 1 },
+            ack.clone().apply { this[6] = 0x20 }, ack.clone().apply { this[32] = 0x60 }, invalid)) {
+            val relay = BluetoothRelay((ack + other + ack).inputStream(), Transport.CLASSIC)
+            val incoming = DataInputStream(relay)
+            fun next() = relay.appendAcks(buf, Frames.read(incoming, buf))
+            assertEquals(40, next())
+            if (other === invalid) assertThrows(IOException::class.java) { next() }
+            else {
+                assertEquals(other.size, next())
+                assertArrayEquals(other, buf.copyOf(other.size))
+                assertEquals(40, next())
+            }
+        }
+    }
+}
