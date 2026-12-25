@@ -1,0 +1,12 @@
+<resources>
+    <string name="aware_channel_section">Wi-Fi Aware · 채널</string>
+    <string name="aware_channel_help">B로 연결할 때 요청할 Wi-Fi Aware 데이터 경로 채널을 선택합니다. 원거리에서 6 GHz 연결이 불안정한 경우에만 변경하세요.</string>
+    <string name="aware_channel_supported">이 기기의 Wi-Fi Aware 드라이버는 채널 지정을 지원합니다.</string>
+    <string name="aware_channel_unsupported">이 기기의 Wi-Fi Aware 드라이버는 채널 지정을 지원하지 않습니다. 자동으로 동작합니다.</string>
+    <string name="aware_channel_api_required">채널 지정은 Android 13 이상에서 사용할 수 있습니다. 자동으로 동작합니다.</string>
+    <string name="aware_channel_auto">자동 (기기 기본값)</string>
+    <string name="aware_channel_prefer_5">5 GHz 우선 (5745 MHz)</string>
+    <string name="aware_channel_force_5">5 GHz 강제 (5745 MHz)</string>
+    <string name="aware_channel_prefer_24">2.4 GHz 우선 (2437 MHz)</string>
+    <string name="aware_channel_force_24">2.4 GHz 강제 (2437 MHz)</string>
+</resources>

@@ -32,8 +32,15 @@ internal class AwareLink(
     private val ready: (Network, Inet6Address, Inet6Address) -> Unit,
     private val fail: (Int) -> Unit,
     private val disconnected: (Fault) -> Unit,
-    private val port: Int = DATA_PORT
+    private val port: Int = DATA_PORT,
+    private val channel: AwareChannel = context.awareChannel()
 ) : Closeable {
+    private companion object {
+        const val SEND_TIMEOUT_MS = 10_000L
+        const val REPLY_TIMEOUT_MS = 5_000L
+        const val FAILED_SEND_WAIT_MS = 2_000L
+    }
+
     private val cm = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
     private val aware = requireNotNull(context.getSystemService(WifiAwareManager::class.java))
     private var session: WifiAwareSession? = null
@@ -105,10 +112,22 @@ internal class AwareLink(
             // Once delivered, monitor the data path and the peer socket directly.
             if (!delivered) disconnected(Fault.DISCOVERY_ENDED)
         }
+        override fun onMessageSendSucceeded(messageId: Int) = guarded {
+            // Start the reply window after the discovery request actually leaves the radio,
+            // so Doze / Discovery Window transmit delays do not cut off A's reply.
+            if (!host && !requested && messageId == 1 && selected != null) {
+                main.removeCallbacks(replyTimeout)
+                main.postDelayed(replyTimeout, REPLY_TIMEOUT_MS)
+            }
+        }
         override fun onMessageSendFailed(messageId: Int) = guarded {
             // The reply timer covers a lost request.
             if (!host) {
                 sendFailed = true
+                if (!requested && messageId == 1 && selected != null) {
+                    main.removeCallbacks(replyTimeout)
+                    main.postDelayed(replyTimeout, FAILED_SEND_WAIT_MS)
+                }
                 return@guarded
             }
             if (!delivered) disconnected(Fault.DISCOVERY_SEND)
@@ -118,7 +137,7 @@ internal class AwareLink(
             if (!host && selected == null) {
                 selected = peer
                 waitingReply()
-                main.postDelayed(replyTimeout, 5000)
+                main.postDelayed(replyTimeout, SEND_TIMEOUT_MS)
                 enhanced = PeerProtocol.capability.contentEquals(info)
                 discovery!!.sendMessage(peer, 1, PeerProtocol.request(enhanced))
             }
@@ -147,6 +166,9 @@ internal class AwareLink(
         val specifier = WifiAwareNetworkSpecifier.Builder(requireNotNull(discovery), peer)
             .setPskPassphrase(code)
         if (host) specifier.setPort(port).setTransportProtocol(6)
+        else if (Build.VERSION.SDK_INT >= 33 && channel.frequencyMhz > 0 && aware.supportsDataPathChannel()) {
+            specifier.setChannelFrequencyMhz(channel.frequencyMhz, channel.required)
+        }
         val req = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI_AWARE)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)

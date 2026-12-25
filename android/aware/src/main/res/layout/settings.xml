@@ -28,6 +28,29 @@
                 android:drawableEnd="@drawable/ic_next" android:gravity="start|center_vertical"
                 android:textColor="@color/button_text" android:layout_marginTop="12dp"/>
         </LinearLayout>
+        <LinearLayout android:id="@+id/aware_channel_section" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone">
+            <TextView style="@style/Section" android:text="@string/aware_channel_section"/>
+            <TextView style="@style/Body" android:text="@string/aware_channel_help"/>
+            <TextView android:id="@+id/aware_channel_locked" style="@style/Body" android:text="@string/bt_app_locked"
+                android:layout_marginTop="6dp" android:visibility="gone"/>
+            <LinearLayout style="@style/Panel">
+                <TextView android:id="@+id/aware_channel_status" style="@style/Body"/>
+                <RadioGroup android:id="@+id/aware_channel_group" android:orientation="vertical" android:saveEnabled="false"
+                    android:layout_width="match_parent" android:layout_height="wrap_content">
+                    <RadioButton android:id="@+id/aware_channel_auto" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/aware_channel_auto" android:layout_marginTop="8dp"/>
+                    <RadioButton android:id="@+id/aware_channel_prefer_5" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/aware_channel_prefer_5" android:layout_marginTop="8dp"/>
+                    <RadioButton android:id="@+id/aware_channel_force_5" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/aware_channel_force_5" android:layout_marginTop="8dp"/>
+                    <RadioButton android:id="@+id/aware_channel_prefer_24" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/aware_channel_prefer_24" android:layout_marginTop="8dp"/>
+                    <RadioButton android:id="@+id/aware_channel_force_24" style="@style/Option" android:saveEnabled="false"
+                        android:text="@string/aware_channel_force_24" android:layout_marginTop="8dp"/>
+                </RadioGroup>
+            </LinearLayout>
+        </LinearLayout>
         <TextView style="@style/Section" android:text="@string/bt_app_section"/>
         <TextView style="@style/Body" android:text="@string/bt_app_help"/>
         <TextView android:id="@+id/bt_app_locked" style="@style/Body" android:text="@string/bt_app_locked"

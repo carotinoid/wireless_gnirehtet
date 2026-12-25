@@ -110,6 +110,31 @@ internal fun Context.autoMethods(requireGrants: Boolean = true): Set<Transport> 
 internal fun Context.awareLocationEnabled() = Build.VERSION.SDK_INT >= 33 ||
     getSystemService(LocationManager::class.java)?.isLocationEnabled == true
 
+internal enum class AwareChannel(val frequencyMhz: Int, val required: Boolean) {
+    AUTO(0, false),
+    PREFER_5GHZ(5745, false),
+    FORCE_5GHZ(5745, true),
+    PREFER_24GHZ(2437, false),
+    FORCE_24GHZ(2437, true)
+}
+
+internal const val AWARE_CHANNEL = "aware_channel"
+
+internal fun WifiAwareManager.supportsDataPathChannel(): Boolean =
+    Build.VERSION.SDK_INT >= 33 && runCatching { isSetChannelOnDataPathSupported }.getOrDefault(false)
+
+internal fun Context.awareChannelSupported(): Boolean =
+    Build.VERSION.SDK_INT >= 33 &&
+        packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) &&
+        getSystemService(WifiAwareManager::class.java)?.supportsDataPathChannel() == true
+
+internal fun Context.awareChannel(): AwareChannel {
+    if (!awareChannelSupported()) return AwareChannel.AUTO
+    val value = getSharedPreferences("choices", Context.MODE_PRIVATE).getString(AWARE_CHANNEL, null)
+        ?: return AwareChannel.AUTO
+    return AwareChannel.entries.firstOrNull { it.name == value } ?: AwareChannel.AUTO
+}
+
 internal fun Context.awareError(): Int? = when {
     !packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE) -> R.string.unsupported
     getSystemService(WifiAwareManager::class.java)?.isAvailable != true -> R.string.unavailable
