@@ -78,10 +78,11 @@ class SettingsActivity : WgniActivity() {
             channelSupported -> R.string.aware_channel_supported
             else -> R.string.aware_channel_unsupported
         })
+        val canSelectChannel = Build.VERSION.SDK_INT >= 33 && aware
         val selectedChannel = awareChannel()
         val channelGroup = findViewById<RadioGroup>(R.id.aware_channel_group)
         for ((id, mode) in channelModes) {
-            channelGroup.findViewById<View>(id).isEnabled = idle && (mode == AwareChannel.AUTO || channelSupported)
+            channelGroup.findViewById<View>(id).isEnabled = idle && (mode == AwareChannel.AUTO || canSelectChannel)
             if (mode == selectedChannel) channelGroup.check(id)
         }
         findViewById<CheckBox>(R.id.bt_app_network).apply {

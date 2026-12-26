@@ -166,7 +166,7 @@ internal class AwareLink(
         val specifier = WifiAwareNetworkSpecifier.Builder(requireNotNull(discovery), peer)
             .setPskPassphrase(code)
         if (host) specifier.setPort(port).setTransportProtocol(6)
-        else if (Build.VERSION.SDK_INT >= 33 && channel.frequencyMhz > 0 && aware.supportsDataPathChannel()) {
+        else if (Build.VERSION.SDK_INT >= 33 && channel.frequencyMhz > 0) {
             specifier.setChannelFrequencyMhz(channel.frequencyMhz, channel.required)
         }
         val req = NetworkRequest.Builder()

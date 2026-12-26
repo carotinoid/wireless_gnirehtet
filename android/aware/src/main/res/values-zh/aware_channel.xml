@@ -2,7 +2,7 @@
     <string name="aware_channel_section">Wi-Fi Aware · 信道</string>
     <string name="aware_channel_help">选择作为 B 连接时请求的 Wi-Fi Aware 数据路径信道。除非远距离下 6 GHz 不稳定，否则请保持自动。</string>
     <string name="aware_channel_supported">此设备的 Wi-Fi Aware 驱动支持指定信道。</string>
-    <string name="aware_channel_unsupported">此设备的 Wi-Fi Aware 驱动未报告支持信道指定，将使用自动模式。</string>
+    <string name="aware_channel_unsupported">此设备报告不支持信道指定，但实验版本仍允许尝试发送信道请求。</string>
     <string name="aware_channel_api_required">信道指定需要 Android 13 或更高版本，将使用自动模式。</string>
     <string name="aware_channel_auto">自动（固件默认）</string>
     <string name="aware_channel_prefer_5">优先 5 GHz (5745 MHz)</string>

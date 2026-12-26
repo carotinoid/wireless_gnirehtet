@@ -281,22 +281,22 @@ class SettingsUiTest {
     }
 
     @Test @Config(sdk = [35], shadows = [AwareChannelTimeoutTest.ChannelAwareShadow::class])
-    fun unsupportedAwareChannelStaysOnAutoAndDisablesOverrides() {
+    fun unsupportedAwareChannelStillAllowsExperimentalOverride() {
         shadowOf(app.packageManager).setSystemFeature(PackageManager.FEATURE_WIFI_AWARE, true)
         options.edit().putString(AWARE_CHANNEL, AwareChannel.FORCE_5GHZ.name).apply()
         assertFalse(app.awareChannelSupported())
-        assertEquals(AwareChannel.AUTO, app.awareChannel())
+        assertEquals(AwareChannel.FORCE_5GHZ, app.awareChannel())
         val settings = Robolectric.buildActivity(SettingsActivity::class.java).setup()
         val screen = settings.get()
         assertEquals(View.VISIBLE, screen.findViewById<View>(R.id.aware_channel_section).visibility)
         assertEquals(app.getString(R.string.aware_channel_unsupported),
             screen.findViewById<TextView>(R.id.aware_channel_status).text)
-        assertEquals(R.id.aware_channel_auto,
+        assertEquals(R.id.aware_channel_force_5,
             screen.findViewById<RadioGroup>(R.id.aware_channel_group).checkedRadioButtonId)
-        assertFalse(screen.findViewById<View>(R.id.aware_channel_prefer_5).isEnabled)
-        assertFalse(screen.findViewById<View>(R.id.aware_channel_force_5).isEnabled)
-        assertFalse(screen.findViewById<View>(R.id.aware_channel_prefer_24).isEnabled)
-        assertFalse(screen.findViewById<View>(R.id.aware_channel_force_24).isEnabled)
+        assertTrue(screen.findViewById<View>(R.id.aware_channel_prefer_5).isEnabled)
+        assertTrue(screen.findViewById<View>(R.id.aware_channel_force_5).isEnabled)
+        assertTrue(screen.findViewById<View>(R.id.aware_channel_prefer_24).isEnabled)
+        assertTrue(screen.findViewById<View>(R.id.aware_channel_force_24).isEnabled)
         settings.pause().stop().destroy()
     }
 }

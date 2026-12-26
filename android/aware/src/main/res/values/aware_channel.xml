@@ -2,7 +2,7 @@
     <string name="aware_channel_section">Wi-Fi Aware · Channel</string>
     <string name="aware_channel_help">Choose the Wi-Fi Aware data-path channel requested when connecting as B. Leave on Auto unless 6 GHz is unstable at a distance.</string>
     <string name="aware_channel_supported">Channel selection is supported by this device’s Wi-Fi Aware driver.</string>
-    <string name="aware_channel_unsupported">This device’s Wi-Fi Aware driver does not report channel selection support. Auto will be used.</string>
+    <string name="aware_channel_unsupported">This device reports channel selection as unsupported. Experimental build still lets you try sending a request.</string>
     <string name="aware_channel_api_required">Channel selection requires Android 13 or later. Auto will be used.</string>
     <string name="aware_channel_auto">Auto (firmware default)</string>
     <string name="aware_channel_prefer_5">5 GHz preferred (5745 MHz)</string>

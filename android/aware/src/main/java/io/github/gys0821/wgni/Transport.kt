@@ -129,7 +129,9 @@ internal fun Context.awareChannelSupported(): Boolean =
         getSystemService(WifiAwareManager::class.java)?.supportsDataPathChannel() == true
 
 internal fun Context.awareChannel(): AwareChannel {
-    if (!awareChannelSupported()) return AwareChannel.AUTO
+    if (Build.VERSION.SDK_INT < 33 || !packageManager.hasSystemFeature(PackageManager.FEATURE_WIFI_AWARE)) {
+        return AwareChannel.AUTO
+    }
     val value = getSharedPreferences("choices", Context.MODE_PRIVATE).getString(AWARE_CHANNEL, null)
         ?: return AwareChannel.AUTO
     return AwareChannel.entries.firstOrNull { it.name == value } ?: AwareChannel.AUTO

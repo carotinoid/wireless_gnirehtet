@@ -201,7 +201,7 @@ class AwareChannelTimeoutTest {
             }
         }
 
-        // Unsupported device must fall back to firmware default (0, false).
+        // Experimental override still sends the configured channel even when unsupported is reported.
         prefs.edit().putString(AWARE_CHANNEL, AwareChannel.FORCE_5GHZ.name).apply()
         val unsupportedCm = prepareAware(host = false, channelSupported = false)
         newLink(host = false).use { link ->
@@ -212,8 +212,8 @@ class AwareChannelTimeoutTest {
             events.onServiceDiscovered(target, PeerProtocol.capability, emptyList())
             events.onMessageReceived(target, PeerProtocol.reply(true))
             val spec = unsupportedCm.requests.single().networkSpecifier as WifiAwareNetworkSpecifier
-            assertEquals(0, spec.channelFrequencyMhz)
-            assertFalse(spec.isChannelRequired)
+            assertEquals(5745, spec.channelFrequencyMhz)
+            assertTrue(spec.isChannelRequired)
         }
 
         // Publisher (host) never sets a channel request on its responder specifier.
