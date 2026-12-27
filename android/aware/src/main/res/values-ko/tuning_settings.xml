@@ -176,4 +176,63 @@
     <string name="diag_tuning_synced">B에서 동기화됨</string>
     <string name="diag_tuning_default">기본값</string>
     <string name="diag_tuning_summary">튜닝 · %1$s · MTU %2$d · Coded TCP %3$d · 클래식 배치 %4$d · PHY S=%5$d · HB %6$d초</string>
+
+    <string name="tune_group_b_presets">전송 방식별 프리셋</string>
+    <string name="tune_presets_intro">wgni-simulator 시나리오 검증을 통과한 Wi-Fi Aware · 블루투스 클래식 · LE Coded PHY 프리셋입니다. 각 시나리오에서 실제 효과가 확인된 항목만 변경합니다.</string>
+    <string name="tune_preset_apply">프리셋 적용</string>
+    <string name="tune_preset_applied">프리셋 적용됨 · %1$s</string>
+    <string name="tune_preset_custom">사용자 지정</string>
+
+    <string name="tune_preset_aware_row">Wi-Fi Aware 프리셋</string>
+    <string formatted="false" name="tune_preset_aware_help">효과 검증 항목 · TCP_NODELAY, 다운로드 TCP 분할(Aware/클래식).\n\n• 표준(0.6.3 기본): 아파트·사무실·개방 공간·벽 2장 환경에서 지연과 속도 모두 최적입니다.\n• 대용량 다운로드: TCP_NODELAY 끔(대량 속도 +1.5%, 대화형 지연 +16–35 ms).\n• 벽/대역 경계: 768 B 분할로 6 GHz·2.4 GHz 약신호 끝단 패킷 오류를 줄입니다(클래식 분할과 공유, 강신호 속도 약 -10%).</string>
+
+    <string name="tune_preset_classic_row">블루투스 클래식 프리셋</string>
+    <string formatted="false" name="tune_preset_classic_help">효과 검증 항목 · 클래식 배치 크기, 버스트 초기 대기, 클래식 ACK 묶음, 다운로드 TCP 분할.\n\n• 표준(0.6.3 기본): 배치 3942 B, 대기 1.5 ms, ACK 묶음 8.\n• 고속 전송: 배치 12288 B, 대기 0 ms, ACK 묶음 9(실내·개방 공간 속도 +20%).\n• 저지연(웹·대화형): 배치 8192 B, 대기 0 ms, ACK 묶음 4(기본값 대비 속도 +9% 및 DNS 지연 약 -25 ms).\n• 벽 경계: 768 B 분할로 콘크리트 벽 경계 생존율을 개선합니다(지속 약신호에는 LE Coded S=8 권장).</string>
+
+    <string name="tune_preset_coded_row">블루투스 LE Coded PHY 프리셋</string>
+    <string formatted="false" name="tune_preset_coded_help">효과 검증 항목 · Coded PHY(S=8/S=2), 적응형 TCP 분할 상한/하한, 큐 최대 KiB, Coded ACK 묶음.\n\n• 표준 S=8(0.6.3 기본): 범용 장거리 기준값.\n• 근·중거리 고속(S=2): 양호 신호(≥ -95 dBm)에서 S=2 전환으로 속도 3.4배 및 지연 -17 ms.\n• 두꺼운 벽(S=8): 분할 하한 512 B, 큐 16 KiB, ACK 묶음 9(콘크리트 벽 DNS 지연 -70%, 속도 +10%).\n• 초장거리 한계(S=8): 분할 768/512 B, 큐 12 KiB, ACK 묶음 9(25 m + 철근 콘크리트 2장 단절 제거).</string>
+
+    <string name="tune_preset_aware_default_title">표준 · 저지연 (기본값)</string>
+    <string name="tune_preset_aware_default_summary">아파트 · 사무실 · 개방 공간 · 콘크리트 벽 2장(7 m)</string>
+    <string name="tune_preset_aware_default_detail">적합 시나리오 · 일반 실내, 사무실, 벽 2장(7 m), 개방 공간 Wi-Fi Aware.\n\n설정값 (0.6.3 기본값)\n• TCP_NODELAY · 켬\n• 다운로드 TCP 분할 · 사용 안 함 (0 B)\n\n특징 · 가장 낮은 DNS/Ping 지연(16–36 ms)과 최고 대역폭을 동시에 유지합니다. 시뮬레이션 기준 일반 Aware 환경에서는 기본값이 이미 최적입니다.</string>
+
+    <string name="tune_preset_aware_bulk_title">대용량 다운로드 (Nagle)</string>
+    <string formatted="false" name="tune_preset_aware_bulk_summary">대량 전송 +1.5% · 대화형 지연 증가</string>
+    <string formatted="false" name="tune_preset_aware_bulk_detail">적합 시나리오 · 아파트·사무실 고속 Wi-Fi Aware 대용량 파일 다운로드.\n\n0.6.3 기본값 대비 변경\n• TCP_NODELAY · 켬 → 끔\n• 다운로드 TCP 분할 · 사용 안 함 (0 B)\n\n특징 · 작은 쓰기를 묶어 대량 전송 속도를 약 +1.5% 높이지만, 웹·DNS/Ping 지연이 +16–35 ms 늘어납니다. 일반 웹 사용에는 표준을 권장합니다.</string>
+
+    <string name="tune_preset_aware_edge_title">벽 · 대역 경계 (768 B 분할)</string>
+    <string name="tune_preset_aware_edge_summary">6 GHz / 2.4 GHz 콘크리트 벽 경계 구간</string>
+    <string formatted="false" name="tune_preset_aware_edge_detail">적합 시나리오 · 벽 2장 6 GHz 경계 또는 두꺼운 벽 2.4 GHz 약신호 구간.\n\n0.6.3 기본값 대비 변경\n• TCP_NODELAY · 켬\n• 다운로드 TCP 분할 · 사용 안 함 → 768 B (클래식과 공유)\n\n특징 · MPDU 길이를 줄여 신호 절벽 구간의 패킷 오류와 재전송을 완화합니다. 강신호 구간에서는 최대 속도가 약 10% 줄어듭니다.</string>
+
+    <string name="tune_preset_classic_default_title">표준 (기본값)</string>
+    <string name="tune_preset_classic_default_summary">기존 0.6.3 균형 클래식 설정</string>
+    <string name="tune_preset_classic_default_detail">적합 시나리오 · 기본 블루투스 클래식 환경.\n\n설정값 (0.6.3 기본값)\n• 클래식 배치 최대 · 3942 B\n• 버스트 초기 대기 · 1.5 ms\n• 클래식 ACK 묶음 · 8\n• 다운로드 TCP 분할 · 사용 안 함 (0 B)\n\n특징 · 기존 0.6.3 균형 기준값(약 910 kbps, 지연 50–62 ms).</string>
+
+    <string name="tune_preset_classic_throughput_title">고속 전송 (실내 · 개방 공간)</string>
+    <string formatted="false" name="tune_preset_classic_throughput_summary">속도 +20% · 배치 12288 B · 대기 0 ms</string>
+    <string formatted="false" name="tune_preset_classic_throughput_detail">적합 시나리오 · 아파트, 벽 2장(7 m), 사무실, 개방 공간 클래식(RSSI ≥ -80 dBm).\n\n0.6.3 기본값 대비 변경\n• 클래식 배치 최대 · 3942 → 12288 B\n• 버스트 초기 대기 · 1.5 → 0 ms\n• 클래식 ACK 묶음 · 8 → 9\n• 다운로드 TCP 분할 · 사용 안 함 (0 B)\n\n특징 · RFCOMM 레코드 오버헤드를 크게 줄여 속도를 +20%(910 → 1100 kbps) 끌어올리며, 지연 증가는 2–5 ms로 매우 적습니다.</string>
+
+    <string name="tune_preset_classic_latency_title">저지연 · 웹 반응성</string>
+    <string formatted="false" name="tune_preset_classic_latency_summary">DNS -25 ms · 속도 +9% · 배치 8192 B</string>
+    <string formatted="false" name="tune_preset_classic_latency_detail">적합 시나리오 · 실내·개방 공간에서 웹 브라우징·메신저 등 반응성 중심 사용.\n\n0.6.3 기본값 대비 변경\n• 클래식 배치 최대 · 3942 → 8192 B\n• 버스트 초기 대기 · 1.5 → 0 ms\n• 클래식 ACK 묶음 · 8 → 4\n• 다운로드 TCP 분할 · 사용 안 함 (0 B)\n\n특징 · 0.6.3 기본값보다 속도(+9%, ~997 kbps)와 지연(DNS -25 ms, Ping -13 ms) 모두 동시에 개선됩니다.</string>
+
+    <string name="tune_preset_classic_edge_title">벽 경계 (768 B 분할)</string>
+    <string name="tune_preset_classic_edge_summary">두꺼운 벽 뒤 클래식 약신호 버팀용</string>
+    <string formatted="false" name="tune_preset_classic_edge_detail">적합 시나리오 · 두꺼운 콘크리트 벽 뒤 블루투스 클래식 약신호 경계.\n\n0.6.3 기본값 대비 변경\n• 다운로드 TCP 분할 · 사용 안 함 → 768 B (Aware와 공유)\n• 배치 / 대기 / ACK · 기본값 유지 (3942 B / 1.5 ms / 8)\n\n특징 · 패킷 크기를 줄여 약신호 구간의 단절을 완화합니다. 강신호 속도는 약 13% 낮아지며, 지속 약신호에서는 LE Coded S=8 전환이 훨씬 유리합니다.</string>
+
+    <string name="tune_preset_coded_default_title">표준 S=8 (기본값)</string>
+    <string name="tune_preset_coded_default_summary">기존 0.6.3 범용 장거리 설정</string>
+    <string name="tune_preset_coded_default_detail">적합 시나리오 · 범용 블루투스 LE 장거리 기준값.\n\n설정값 (0.6.3 기본값)\n• Coded PHY · S=8\n• TCP 분할 · 적응형 768–1500 B\n• 큐 · 적응형 최대 32 KiB\n• Coded ACK 묶음 · 4\n\n특징 · 안전한 범용 S=8 기본값(양호 신호 약 70 kbps, 두꺼운 벽 약 51 kbps).</string>
+
+    <string name="tune_preset_coded_fast_title">근·중거리 고속 (S=2)</string>
+    <string name="tune_preset_coded_fast_summary">속도 3.4배 (~242 kbps) · 지연 -17 ms</string>
+    <string name="tune_preset_coded_fast_detail">적합 시나리오 · 아파트, 벽 2장(7 m), 사무실, 개방 공간 (BT RSSI ≥ -95 dBm).\n\n0.6.3 기본값 대비 변경\n• Coded PHY · S=8 → S=2\n• 나머지 Coded 항목은 기본값 유지\n\n특징 · 신호 여유가 있을 때 속도를 3.4배(70 → 242 kbps) 높이고 지연을 17 ms 줄입니다. -97 dBm 이하 두꺼운 벽에서는 단절되므로 S=8 프리셋을 사용하세요.</string>
+
+    <string name="tune_preset_coded_walls_title">두꺼운 벽 (S=8 · 고효율)</string>
+    <string formatted="false" name="tune_preset_coded_walls_summary">콘크리트 벽 · DNS -70% · 속도 +10%</string>
+    <string formatted="false" name="tune_preset_coded_walls_detail">적합 시나리오 · 철근 콘크리트 벽 2개·방화문 (-92 ~ -103 dBm 페이딩).\n\n0.6.3 기본값 대비 변경\n• Coded PHY · S=8 유지\n• TCP 분할 하한 · 768 → 512 B (상한 1500 B)\n• 큐 최대 · 32 → 16 KiB (적응형)\n• Coded ACK 묶음 · 4 → 9\n\n특징 · 페이딩 저점에서 512 B로 축소해 DNS/Ping 꼬리 지연을 60–70% 줄이면서 속도 +10%, 성공률 99.6%를 달성합니다.</string>
+
+    <string name="tune_preset_coded_extreme_title">초장거리 한계 (S=8 · 최대 생존)</string>
+    <string name="tune_preset_coded_extreme_summary">25 m + 콘크리트 벽 2장 · 단절 제거</string>
+    <string formatted="false" name="tune_preset_coded_extreme_detail">적합 시나리오 · Aware·클래식이 끊기는 초장거리 한계 구간 (25 m + 철근 콘크리트 벽 2장, -98 ~ -104 dBm).\n\n0.6.3 기본값 대비 변경\n• Coded PHY · S=8 유지\n• TCP 분할 상한/하한 · 1500/768 → 768/512 B\n• 큐 최대 · 32 → 12 KiB (적응형)\n• Coded ACK 묶음 · 4 → 9\n\n특징 · 단절을 제거(2 → 0회)하고 성공률 93.3% → 97.9%, 속도 +26%(22 → 28 kbps), DNS/Ping 꼬리 지연을 절반 이하로 낮춥니다.</string>
 </resources>

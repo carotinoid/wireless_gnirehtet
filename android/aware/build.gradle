@@ -17,8 +17,8 @@ android {
         applicationId 'io.github.carotinoid.wgni'
         minSdk 30
         targetSdk 35
-        versionCode 17
-        versionName '0.6.3'
+        versionCode 18
+        versionName '0.6.4'
     }
     if (preview != null) {
         if (!(preview ==~ /[a-z][a-z0-9]{0,31}/)) {

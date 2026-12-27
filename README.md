@@ -1,10 +1,10 @@
-# WGNI Aware 0.6.2
+# WGNI Aware 0.6.4
 
 Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Save the same 16-character fixed code on both devices once. A can then allow repeat connections and set an optional sharing timer.
 
-[**Download the signed 0.6.2 release**](https://github.com/gys0821/wireless_gnirehtet/releases/tag/v0.6.2) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+[**Download the 0.6.4 release**](https://github.com/carotinoid/wireless_gnirehtet/releases/tag/v0.6.4) · [Transport presets · 프리셋 가이드](docs/tuning-presets.md) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
-**New in 0.6.2.** Long Range prioritizes TCP acknowledgments and DNS traffic on busy links. Bluetooth Classic can use an earlier service match while waiting for a reverse connection. [Bluetooth app connectivity](#apps-on-b-report-being-offline-over-bluetooth) defaults to **Off** on both devices for new installations.
+**New in 0.6.4.** Added simulator-verified **Presets by transport** (**Wi-Fi Aware**, **Bluetooth Classic**, **Bluetooth LE Coded PHY**) under **Settings → B · Receiver**, changing only the parameters proven effective per scenario while keeping 0.6.3 wire compatibility. See [Transport presets](docs/tuning-presets.md) for the full scenario comparison.
 
 **Upgrading from 0.6.1?** WGNI now uses [fixed codes](#fixed-code) only. Save the same code on both devices if you previously used one-time codes. The experimental Shizuku test network has been removed. You can keep the existing Termux relay.
 

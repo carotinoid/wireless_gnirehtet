@@ -82,6 +82,23 @@
         <TextView style="@style/Section" android:text="@string/receiver"/>
         <TextView style="@style/Body" android:text="@string/tune_scope_sync"/>
 
+        <LinearLayout android:id="@+id/group_b_presets" style="@style/Panel">
+            <LinearLayout android:id="@+id/group_b_presets_header" android:orientation="horizontal"
+                android:gravity="center_vertical" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:clickable="true" android:focusable="true">
+                <TextView android:id="@+id/group_b_presets_title" style="@style/Label"
+                    android:layout_width="0dp" android:layout_weight="1" android:textSize="15sp"/>
+                <TextView android:id="@+id/group_b_presets_summary" style="@style/Body"
+                    android:layout_width="wrap_content" android:textSize="12sp" android:textColor="@color/muted"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/group_b_presets_body" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp">
+                <TextView style="@style/Body" android:text="@string/tune_presets_intro"/>
+            </LinearLayout>
+        </LinearLayout>
+
         <LinearLayout android:id="@+id/group_b_network" style="@style/Panel">
             <LinearLayout android:id="@+id/group_b_network_header" android:orientation="horizontal"
                 android:gravity="center_vertical" android:minHeight="48dp"

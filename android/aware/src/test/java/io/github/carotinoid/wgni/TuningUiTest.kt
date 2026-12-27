@@ -135,9 +135,79 @@ class TuningUiTest {
         assertEquals(View.VISIBLE, screen.findViewById<View>(R.id.group_b_coded_body).visibility)
         assertFalse(root.findViewWithTag<View>("b_coded_phy").isEnabled)
         assertTrue(root.findViewWithTag<View>("help_b_coded_phy").isEnabled)
+        assertFalse(root.findViewWithTag<View>("preset_coded").isEnabled)
+        assertTrue(root.findViewWithTag<View>("help_preset_coded").isEnabled)
         root.findViewWithTag<View>("help_b_coded_phy").performClick()
         main.idle()
         assertTrue(ShadowAlertDialog.getLatestAlertDialog().isShowing)
+        controller.pause().stop().destroy()
+    }
+
+    @Test fun presetsDialogPreviewsCharacteristicsAppliesAndTracksCustomEdits() {
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        var screen = controller.get()
+        var root = screen.findViewById<View>(R.id.root)
+
+        assertEquals(View.VISIBLE, screen.findViewById<View>(R.id.group_b_presets_body).visibility)
+        val codedPresetBtn = root.findViewWithTag<Button>("preset_coded")
+        assertTrue(codedPresetBtn.text.contains("표준 S=8"))
+
+        // Open Coded PHY preset picker and select Extreme Range
+        codedPresetBtn.performClick()
+        main.idle()
+        val codedDialog = ShadowAlertDialog.getLatestAlertDialog()
+        val detail = codedDialog.window!!.decorView.findViewWithTag<TextView>("preset_detail")
+        assertNotNull(detail)
+        assertTrue(detail.text.contains("768–1500 B"))
+        codedDialog.window!!.decorView.findViewWithTag<View>("preset_option_coded_extreme_range").performClick()
+        main.idle()
+        assertTrue(detail.text.contains("768/512 B"))
+        codedDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+
+        val afterCoded = SyncTuning.load(options)
+        assertEquals(8, afterCoded.codedPhy)
+        assertEquals(768, afterCoded.codedTcpMaxBytes)
+        assertEquals(512, afterCoded.codedTcpMinBytes)
+        assertEquals(12, afterCoded.codedQueueMaxKb)
+        assertEquals(9, afterCoded.codedAckGroupMax)
+        assertTrue(codedPresetBtn.text.contains("초장거리 한계"))
+
+        // Apply Classic High Throughput preset without disturbing Coded preset
+        root.findViewWithTag<Button>("preset_classic").performClick()
+        main.idle()
+        val classicDialog = ShadowAlertDialog.getLatestAlertDialog()
+        classicDialog.window!!.decorView.findViewWithTag<View>("preset_option_classic_high_throughput").performClick()
+        classicDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+
+        val afterClassic = SyncTuning.load(options)
+        assertEquals(12288, afterClassic.classicBatchBytes)
+        assertEquals(0, afterClassic.classicCoalesceTenthsMs)
+        assertEquals(9, afterClassic.classicAckGroupMax)
+        assertEquals(512, afterClassic.codedTcpMinBytes)
+
+        // Recreate preserves preset display; manual edit flips Classic to Custom
+        controller.recreate()
+        screen = controller.get()
+        root = screen.findViewById<View>(R.id.root)
+        assertTrue(root.findViewWithTag<Button>("preset_coded").text.contains("초장거리 한계"))
+        assertTrue(root.findViewWithTag<Button>("preset_classic").text.contains("고속 전송"))
+
+        SyncTuning.load(options).copy(classicBatchBytes = 6144).save(options)
+        controller.recreate()
+        screen = controller.get()
+        root = screen.findViewById<View>(R.id.root)
+        assertTrue(root.findViewWithTag<Button>("preset_classic").text.contains("사용자 지정"))
+        assertTrue(root.findViewWithTag<Button>("preset_coded").text.contains("초장거리 한계"))
+
+        // Help button works for presets
+        root.findViewWithTag<View>("help_preset_aware").performClick()
+        main.idle()
+        val helpDialog = ShadowAlertDialog.getLatestAlertDialog()
+        assertTrue(helpDialog.isShowing)
+        assertTrue(helpDialog.findViewById<TextView>(android.R.id.message).text.contains("TCP_NODELAY"))
+        helpDialog.dismiss()
         controller.pause().stop().destroy()
     }
 

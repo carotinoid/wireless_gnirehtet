@@ -176,4 +176,63 @@
     <string name="diag_tuning_synced">已从 B 同步</string>
     <string name="diag_tuning_default">默认值</string>
     <string name="diag_tuning_summary">调优 · %1$s · MTU %2$d · Coded TCP %3$d · 经典批处理 %4$d · PHY S=%5$d · HB %6$d秒</string>
+
+    <string name="tune_group_b_presets">按传输方式预设</string>
+    <string name="tune_presets_intro">经 wgni-simulator 多场景仿真验证的 Wi-Fi Aware、蓝牙经典与 LE Coded PHY 预设。每个预设仅修改在该场景下确实有效的参数。</string>
+    <string name="tune_preset_apply">应用预设</string>
+    <string name="tune_preset_applied">已应用预设 · %1$s</string>
+    <string name="tune_preset_custom">自定义</string>
+
+    <string name="tune_preset_aware_row">Wi-Fi Aware 预设</string>
+    <string formatted="false" name="tune_preset_aware_help">验证有效参数 · TCP_NODELAY、下行 TCP 分片（Aware/经典）。\n\n• 标准（0.6.3 默认）：公寓、办公室、空旷场地与双墙环境下延迟与速度均已最优。\n• 大文件下载：关闭 TCP_NODELAY（大流量速度 +1.5%，交互延迟 +16–35 ms）。\n• 穿墙/频段边缘：启用 768 B 分片以降低 6 GHz 或 2.4 GHz 边缘误包率（与经典分片共用，强信号速度约降 10%）。</string>
+
+    <string name="tune_preset_classic_row">蓝牙经典预设</string>
+    <string formatted="false" name="tune_preset_classic_help">验证有效参数 · 经典批处理上限、突发等待时间、经典 ACK 合并、下行 TCP 分片。\n\n• 标准（0.6.3 默认）：批处理 3942 B、等待 1.5 ms、ACK 合并 8。\n• 高吞吐：批处理 12288 B、等待 0 ms、ACK 合并 9（室内/空旷速度 +20%）。\n• 低延迟：批处理 8192 B、等待 0 ms、ACK 合并 4（比默认快 +9% 且 DNS 延迟降低约 25 ms）。\n• 穿墙边缘：768 B 下行分片提升厚墙边缘存活率（持续弱信号建议使用 LE Coded S=8）。</string>
+
+    <string name="tune_preset_coded_row">蓝牙 LE Coded PHY 预设</string>
+    <string formatted="false" name="tune_preset_coded_help">验证有效参数 · Coded PHY（S=8/S=2）、自适应 TCP 分片上/下限、队列最大 KiB、Coded ACK 合并。\n\n• 标准 S=8（0.6.3 默认）：通用长距离基线。\n• 中近距高速（S=2）：信号良好（≥ -95 dBm）时切至 S=2，速度提升 3.4 倍且延迟降 17 ms。\n• 厚墙高效率（S=8）：分片下限 512 B、队列 16 KiB、ACK 合并 9（混凝土墙 DNS 延迟 -70%，速度 +10%）。\n• 极限远距（S=8）：分片 768/512 B、队列 12 KiB、ACK 合并 9（25 m + 双钢筋混凝土墙消除断线）。</string>
+
+    <string name="tune_preset_aware_default_title">标准 · 低延迟（默认）</string>
+    <string name="tune_preset_aware_default_summary">公寓 · 办公室 · 空旷场地 · 双墙（7 m）</string>
+    <string name="tune_preset_aware_default_detail">适用场景 · 常规室内、办公室、双混凝土墙（7 m）与空旷场地 Wi-Fi Aware。\n\n设置（0.6.3 默认值）\n• TCP_NODELAY · 开\n• 下行 TCP 分片 · 关闭（0 B）\n\n特点 · 保持最低交互 DNS/Ping 延迟（16–36 ms）与最高带宽。仿真证实常规 Aware 环境下默认值已是最优。</string>
+
+    <string name="tune_preset_aware_bulk_title">大文件下载（Nagle）</string>
+    <string formatted="false" name="tune_preset_aware_bulk_summary">大流量 +1.5% · 交互延迟增加</string>
+    <string formatted="false" name="tune_preset_aware_bulk_detail">适用场景 · 公寓/办公室高速 Wi-Fi Aware 大文件持续下载。\n\n相对 0.6.3 默认变更\n• TCP_NODELAY · 开 → 关\n• 下行 TCP 分片 · 关闭（0 B）\n\n特点 · 合并小包使大流量吞吐提升约 +1.5%，但 DNS/Ping 交互延迟会增加 16–35 ms。日常网页浏览建议使用标准预设。</string>
+
+    <string name="tune_preset_aware_edge_title">穿墙 · 频段边缘（768 B 分片）</string>
+    <string name="tune_preset_aware_edge_summary">6 GHz / 2.4 GHz 混凝土墙边缘弱信号</string>
+    <string formatted="false" name="tune_preset_aware_edge_detail">适用场景 · 双墙 6 GHz 边缘或厚墙 2.4 GHz 弱信号区。\n\n相对 0.6.3 默认变更\n• TCP_NODELAY · 开\n• 下行 TCP 分片 · 关闭 → 768 B（与经典共用）\n\n特点 · 缩短 MPDU 降低弱信号边缘的误包与重传；在强信号下峰值速度约降低 10%。</string>
+
+    <string name="tune_preset_classic_default_title">标准（默认）</string>
+    <string name="tune_preset_classic_default_summary">原有 0.6.3 均衡经典设置</string>
+    <string name="tune_preset_classic_default_detail">适用场景 · 通用蓝牙经典基线。\n\n设置（0.6.3 默认值）\n• 经典批处理上限 · 3942 B\n• 突发等待时间 · 1.5 ms\n• 经典 ACK 合并 · 8\n• 下行 TCP 分片 · 关闭（0 B）\n\n特点 · 原有 0.6.3 均衡基线（约 910 kbps，延迟 50–62 ms）。</string>
+
+    <string name="tune_preset_classic_throughput_title">高吞吐（室内 · 空旷）</string>
+    <string formatted="false" name="tune_preset_classic_throughput_summary">速度 +20% · 批处理 12288 B · 0 ms 等待</string>
+    <string formatted="false" name="tune_preset_classic_throughput_detail">适用场景 · 公寓、双墙（7 m）、办公室与空旷场地蓝牙经典（RSSI ≥ -80 dBm）。\n\n相对 0.6.3 默认变更\n• 经典批处理上限 · 3942 → 12288 B\n• 突发等待时间 · 1.5 → 0 ms\n• 经典 ACK 合并 · 8 → 9\n• 下行 TCP 分片 · 关闭（0 B）\n\n特点 · 显著降低 RFCOMM 封装开销，吞吐提升 +20%（910 → 1100 kbps），尾部延迟仅增 2–5 ms。</string>
+
+    <string name="tune_preset_classic_latency_title">低延迟（网页交互）</string>
+    <string formatted="false" name="tune_preset_classic_latency_summary">DNS -25 ms · 速度 +9% · 批处理 8192 B</string>
+    <string formatted="false" name="tune_preset_classic_latency_detail">适用场景 · 室内/空旷场地网页浏览与即时通信等低延迟交互。\n\n相对 0.6.3 默认变更\n• 经典批处理上限 · 3942 → 8192 B\n• 突发等待时间 · 1.5 → 0 ms\n• 经典 ACK 合并 · 8 → 4\n• 下行 TCP 分片 · 关闭（0 B）\n\n特点 · 相比 0.6.3 默认值同时实现更快速度（+9%，约 997 kbps）与更低延迟（DNS -25 ms，Ping -13 ms）。</string>
+
+    <string name="tune_preset_classic_edge_title">穿墙边缘（768 B 分片）</string>
+    <string name="tune_preset_classic_edge_summary">厚墙后经典弱信号维持</string>
+    <string formatted="false" name="tune_preset_classic_edge_detail">适用场景 · 厚混凝土墙后的蓝牙经典弱信号边缘。\n\n相对 0.6.3 默认变更\n• 下行 TCP 分片 · 关闭 → 768 B（与 Aware 共用）\n• 批处理 / 等待 / ACK · 保持默认（3942 B / 1.5 ms / 8）\n\n特点 · 缩小单包降低弱信号边缘掉线率；强信号速度约降 13%，持续弱信号建议切换 LE Coded S=8。</string>
+
+    <string name="tune_preset_coded_default_title">标准 S=8（默认）</string>
+    <string name="tune_preset_coded_default_summary">原有 0.6.3 通用长距离设置</string>
+    <string name="tune_preset_coded_default_detail">适用场景 · 通用蓝牙 LE 长距离基线。\n\n设置（0.6.3 默认值）\n• Coded PHY · S=8\n• TCP 分片 · 自适应 768–1500 B\n• 队列 · 自适应上限 32 KiB\n• Coded ACK 合并 · 4\n\n特点 · 稳妥的通用 S=8 默认值（良好信号约 70 kbps，厚墙约 51 kbps）。</string>
+
+    <string name="tune_preset_coded_fast_title">中近距高速（S=2）</string>
+    <string name="tune_preset_coded_fast_summary">速度 3.4 倍（约 242 kbps）· 延迟 -17 ms</string>
+    <string name="tune_preset_coded_fast_detail">适用场景 · 公寓、双墙（7 m）、办公室与空旷场地（BT RSSI ≥ -95 dBm）。\n\n相对 0.6.3 默认变更\n• Coded PHY · S=8 → S=2\n• 其余 Coded 参数保持默认\n\n特点 · 信号充足时吞吐提升 3.4 倍（70 → 242 kbps）且延迟降低 17 ms。低于 -97 dBm 易断线，厚墙请改用 S=8 预设。</string>
+
+    <string name="tune_preset_coded_walls_title">厚墙高效率（S=8）</string>
+    <string formatted="false" name="tune_preset_coded_walls_summary">混凝土墙 · DNS -70% · 速度 +10%</string>
+    <string formatted="false" name="tune_preset_coded_walls_detail">适用场景 · 双厚混凝土墙与防火门（-92 至 -103 dBm 衰落）。\n\n相对 0.6.3 默认变更\n• Coded PHY · 保持 S=8\n• TCP 分片下限 · 768 → 512 B（上限 1500 B）\n• 队列上限 · 32 → 16 KiB（自适应）\n• Coded ACK 合并 · 4 → 9\n\n特点 · 衰落谷底缩至 512 B 将 DNS/Ping 尾延迟降低 60–70%，同时速度提升 +10%，成功率达 99.6%。</string>
+
+    <string name="tune_preset_coded_extreme_title">极限远距（S=8 · 最大存活）</string>
+    <string name="tune_preset_coded_extreme_summary">25 m + 双混凝土墙 · 消除断线</string>
+    <string formatted="false" name="tune_preset_coded_extreme_detail">适用场景 · Aware 与经典均不可达的极限区域（25 m + 双钢筋混凝土墙，-98 至 -104 dBm）。\n\n相对 0.6.3 默认变更\n• Coded PHY · 保持 S=8\n• TCP 分片上限/下限 · 1500/768 → 768/512 B\n• 队列上限 · 32 → 12 KiB（自适应）\n• Coded ACK 合并 · 4 → 9\n\n特点 · 消除衰落断线（2 → 0 次），存活率 93.3% → 97.9%，速度 +26%（22 → 28 kbps），DNS/Ping 尾延迟减半。</string>
 </resources>

@@ -176,4 +176,63 @@
     <string name="diag_tuning_synced">Synced from B</string>
     <string name="diag_tuning_default">Defaults</string>
     <string name="diag_tuning_summary">Tuning · %1$s · MTU %2$d · Coded TCP %3$d · Classic batch %4$d · PHY S=%5$d · HB %6$ds</string>
+
+    <string name="tune_group_b_presets">Presets by transport</string>
+    <string name="tune_presets_intro">Simulator-verified profiles for Wi-Fi Aware, Bluetooth Classic, and LE Coded PHY. Each preset changes only the parameters proven effective for that scenario.</string>
+    <string name="tune_preset_apply">Apply preset</string>
+    <string name="tune_preset_applied">Applied preset · %1$s</string>
+    <string name="tune_preset_custom">Custom</string>
+
+    <string name="tune_preset_aware_row">Wi-Fi Aware preset</string>
+    <string formatted="false" name="tune_preset_aware_help">Effective parameters · TCP_NODELAY, Download TCP split (Aware / Classic).\n\n• Standard (0.6.3 default): Best overall latency and throughput across apartment, 2-wall, office, and open-field links.\n• Bulk download: Turns off TCP_NODELAY (+1.5% throughput, +16–35 ms latency).\n• Wall / band edge: Enables 768 B split to lower MPDU error rate at fringe 6 GHz or 2.4 GHz edges (shared with Classic split; ~10% slower on strong links).</string>
+
+    <string name="tune_preset_classic_row">Bluetooth Classic preset</string>
+    <string formatted="false" name="tune_preset_classic_help">Effective parameters · Classic batch size, Burst coalesce wait, Classic ACK group, Download TCP split.\n\n• Standard (0.6.3 default): Balanced 3942 B batch, 1.5 ms wait, ACK group 8.\n• High throughput: 12288 B batch, 0 ms wait, ACK group 9 (+20% speed on usable indoor/outdoor links).\n• Low latency: 8192 B batch, 0 ms wait, ACK group 4 (+9% faster and ~25 ms lower DNS latency than default).\n• Wall edge: 768 B download split to improve survival behind heavy walls (LE Coded S=8 is preferred if signal stays weak).</string>
+
+    <string name="tune_preset_coded_row">Bluetooth LE Coded PHY preset</string>
+    <string formatted="false" name="tune_preset_coded_help">Effective parameters · Coded PHY (S=8/S=2), Adaptive TCP split max/min, Queue max KiB, Coded ACK group.\n\n• Standard S=8 (0.6.3 default): General-purpose long-range baseline.\n• Fast range (S=2): Switches PHY to S=2 for 3.4× higher speed and lower latency when signal is good (≥ -95 dBm).\n• Heavy walls (S=8): 512 B adaptive split floor, 16 KiB queue cap, ACK group 9 (-70% DNS latency and +10% speed behind concrete walls).\n• Extreme range (S=8): 768/512 B split, 12 KiB queue cap, ACK group 9 for maximum survival at 25 m + 2 concrete walls.</string>
+
+    <string name="tune_preset_aware_default_title">Standard · Low latency (Default)</string>
+    <string name="tune_preset_aware_default_summary">Apartment · Office · Open field · 2 walls</string>
+    <string name="tune_preset_aware_default_detail">Scenario · General indoor, office, 2 walls (7 m), and open-field Wi-Fi Aware.\n\nSettings (0.6.3 defaults)\n• TCP_NODELAY · On\n• Download TCP split · Off (0 B)\n\nCharacteristics · Lowest interactive DNS/Ping latency (16–36 ms) with full throughput. Simulator confirmed 0.6.3 defaults are already optimal for normal Aware links.</string>
+
+    <string name="tune_preset_aware_bulk_title">Bulk download (Nagle)</string>
+    <string formatted="false" name="tune_preset_aware_bulk_summary">Large transfers · +1.5% speed, higher latency</string>
+    <string formatted="false" name="tune_preset_aware_bulk_detail">Scenario · High-speed Wi-Fi Aware bulk downloads (apartment / office).\n\nChanged from 0.6.3 default\n• TCP_NODELAY · On → Off\n• Download TCP split · Off (0 B)\n\nCharacteristics · Coalesces tiny writes for ~1.5% higher bulk throughput, at the cost of +16–35 ms interactive DNS/Ping delay. Use Standard for web browsing.</string>
+
+    <string name="tune_preset_aware_edge_title">Wall / band edge (768 B split)</string>
+    <string name="tune_preset_aware_edge_summary">Fringe 6 GHz / 2.4 GHz through concrete walls</string>
+    <string formatted="false" name="tune_preset_aware_edge_detail">Scenario · Marginal band-edge Aware links (2 concrete walls on 6 GHz, heavy walls on 2.4 GHz).\n\nChanged from 0.6.3 default\n• TCP_NODELAY · On\n• Download TCP split · Off → 768 B (shared with Classic)\n\nCharacteristics · Shorter MPDUs reduce frame errors and retries at signal cliffs. Reduces peak throughput by ~10% on strong signals.</string>
+
+    <string name="tune_preset_classic_default_title">Standard (Default)</string>
+    <string name="tune_preset_classic_default_summary">Original 0.6.3 balanced Classic settings</string>
+    <string name="tune_preset_classic_default_detail">Scenario · General Bluetooth Classic baseline.\n\nSettings (0.6.3 defaults)\n• Classic batch max · 3942 B\n• Burst coalesce wait · 1.5 ms\n• Classic ACK group · 8\n• Download TCP split · Off (0 B)\n\nCharacteristics · Balanced default (~910 kbps, ~50–62 ms latency).</string>
+
+    <string name="tune_preset_classic_throughput_title">High throughput (Indoor / Open)</string>
+    <string formatted="false" name="tune_preset_classic_throughput_summary">+20% Classic speed · 12288 B batch · 0 ms wait</string>
+    <string formatted="false" name="tune_preset_classic_throughput_detail">Scenario · Apartment, 2 walls (7 m), office, and open-field Classic links (RSSI ≥ -80 dBm).\n\nChanged from 0.6.3 default\n• Classic batch max · 3942 → 12288 B\n• Burst coalesce wait · 1.5 → 0 ms\n• Classic ACK group · 8 → 9\n• Download TCP split · Off (0 B)\n\nCharacteristics · Cuts RFCOMM framing overhead for +20% throughput (~910 → ~1100 kbps) with only ~2–5 ms extra tail latency.</string>
+
+    <string name="tune_preset_classic_latency_title">Low latency (Interactive)</string>
+    <string formatted="false" name="tune_preset_classic_latency_summary">-25 ms DNS · +9% speed · 8192 B batch</string>
+    <string formatted="false" name="tune_preset_classic_latency_detail">Scenario · Web browsing and interactive apps over Classic in indoor/open environments.\n\nChanged from 0.6.3 default\n• Classic batch max · 3942 → 8192 B\n• Burst coalesce wait · 1.5 → 0 ms\n• Classic ACK group · 8 → 4\n• Download TCP split · Off (0 B)\n\nCharacteristics · Both faster (+9%, ~997 kbps) and much more responsive (-25 ms DNS, -13 ms Ping) than 0.6.3 defaults.</string>
+
+    <string name="tune_preset_classic_edge_title">Wall edge (768 B split)</string>
+    <string name="tune_preset_classic_edge_summary">Marginal Classic behind heavy walls</string>
+    <string formatted="false" name="tune_preset_classic_edge_detail">Scenario · Weak Bluetooth Classic fringe behind heavy concrete walls.\n\nChanged from 0.6.3 default\n• Download TCP split · Off → 768 B (shared with Aware)\n• Classic batch / wait / ACK · Defaults (3942 B / 1.5 ms / 8)\n\nCharacteristics · Lowers per-packet error rate at Classic signal cliffs. Reduces strong-signal speed by ~13%; switch to LE Coded S=8 for sustained weak links.</string>
+
+    <string name="tune_preset_coded_default_title">Standard S=8 (Default)</string>
+    <string name="tune_preset_coded_default_summary">Original 0.6.3 general Long Range settings</string>
+    <string name="tune_preset_coded_default_detail">Scenario · General Bluetooth LE Long Range baseline.\n\nSettings (0.6.3 defaults)\n• Coded PHY · S=8\n• TCP split · Adaptive 768–1500 B\n• Queue · Adaptive max 32 KiB\n• Coded ACK group · 4\n\nCharacteristics · Safe all-around S=8 baseline (~70 kbps good signal, ~51 kbps behind heavy walls).</string>
+
+    <string name="tune_preset_coded_fast_title">Fast range (S=2 · Near / Medium)</string>
+    <string name="tune_preset_coded_fast_summary">3.4× speed (~242 kbps) · -17 ms latency</string>
+    <string name="tune_preset_coded_fast_detail">Scenario · Apartment, 2 walls (7 m), office, and open field (BT RSSI ≥ -95 dBm).\n\nChanged from 0.6.3 default\n• Coded PHY · S=8 → S=2\n• All other Coded settings kept at defaults\n\nCharacteristics · Raises throughput 3.4× (~70 → ~242 kbps) and cuts latency by ~17 ms. Drops quickly below -97 dBm; switch to an S=8 preset behind heavy concrete walls.</string>
+
+    <string name="tune_preset_coded_walls_title">Heavy walls (S=8 · High efficiency)</string>
+    <string formatted="false" name="tune_preset_coded_walls_summary">Concrete walls · -70% DNS · +10% speed</string>
+    <string formatted="false" name="tune_preset_coded_walls_detail">Scenario · Thick concrete walls and metal doors (-92 to -103 dBm fading).\n\nChanged from 0.6.3 default\n• Coded PHY · S=8 (kept)\n• TCP split min · 768 → 512 B (max 1500 B)\n• Queue max · 32 → 16 KiB (adaptive)\n• Coded ACK group · 4 → 9\n\nCharacteristics · Shrinks packets to 512 B during fading dips to cut DNS/Ping tail latency by 60–70% while boosting throughput +10% and success rate to 99.6%.</string>
+
+    <string name="tune_preset_coded_extreme_title">Extreme range (S=8 · Max survival)</string>
+    <string name="tune_preset_coded_extreme_summary">25 m + 2 concrete walls · Zero drops</string>
+    <string formatted="false" name="tune_preset_coded_extreme_detail">Scenario · Extreme fringe where Aware &amp; Classic fail (25 m + 2 reinforced concrete walls, -98 to -104 dBm).\n\nChanged from 0.6.3 default\n• Coded PHY · S=8 (kept)\n• TCP split max / min · 1500/768 → 768/512 B\n• Queue max · 32 → 12 KiB (adaptive)\n• Coded ACK group · 4 → 9\n\nCharacteristics · Eliminates fading disconnects (2 → 0), lifts survival 93.3% → 97.9%, boosts throughput +26% (22 → 28 kbps), and halves DNS/Ping tail latency.</string>
 </resources>

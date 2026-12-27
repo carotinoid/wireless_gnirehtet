@@ -12,6 +12,9 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -369,6 +372,106 @@ internal class TuningUi(
         }
     }
 
+    fun addPresetRow(
+        container: LinearLayout,
+        tag: String,
+        transport: PresetTransport,
+        titleRes: Int,
+        helpRes: Int
+    ) {
+        val presets = TuningPresets.forTransport(transport)
+        val row = rowContainer()
+        val btn = Button(activity, null, 0, R.style.Control)
+        btn.layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        btn.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        btn.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        btn.tag = tag
+        btn.setOnClickListener {
+            if (Link.provider != null) return@setOnClickListener
+            val current = SyncTuning.load(choices)
+            val matched = TuningPresets.match(transport, current)
+            var selected = matched ?: presets.first()
+
+            val scroll = ScrollView(activity)
+            val box = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(12), dp(20), dp(8))
+            }
+            val radioGroup = RadioGroup(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                isSaveEnabled = false
+            }
+            val detail = TextView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = dp(12)
+                }
+                setBackgroundResource(R.drawable.panel)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                textSize = 13f
+                setTextColor(activity.getColor(R.color.secondary))
+                this.tag = "preset_detail"
+            }
+
+            val idToPreset = mutableMapOf<Int, TuningPreset>()
+            presets.forEachIndexed { idx, preset ->
+                val radio = RadioButton(activity, null, 0, R.style.Option).apply {
+                    id = View.generateViewId()
+                    isSaveEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                        if (idx > 0) topMargin = dp(8)
+                    }
+                    text = "${activity.getString(preset.titleRes)}\n${activity.getString(preset.summaryRes)}"
+                    this.tag = "preset_option_${preset.id}"
+                }
+                idToPreset[radio.id] = preset
+                radioGroup.addView(radio)
+                if (preset.id == selected.id) radioGroup.check(radio.id)
+            }
+            detail.text = activity.getString(selected.detailRes)
+            radioGroup.setOnCheckedChangeListener { _, checkedId ->
+                val picked = idToPreset[checkedId] ?: return@setOnCheckedChangeListener
+                selected = picked
+                detail.text = activity.getString(picked.detailRes)
+            }
+
+            box.addView(radioGroup)
+            box.addView(detail)
+            scroll.addView(box)
+
+            dismissEditors()
+            val shown = AlertDialog.Builder(activity)
+                .setTitle(titleRes)
+                .setView(scroll)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.tune_preset_apply) { _, _ ->
+                    if (Link.provider == null) {
+                        val updated = selected.applyTo(SyncTuning.load(choices))
+                        updated.save(choices)
+                        render(idle = true)
+                        Toast.makeText(
+                            activity,
+                            activity.getString(R.string.tune_preset_applied, activity.getString(selected.titleRes)),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                .create()
+            editDialog = shown
+            shown.setOnDismissListener { if (editDialog === shown) editDialog = null }
+            shown.show()
+        }
+        row.addView(btn)
+        row.addView(helpButton(titleRes, helpRes, tag))
+        container.addView(row)
+        valueControls.add(btn)
+        updaters.add {
+            val matched = TuningPresets.match(transport, SyncTuning.load(choices))
+            val label = matched?.titleRes?.let(activity::getString)
+                ?: activity.getString(R.string.tune_preset_custom)
+            btn.text = "${activity.getString(titleRes)}\n$label"
+        }
+    }
+
     fun confirmReset(titleRes: Int, messageRes: Int, action: () -> Unit) {
         if (Link.provider != null) return
         dismissEditors()
@@ -475,6 +578,20 @@ internal class TuningUi(
             R.string.tune_a_setup_timeout_title, R.string.tune_a_setup_timeout_help,
             30, 300, ProviderTuning.DEFAULT.providerSetupTimeoutSec, ::sec,
             { a().providerSetupTimeoutSec }, { v -> updateA { it.copy(providerSetupTimeoutSec = v) } })
+
+        // Group B0: Presets by transport (expanded by default)
+        val bodyBPresets = attachGroup(
+            R.id.group_b_presets_header, R.id.group_b_presets_title, R.id.group_b_presets_summary,
+            R.id.group_b_presets_body, R.string.tune_group_b_presets, R.string.tune_badge_sync,
+            expandedInitially = true,
+            modifiedCount = { TuningPresets.nonDefaultTransportCount(s()) }
+        )
+        addPresetRow(bodyBPresets, "preset_aware", PresetTransport.AWARE,
+            R.string.tune_preset_aware_row, R.string.tune_preset_aware_help)
+        addPresetRow(bodyBPresets, "preset_classic", PresetTransport.CLASSIC,
+            R.string.tune_preset_classic_row, R.string.tune_preset_classic_help)
+        addPresetRow(bodyBPresets, "preset_coded", PresetTransport.CODED,
+            R.string.tune_preset_coded_row, R.string.tune_preset_coded_help)
 
         // Group B1: DNS & App Connectivity (expanded by default)
         attachGroup(
