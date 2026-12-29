@@ -504,4 +504,197 @@ class TransferSessionTest {
             }
         }
     }
+
+    @Test fun blockQuicFiltersOnlyUdp443AndAllowsTcp443AndDns() {
+        val quic = ByteArray(1200).apply {
+            this[0] = 0x45
+            this[2] = (size ushr 8).toByte()
+            this[3] = size.toByte()
+            this[8] = 64
+            this[9] = 17
+            byteArrayOf(10, 0, 0, 2).copyInto(this, 12)
+            byteArrayOf(8, 8, 4, 4).copyInto(this, 16)
+            this[20] = 0xc0.toByte(); this[21] = 0x01
+            this[22] = 0x01; this[23] = 0xbb.toByte() // dst port 443
+            val udpLen = size - 20
+            this[24] = (udpLen ushr 8).toByte(); this[25] = udpLen.toByte()
+        }
+        assertTrue(Frames.isQuic(quic, quic.size))
+        val firstFragment = quic.clone().apply { this[6] = 0x20; this[7] = 0x00 } // MF=1, offset=0
+        assertTrue(Frames.isQuic(firstFragment, firstFragment.size))
+        val nonFirstFragment = quic.clone().apply { this[6] = 0x00; this[7] = 0x01 } // offset=8 bytes
+        assertFalse(Frames.isQuic(nonFirstFragment, nonFirstFragment.size))
+        val tcp443 = ByteArray(40).apply {
+            this[0] = 0x45
+            this[3] = 40
+            this[8] = 64
+            this[9] = 6
+            byteArrayOf(10, 0, 0, 2).copyInto(this, 12)
+            byteArrayOf(8, 8, 4, 4).copyInto(this, 16)
+            this[20] = 0xc0.toByte(); this[21] = 0x02
+            this[22] = 0x01; this[23] = 0xbb.toByte() // dst port 443
+            this[32] = 0x50
+            this[33] = 0x02
+        }
+        val dns53 = ByteArray(40).apply {
+            this[0] = 0x45
+            this[3] = 40
+            this[8] = 64
+            this[9] = 17
+            byteArrayOf(10, 0, 0, 2).copyInto(this, 12)
+            byteArrayOf(8, 8, 8, 8).copyInto(this, 16)
+            this[20] = 0xc0.toByte(); this[21] = 0x03
+            this[23] = 53
+            this[25] = 20
+        }
+        val tun = TestTun()
+        TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
+            session.attempt().use { it.attach({ tun }) { _, _ -> } }
+            provider(true).use { host ->
+                Transfer(
+                    protect = { true }, establish = { null },
+                    active = { b.add("active") }, failure = { fault, _ -> b.add(fault.name) },
+                    enhanced = true, window = null, accepted = { b.add(it.toString()) },
+                    tunnel = session, blockQuic = true
+                ).use { guest ->
+                    listener().use { server ->
+                        guest.connect(InetSocketAddress(local, server.localPort)) {}
+                        host.bridge(server.accept(), server.localPort)
+                        server.accept().use { relay ->
+                            relay.soTimeout = 3000
+                            DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)
+                            assertEquals("active", a.next())
+                            assertEquals(window.toString(), b.next())
+                            assertEquals("active", b.next())
+
+                            tun.send(quic)
+                            tun.send(tcp443)
+                            tun.send(dns53)
+                            val forwarded = ByteArray(tcp443.size + dns53.size)
+                            DataInputStream(relay.getInputStream()).readFully(forwarded)
+                            assertArrayEquals(tcp443 + dns53, forwarded)
+                            assertEquals(1L, guest.sample().filtered)
+                            assertEquals(forwarded.size.toLong(), guest.sample().sent)
+                            assertNull(guest.sample().ackDelay)
+                            assertNull(host.sample().ackSavedBytes)
+                            host.requestStop()
+                            host.close()
+                            assertEquals("REMOTE_STOP", b.next())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun dnsCacheWorksOnAwareAndClassicWithSentRetries() {
+        val dnsServer = InetAddress.getByName("1.1.1.1")
+        val clientIp = InetAddress.getByName("10.0.0.2")
+        fun dnsPacket(reply: Boolean, txId: Int, clientPort: Int): ByteArray {
+            val qname = byteArrayOf(7) + "example".toByteArray() + byteArrayOf(3) + "com".toByteArray() + byteArrayOf(0)
+            val dns = if (!reply) {
+                byteArrayOf((txId ushr 8).toByte(), txId.toByte(), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0) +
+                    qname + byteArrayOf(0, 1, 0, 1)
+            } else {
+                byteArrayOf((txId ushr 8).toByte(), txId.toByte(), 0x81.toByte(), 0x80.toByte(), 0, 1, 0, 1, 0, 0, 0, 0) +
+                    qname + byteArrayOf(0, 1, 0, 1, 0xc0.toByte(), 0x0c, 0, 1, 0, 1, 0, 0, 0, 120, 0, 4, 93, 184.toByte(), 216.toByte(), 34)
+            }
+            val total = 28 + dns.size
+            val udpLen = 8 + dns.size
+            val src = if (reply) dnsServer else clientIp
+            val dst = if (reply) clientIp else dnsServer
+            val srcPort = if (reply) 53 else clientPort
+            val dstPort = if (reply) clientPort else 53
+            return ByteArray(total).apply {
+                this[0] = 0x45
+                this[2] = (total ushr 8).toByte(); this[3] = total.toByte()
+                this[8] = 64; this[9] = 17
+                src.address.copyInto(this, 12); dst.address.copyInto(this, 16)
+                this[20] = (srcPort ushr 8).toByte(); this[21] = srcPort.toByte()
+                this[22] = (dstPort ushr 8).toByte(); this[23] = dstPort.toByte()
+                this[24] = (udpLen ushr 8).toByte(); this[25] = udpLen.toByte()
+                dns.copyInto(this, 28)
+            }
+        }
+
+        for (method in listOf(null, Transport.CLASSIC)) {
+            val now = java.util.concurrent.atomic.AtomicLong(1_000L)
+            val tun = TestTun()
+            val cache = DnsCache(listOf(dnsServer), now::get)
+            TunnelSession { fault, _ -> b.add(fault.name) }.use { session ->
+                session.attempt().use { it.attach({ tun }) { _, _ -> } }
+                provider(true).use { host ->
+                    Transfer(
+                        protect = { true }, establish = { null },
+                        active = { b.add("active") }, failure = { fault, _ -> b.add(fault.name) },
+                        dnsCache = cache, enhanced = true, window = null,
+                        accepted = { b.add(it.toString()) }, tunnel = session
+                    ).use { guest ->
+                        listener().use { server ->
+                            if (method == null) {
+                                guest.connect(InetSocketAddress(local, server.localPort)) {}
+                                host.bridge(server.accept(), server.localPort)
+                            } else {
+                                val outbound = Socket(local, server.localPort)
+                                val inbound = server.accept()
+                                guest.bluetooth(stream(outbound), false, method, code)
+                                host.bluetooth(stream(inbound), true, method, code, server.localPort)
+                            }
+                            server.accept().use { relay ->
+                                relay.soTimeout = 3000
+                                DataOutputStream(relay.getOutputStream()).writeInt(0x03020100)
+                                assertEquals("active", a.next())
+                                assertEquals(window.toString(), b.next())
+                                assertEquals("active", b.next())
+
+                                val q1 = dnsPacket(false, 0x2001, 52001)
+                                val q2 = dnsPacket(false, 0x2002, 52002)
+                                tun.send(q1)
+                                // Wait for q1 to reach relay (proving notifyDnsSent runs after write).
+                                val firstRecv = ByteArray(q1.size)
+                                DataInputStream(relay.getInputStream()).readFully(firstRecv)
+                                assertArrayEquals(q1, firstRecv)
+
+                                // Coalesce before retry window elapses (send another non-DNS marker to flush).
+                                tun.send(q2)
+                                tun.send(udp)
+                                val afterCoalesce = ByteArray(udp.size)
+                                DataInputStream(relay.getInputStream()).readFully(afterCoalesce)
+                                assertArrayEquals(udp, afterCoalesce)
+                                assertEquals(1L, cache.coalesced)
+
+                                // Advance past retry delay; retry forwards only because sent() recorded sentAt.
+                                now.addAndGet(7_000L)
+                                val qRetry = dnsPacket(false, 0x2003, 52003)
+                                tun.send(qRetry)
+                                val retryRecv = ByteArray(qRetry.size)
+                                DataInputStream(relay.getInputStream()).readFully(retryRecv)
+                                assertArrayEquals(qRetry, retryRecv)
+
+                                // Reply fans out and populates cache.
+                                val r = dnsPacket(true, 0x2003, 52003)
+                                relay.getOutputStream().write(r)
+                                val ports = (1..3).map {
+                                    val pkt = requireNotNull(tun.incoming.next())
+                                    ((pkt[22].toInt() and 0xff) shl 8) or (pkt[23].toInt() and 0xff)
+                                }.toSet()
+                                assertEquals(setOf(52001, 52002, 52003), ports)
+
+                                // Subsequent query hits cache directly without wire traffic.
+                                val qHit = dnsPacket(false, 0x2004, 52004)
+                                tun.send(qHit)
+                                val hit = requireNotNull(tun.incoming.next())
+                                assertEquals(52004, ((hit[22].toInt() and 0xff) shl 8) or (hit[23].toInt() and 0xff))
+                                assertEquals(1L, cache.hits)
+
+                                host.requestStop()
+                                host.close()
+                                assertEquals("REMOTE_STOP", b.next())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

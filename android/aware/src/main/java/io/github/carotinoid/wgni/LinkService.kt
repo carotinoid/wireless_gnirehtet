@@ -498,7 +498,12 @@ class LinkService : VpnService() {
         } else finish(message)
     }
 
-    internal fun vpnBuilder(network: Network?, servers: List<InetAddress>, mtu: Int = 1500): Builder {
+    internal fun vpnBuilder(
+        network: Network?,
+        servers: List<InetAddress>,
+        mtu: Int = 1500,
+        allowedApps: Set<String> = emptySet()
+    ): Builder {
         require(servers.isNotEmpty())
         val builder = Builder().setSession(labels.getString(R.string.app_name))
             .addAddress(InetAddresses.parseNumericAddress("10.0.0.2"), 32)
@@ -506,6 +511,18 @@ class LinkService : VpnService() {
             .setMtu(mtu.coerceIn(576, 1500)).setBlocking(false)
         // Only Aware has an IP socket and a corresponding Android Network.
         if (network != null) builder.setUnderlyingNetworks(arrayOf(network))
+        if (allowedApps.isNotEmpty()) {
+            val targets = LinkedHashSet(allowedApps)
+            targets.add(packageName)
+            for (pkg in targets) {
+                try {
+                    if (pkg != packageName) packageManager.getApplicationInfo(pkg, 0)
+                    builder.addAllowedApplication(pkg)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    // Ignore uninstalled apps; packageName guarantees the list stays non-empty.
+                }
+            }
+        }
         servers.forEach { builder.addDnsServer(it) }
         return builder
     }
@@ -1270,12 +1287,12 @@ class LinkService : VpnService() {
             var attemptSynced = false
             return Transfer(
                 protect = { protect(it) },
-                establish = { vpnBuilder(network, servers, if (attemptSynced) receiverTuning.vpnMtu else 1500).establish() },
+                establish = { vpnBuilder(network, servers, if (attemptSynced) receiverTuning.vpnMtu else 1500, receiverTuning.vpnAllowedApps).establish() },
                 tunnel = requireNotNull(tunnel), enhanced = true, window = requireNotNull(window),
                 standby = session, beforeAttach = { takeTunnel(network) },
                 allowCompanion = method.isBluetooth && companionAvailable(host = false),
                 onOffers = { offers = it }, dnsMonitor = monitor,
-                dnsCache = if (method == Transport.CODED && receiverTuning.dnsCacheEnabled) {
+                dnsCache = if (receiverTuning.dnsCacheEnabled) {
                     DnsCache(servers, receiverTuning.dnsCacheMaxEntries, receiverTuning.dnsCacheMaxTtlSec)
                 } else null,
                 allowTuning = true,
@@ -1286,6 +1303,7 @@ class LinkService : VpnService() {
                 },
                 tunRetryEnabled = receiverTuning.codedTunRetryEnabled,
                 tunRetryBudgetMs = receiverTuning.codedTunRetryBudgetMs,
+                blockQuic = receiverTuning.blockQuic,
                 checkQuality = { main.post { if (live()) checkQuality() } },
                 failure = { issue, error -> main.post { fail(issue.message, issue, error) } },
                 active = { main.post {
@@ -1508,7 +1526,7 @@ class LinkService : VpnService() {
         }
         return Transfer(
             protect = { protect(it) },
-            establish = { vpnBuilder(network, servers, if (attemptSynced) receiverTuning.vpnMtu else 1500).establish() },
+            establish = { vpnBuilder(network, servers, if (attemptSynced) receiverTuning.vpnMtu else 1500, receiverTuning.vpnAllowedApps).establish() },
             tunnel = tunnel,
             enhanced = enhanced,
             window = window,
@@ -1524,7 +1542,7 @@ class LinkService : VpnService() {
                 if (current(attempt) && active && pendingSwitch == target) declined(target)
             } },
             dnsMonitor = dnsMonitor,
-            dnsCache = if (!host && transport == Transport.CODED && receiverTuning.dnsCacheEnabled) {
+            dnsCache = if (!host && receiverTuning.dnsCacheEnabled) {
                 DnsCache(servers, receiverTuning.dnsCacheMaxEntries, receiverTuning.dnsCacheMaxTtlSec)
             } else null,
             allowTuning = if (host) providerTuning.allowPeerTuning else true,
@@ -1535,6 +1553,7 @@ class LinkService : VpnService() {
             },
             tunRetryEnabled = receiverTuning.codedTunRetryEnabled,
             tunRetryBudgetMs = receiverTuning.codedTunRetryBudgetMs,
+            blockQuic = receiverTuning.blockQuic,
             checkQuality = { main.post { if (current(attempt) && active) checkQuality() } },
             active = { main.post {
                 if (current(attempt)) {

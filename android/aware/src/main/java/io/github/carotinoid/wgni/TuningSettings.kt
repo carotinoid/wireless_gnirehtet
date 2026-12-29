@@ -101,7 +101,9 @@ internal data class ReceiverTuning(
     val codedTunRetryEnabled: Boolean = true,
     val codedTunRetryBudgetMs: Int = 24,
     val receiverSetupTimeoutSec: Int = 120,
-    val autoSwitchHeadStartSec: Int = 8
+    val autoSwitchHeadStartSec: Int = 8,
+    val blockQuic: Boolean = false,
+    val vpnAllowedApps: Set<String> = emptySet()
 ) {
     fun sanitized() = copy(
         vpnMtu = vpnMtu.coerceIn(576, 1500),
@@ -110,14 +112,15 @@ internal data class ReceiverTuning(
         dnsSlowAlertSec = dnsSlowAlertSec.coerceIn(2, 30),
         codedTunRetryBudgetMs = codedTunRetryBudgetMs.coerceIn(5, 100),
         receiverSetupTimeoutSec = receiverSetupTimeoutSec.coerceIn(30, 300),
-        autoSwitchHeadStartSec = autoSwitchHeadStartSec.coerceIn(0, 30)
+        autoSwitchHeadStartSec = autoSwitchHeadStartSec.coerceIn(0, 30),
+        vpnAllowedApps = vpnAllowedApps.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.toSortedSet()
     )
 
     fun isDefault() = sanitized() == DEFAULT
 
     fun save(prefs: SharedPreferences) {
         val clean = sanitized()
-        prefs.edit()
+        val editor = prefs.edit()
             .putInt(KEY_VPN_MTU, clean.vpnMtu)
             .putBoolean(KEY_DNS_CACHE, clean.dnsCacheEnabled)
             .putInt(KEY_DNS_CACHE_ENTRIES, clean.dnsCacheMaxEntries)
@@ -127,7 +130,10 @@ internal data class ReceiverTuning(
             .putInt(KEY_TUN_RETRY_BUDGET, clean.codedTunRetryBudgetMs)
             .putInt(KEY_SETUP_TIMEOUT, clean.receiverSetupTimeoutSec)
             .putInt(KEY_AUTO_SWITCH_HEAD_START, clean.autoSwitchHeadStartSec)
-            .apply()
+            .putBoolean(KEY_BLOCK_QUIC, clean.blockQuic)
+        if (clean.vpnAllowedApps.isEmpty()) editor.remove(KEY_VPN_ALLOWED_APPS)
+        else editor.putStringSet(KEY_VPN_ALLOWED_APPS, LinkedHashSet(clean.vpnAllowedApps))
+        editor.apply()
     }
 
     companion object {
@@ -141,6 +147,8 @@ internal data class ReceiverTuning(
         private const val KEY_TUN_RETRY_BUDGET = "tune_b_coded_tun_retry_budget_ms"
         private const val KEY_SETUP_TIMEOUT = "tune_b_setup_timeout_sec"
         private const val KEY_AUTO_SWITCH_HEAD_START = "tune_b_auto_switch_head_start_sec"
+        private const val KEY_BLOCK_QUIC = "tune_b_block_quic"
+        private const val KEY_VPN_ALLOWED_APPS = "tune_b_vpn_allowed_apps"
 
         fun load(prefs: SharedPreferences) = ReceiverTuning(
             vpnMtu = prefs.getInt(KEY_VPN_MTU, DEFAULT.vpnMtu),
@@ -151,7 +159,9 @@ internal data class ReceiverTuning(
             codedTunRetryEnabled = prefs.getBoolean(KEY_TUN_RETRY, DEFAULT.codedTunRetryEnabled),
             codedTunRetryBudgetMs = prefs.getInt(KEY_TUN_RETRY_BUDGET, DEFAULT.codedTunRetryBudgetMs),
             receiverSetupTimeoutSec = prefs.getInt(KEY_SETUP_TIMEOUT, DEFAULT.receiverSetupTimeoutSec),
-            autoSwitchHeadStartSec = prefs.getInt(KEY_AUTO_SWITCH_HEAD_START, DEFAULT.autoSwitchHeadStartSec)
+            autoSwitchHeadStartSec = prefs.getInt(KEY_AUTO_SWITCH_HEAD_START, DEFAULT.autoSwitchHeadStartSec),
+            blockQuic = prefs.getBoolean(KEY_BLOCK_QUIC, DEFAULT.blockQuic),
+            vpnAllowedApps = prefs.getStringSet(KEY_VPN_ALLOWED_APPS, null)?.toSet().orEmpty()
         ).sanitized()
 
         fun reset(prefs: SharedPreferences) {
@@ -165,6 +175,8 @@ internal data class ReceiverTuning(
                 .remove(KEY_TUN_RETRY_BUDGET)
                 .remove(KEY_SETUP_TIMEOUT)
                 .remove(KEY_AUTO_SWITCH_HEAD_START)
+                .remove(KEY_BLOCK_QUIC)
+                .remove(KEY_VPN_ALLOWED_APPS)
                 .apply()
         }
     }

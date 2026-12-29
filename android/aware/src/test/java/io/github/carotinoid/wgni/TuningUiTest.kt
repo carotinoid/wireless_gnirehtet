@@ -211,6 +211,97 @@ class TuningUiTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun blockQuicAndPerAppVpnControlsPersistLockAndReset() {
+        val pm = shadowOf(app.packageManager)
+        fun installLauncherApp(pkg: String, label: String) {
+            val info = android.content.pm.PackageInfo().apply {
+                packageName = pkg
+                applicationInfo = android.content.pm.ApplicationInfo().apply {
+                    packageName = pkg
+                    nonLocalizedLabel = label
+                }
+            }
+            val act = android.content.pm.ActivityInfo().apply {
+                packageName = pkg
+                name = "$pkg.MainActivity"
+                applicationInfo = info.applicationInfo
+                nonLocalizedLabel = label
+            }
+            pm.installPackage(info)
+            pm.addOrUpdateActivity(act)
+            val filter = android.content.IntentFilter(android.content.Intent.ACTION_MAIN).apply {
+                addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            }
+            pm.addIntentFilterForActivity(android.content.ComponentName(pkg, act.name), filter)
+        }
+        installLauncherApp("com.example.browser", "Sample Browser")
+        installLauncherApp("com.example.chat", "Sample Chat")
+
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        var screen = controller.get()
+        var root = screen.findViewById<View>(R.id.root)
+
+        val quic = root.findViewWithTag<CheckBox>("b_block_quic")
+        assertFalse(quic.isChecked)
+        quic.performClick()
+        assertTrue(ReceiverTuning.load(options).blockQuic)
+
+        val appsBtn = root.findViewWithTag<Button>("b_vpn_apps")
+        assertTrue(appsBtn.text.contains("모든 앱"))
+        appsBtn.performClick()
+        main.idle()
+        val dialog = ShadowAlertDialog.getLatestAlertDialog()
+        val decor = dialog.window!!.decorView
+        val search = decor.findViewWithTag<EditText>("vpn_apps_search")
+        val browserBox = decor.findViewWithTag<CheckBox>("vpn_app_com.example.browser")
+        val chatBox = decor.findViewWithTag<CheckBox>("vpn_app_com.example.chat")
+        assertNotNull(search)
+        assertNotNull(browserBox)
+        assertNotNull(chatBox)
+
+        search.setText("browser")
+        main.idle()
+        assertEquals(View.VISIBLE, browserBox.visibility)
+        assertEquals(View.GONE, chatBox.visibility)
+        browserBox.performClick()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertEquals(setOf("com.example.browser"), ReceiverTuning.load(options).vpnAllowedApps)
+        assertTrue(appsBtn.text.contains("1개"))
+
+        controller.recreate()
+        screen = controller.get()
+        root = screen.findViewById<View>(R.id.root)
+        assertTrue(root.findViewWithTag<CheckBox>("b_block_quic").isChecked)
+        assertTrue(root.findViewWithTag<Button>("b_vpn_apps").text.contains("1개"))
+
+        // Active session locks both controls.
+        Link.show(R.string.active, false)
+        assertFalse(root.findViewWithTag<View>("b_block_quic").isEnabled)
+        assertFalse(root.findViewWithTag<View>("b_vpn_apps").isEnabled)
+        Link.show(R.string.idle)
+        assertTrue(root.findViewWithTag<View>("b_block_quic").isEnabled)
+        assertTrue(root.findViewWithTag<View>("b_vpn_apps").isEnabled)
+
+        // Neutral button clears back to all apps.
+        root.findViewWithTag<Button>("b_vpn_apps").performClick()
+        main.idle()
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        main.idle()
+        assertTrue(ReceiverTuning.load(options).vpnAllowedApps.isEmpty())
+        assertTrue(root.findViewWithTag<Button>("b_vpn_apps").text.contains("모든 앱"))
+
+        // Re-select and verify B reset clears both fields.
+        ReceiverTuning(blockQuic = true, vpnAllowedApps = setOf("com.example.chat")).save(options)
+        screen.findViewById<Button>(R.id.b_reset_defaults).performClick()
+        main.idle()
+        ShadowAlertDialog.getLatestAlertDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertFalse(ReceiverTuning.load(options).blockQuic)
+        assertTrue(ReceiverTuning.load(options).vpnAllowedApps.isEmpty())
+        controller.pause().stop().destroy()
+    }
+
     private fun findEditText(view: View): EditText? {
         if (view is EditText) return view
         if (view is android.view.ViewGroup) {

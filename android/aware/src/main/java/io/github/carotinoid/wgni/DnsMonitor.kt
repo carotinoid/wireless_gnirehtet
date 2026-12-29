@@ -109,7 +109,6 @@ internal class DnsMonitor(
     fun deliveryFailed(packet: ByteArray, size: Int) = retire(packet, size, dropped = true)
 
     private fun retire(packet: ByteArray, size: Int, dropped: Boolean) {
-        if (!coded) return
         val key = key(packet, size, true) ?: return
         synchronized(this) {
             if (closed) return

@@ -229,4 +229,14 @@ class DnsMonitorTest {
         assertTrue(changes.isEmpty())
         assertEquals(DnsSample(), monitor.sample())
     }
+
+    @Test fun nonCodedSatisfiedSyntheticReplyRetiresPendingRequestWithoutWarning() {
+        observe(packet(false, id = 42))
+        main.idleFor(Duration.ofSeconds(1))
+        monitor.satisfied(packet(true, id = 42), 40)
+        main.idleFor(Duration.ofSeconds(8))
+        assertEquals(0, monitor.sample().pending)
+        assertEquals(0, monitor.sample().slow)
+        assertTrue(changes.isEmpty())
+    }
 }

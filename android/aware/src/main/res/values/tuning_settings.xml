@@ -149,11 +149,23 @@
     <string name="tune_b_non_coded_split_title">Download TCP split (Aware / Classic)</string>
     <string name="tune_b_non_coded_split_help">Scope · Auto-synced to A\nDefault · Off (0 B; Range · 0 or 512–1500 B)\n\nOptionally splits downstream TCP packets on Wi-Fi Aware and Bluetooth Classic to a fixed max IP size. When VPN MTU &lt; 1500, A also respects that MTU automatically.\n\nEffect · Useful for testing smaller segment sizes on Classic/Aware. Off leaves relay packets untouched for maximum throughput.</string>
 
-    <string name="tune_b_dns_cache_title">LE Coded DNS cache &amp; coalescing</string>
-    <string name="tune_b_dns_cache_help">Scope · B only\nDefault · On\n\nCaches positive UDP/53 replies in memory on B during an LE Long Range connection and merges identical in-flight queries.\n\nEffect · Greatly cuts repeated DNS lookups over slow links. Turn Off to forward every query directly to A.</string>
+    <string name="tune_b_dns_cache_title">DNS cache &amp; coalescing (All transports)</string>
+    <string name="tune_b_dns_cache_help">Scope · B only\nDefault · On\n\nCaches positive UDP/53 replies in memory on B for Wi-Fi Aware, Bluetooth Classic, and LE Long Range connections and merges identical in-flight queries.\n\nEffect · Greatly cuts repeated DNS lookups on slow or fringe links. Turn Off to forward every query directly to A.</string>
 
     <string name="tune_b_dns_cache_entries_title">DNS cache max entries</string>
-    <string name="tune_b_dns_cache_entries_help">Scope · B only\nDefault · 512 (Range · 32–2048)\n\nMaximum number of cached DNS answers held in memory while connected over LE Long Range.\n\nEffect · Larger caches reduce misses across many domains; smaller caches use slightly less memory.</string>
+    <string name="tune_b_dns_cache_entries_help">Scope · B only\nDefault · 512 (Range · 32–2048)\n\nMaximum number of cached DNS answers held in memory while connected.\n\nEffect · Larger caches reduce misses across many domains; smaller caches use slightly less memory.</string>
+
+    <string name="tune_b_vpn_apps_title">Allowed apps (Per-App VPN)</string>
+    <string name="tune_b_vpn_apps_help">Scope · B only\nDefault · All apps\n\nRestricts B’s VPN tunnel to only the selected apps (WGNI itself stays included for its internet check). Unselected background apps cannot send traffic through the tunnel.\n\nEffect · Stops background bursts on 1 Mbps or fringe wireless links. Selecting no apps routes all apps through the VPN.</string>
+    <string name="tune_vpn_apps_dialog_title">Select apps for VPN</string>
+    <string name="tune_vpn_apps_search">Filter by app name or package</string>
+    <string name="tune_vpn_apps_all">All apps</string>
+    <string name="tune_vpn_apps_all_summary">All apps (default)</string>
+    <string name="tune_vpn_apps_count">%1$d apps selected</string>
+    <string name="tune_vpn_apps_empty">No matching apps</string>
+
+    <string name="tune_b_block_quic_title">Block QUIC (UDP/443)</string>
+    <string name="tune_b_block_quic_help">Scope · B only\nDefault · Off\n\nDrops outbound UDP/443 (HTTP/3 / QUIC) packets on B before they enter the wireless tunnel so browsers and apps fall back to flow-controlled TCP HTTPS.\n\nEffect · Prevents large unthrottled QUIC bursts from saturating slow (1 Mbps) or fringe Wi-Fi Aware links. Turn Off if an app requires UDP/443.</string>
 
     <string name="tune_b_dns_cache_ttl_title">DNS cache max TTL</string>
     <string name="tune_b_dns_cache_ttl_help">Scope · B only\nDefault · 300 s (Range · 30–1800 s)\n\nUpper cap on how long positive DNS answers stay cached on B (still bounded by the record’s own TTL).\n\nEffect · Higher TTLs avoid re-querying unchanged records; lower TTLs pick up IP changes faster.</string>

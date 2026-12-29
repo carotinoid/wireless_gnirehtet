@@ -64,6 +64,11 @@ internal object Frames {
     fun allowedDestination(a: Int, b: Int, c: Int, d: Int) =
         a in 1..223 && a != 127 && !(a == 169 && b == 254) &&
             !(a == 10 && b == 0 && (c == 0 || c == 2) && d == 2)
+
+    fun isQuic(buf: ByteArray, size: Int): Boolean =
+        size >= 28 && byte(buf[0]) == 0x45 && byte(buf[9]) == 17 &&
+            (byte(buf[6]) and 0x1f) == 0 && byte(buf[7]) == 0 &&
+            byte(buf[22]) * 256 + byte(buf[23]) == 443
 }
 
 // WG01 offers a window, WG02 adds method selection, WG03 adds a standby token.
@@ -78,6 +83,7 @@ private const val TUNING_ACK = 1
 private const val PROBE = 8
 private const val PROBE_OK = 9
 private const val RELAY_PORT = 31416
+private const val AWARE_SEND_BUFFER_BYTES = 131_072
 
 // One transfer attempt. Byte counts include only complete IPv4 frames on the
 // peer stream, excluding handshakes, record overhead and control signals.
@@ -126,7 +132,8 @@ internal class Transfer(
     private val localTuning: SyncTuning? = null,
     private val onTuning: (SyncTuning, Boolean) -> Unit = { _, _ -> },
     private val tunRetryEnabled: Boolean = true,
-    private val tunRetryBudgetMs: Int = 24
+    private val tunRetryBudgetMs: Int = 24,
+    private val blockQuic: Boolean = false
 ) : Closeable {
     private val offers = offers.toSet()
     private val workers = Executors.newFixedThreadPool(2)
@@ -137,6 +144,7 @@ internal class Transfer(
     @Volatile private var wire: PeerWire? = null
     private var bluetoothTransport: Transport? = null
     @Volatile private var batcher: ClassicBatcher? = null
+    @Volatile private var awareSender: AwareSender? = null
     // The radio owner keeps lifetime control, including on a handover. A
     // short-lived helper never reaches activateCoded or sends a coding hint.
     private var coded: CodedLink? = null
@@ -224,6 +232,7 @@ internal class Transfer(
         ended = true
         batcher?.close()
         codedSender?.close()
+        awareSender?.close()
         wire?.requestStop()
     }
 
@@ -234,6 +243,7 @@ internal class Transfer(
         ended = true
         batcher?.close()
         codedSender?.close()
+        awareSender?.close()
         failure(fault, error)
     }
 
@@ -268,6 +278,7 @@ internal class Transfer(
         ended = true
         batcher?.close()
         codedSender?.close()
+        awareSender?.close()
         dnsMonitor?.close()
         dnsCache?.close()
         attempt?.close()
@@ -275,6 +286,22 @@ internal class Transfer(
         resources.forEach { runCatching { it.close() } }
         workers.shutdownNow()
         if (tunnel == null) vpn.close()
+    }
+
+    private fun notifyDnsSent(buf: ByteArray, offset: Int, size: Int) {
+        if (dnsMonitor == null && dnsCache == null) return
+        val end = offset + size
+        var pos = offset
+        while (pos < end) {
+            val len = Frames.completeSize(buf, pos, end)
+            if (len == 0) return
+            if (buf[pos + 9].toInt() == 17) {
+                val frame = if (pos == 0) buf else buf.copyOfRange(pos, pos + len)
+                dnsMonitor?.sent(frame, len)
+                dnsCache?.sent(frame, len)
+            }
+            pos += len
+        }
     }
 
     // The relay ID and window handshake are unbuffered. Only after both are
@@ -310,18 +337,21 @@ internal class Transfer(
         }
         when (bluetoothTransport) {
             Transport.CLASSIC -> batcher = ClassicBatcher(host, { buf, offset, size, saved ->
-                sendBatch(buf, offset, size, saved)
+                val written = sendBatch(buf, offset, size, saved)
+                if (!host && written > 0) notifyDnsSent(buf, offset, size)
             }, { fail(Fault.PEER_WRITE, it) }, tuning = tuning)
             Transport.CODED -> codedSender = CodedSender(host, { buf, size, saved ->
                 val written = sendBatch(buf, 0, size, saved)
                 // B writes one packet per record. Allow duplicate forwarding
                 // only after a completed write, even for a non-priority query.
-                if (!host && written > 0 && buf[9].toInt() == 17) {
-                    dnsMonitor?.sent(buf, size)
-                    dnsCache?.sent(buf, size)
-                }
+                if (!host && written > 0) notifyDnsSent(buf, 0, size)
                 written
             }, { fail(Fault.PEER_WRITE, it) }, maxTx = codedTx, tuning = tuning)
+            null -> awareSender = AwareSender(host, { buf, size ->
+                val written = sendBatch(buf, 0, size, 0)
+                if (!host && written > 0) notifyDnsSent(buf, 0, size)
+                written
+            }, { fail(Fault.PEER_WRITE, it) })
             else -> Unit
         }
         wire = peer
@@ -333,6 +363,7 @@ internal class Transfer(
     private fun tcp(socket: Socket): PeerStream {
         socket.keepAlive = true
         socket.tcpNoDelay = true
+        runCatching { socket.sendBufferSize = AWARE_SEND_BUFFER_BYTES }
         return PeerStream(socket)
     }
 
@@ -341,12 +372,14 @@ internal class Transfer(
         codedSender?.let {
             return it.enqueue(packet, size, relay, dnsQuery = dnsCache?.isQuery(packet, size) == true)
         }
+        awareSender?.let { return it.enqueue(packet, size) }
         writingSince = nowMs()
         try {
             val peer = wire
             if (peer == null) {
                 output.write(packet, 0, size)
                 sent += size
+                if (size >= 28 && packet[9].toInt() == 17) notifyDnsSent(packet, 0, size)
             } else {
                 sent += peer.write(packet, size)
             }
@@ -597,6 +630,7 @@ internal class Transfer(
                 step = Fault.RELAY_WRITE
                 // A fast loopback reply can arrive before write() returns.
                 codedSender?.observeQuery(buf, n)
+                awareSender?.observeQuery(buf, n)
                 out.write(buf, 0, n)
             } else filtered++
         }
@@ -712,7 +746,7 @@ internal class Transfer(
                     if (wire == null) return@attach
                 }
                 if (ended) return@attach
-                if (Frames.allowed(packet, size)) {
+                if (Frames.allowed(packet, size) && !(blockQuic && Frames.isQuic(packet, size))) {
                     var fault = Fault.PEER_WRITE
                     try {
                         when (val action = dnsCache?.onQuery(packet, size)) {

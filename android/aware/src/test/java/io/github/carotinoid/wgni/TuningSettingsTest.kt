@@ -31,6 +31,8 @@ class TuningSettingsTest {
         assertEquals(24, b.codedTunRetryBudgetMs)
         assertEquals(120, b.receiverSetupTimeoutSec)
         assertEquals(8, b.autoSwitchHeadStartSec)
+        assertFalse(b.blockQuic)
+        assertTrue(b.vpnAllowedApps.isEmpty())
         assertTrue(b.isDefault())
 
         val s = SyncTuning.DEFAULT
@@ -81,7 +83,9 @@ class TuningSettingsTest {
             codedTunRetryEnabled = false,
             codedTunRetryBudgetMs = 40,
             receiverSetupTimeoutSec = 90,
-            autoSwitchHeadStartSec = 3
+            autoSwitchHeadStartSec = 3,
+            blockQuic = true,
+            vpnAllowedApps = setOf(" com.example.browser ", "", "com.example.chat", "com.example.browser")
         )
         val s = SyncTuning(
             heartbeatIdleSec = 15,
@@ -114,14 +118,22 @@ class TuningSettingsTest {
         b.save(prefs)
         s.save(prefs)
         assertEquals(a, ProviderTuning.load(prefs))
-        assertEquals(b, ReceiverTuning.load(prefs))
+        val expectedB = b.copy(vpnAllowedApps = sortedSetOf("com.example.browser", "com.example.chat"))
+        assertEquals(expectedB, ReceiverTuning.load(prefs))
         assertEquals(s, SyncTuning.load(prefs))
 
         ProviderTuning.reset(prefs)
         assertEquals(ProviderTuning.DEFAULT, ProviderTuning.load(prefs))
-        assertEquals(b, ReceiverTuning.load(prefs))
+        assertEquals(expectedB, ReceiverTuning.load(prefs))
         assertEquals(s, SyncTuning.load(prefs))
 
+        // Saving an empty allowlist removes the stored preference cleanly.
+        expectedB.copy(vpnAllowedApps = emptySet()).save(prefs)
+        assertFalse(prefs.contains("tune_b_vpn_allowed_apps"))
+        assertTrue(ReceiverTuning.load(prefs).vpnAllowedApps.isEmpty())
+
+        // Restore allowlist and verify reset clears both new fields.
+        expectedB.save(prefs)
         ReceiverTuning.reset(prefs)
         SyncTuning.reset(prefs)
         assertEquals(ReceiverTuning.DEFAULT, ReceiverTuning.load(prefs))

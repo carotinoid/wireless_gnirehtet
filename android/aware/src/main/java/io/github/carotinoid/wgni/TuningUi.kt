@@ -2,8 +2,11 @@ package io.github.carotinoid.wgni
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.Intent
 import android.content.SharedPreferences
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -472,6 +475,150 @@ internal class TuningUi(
         }
     }
 
+    private class AppEntry(val packageName: String, val label: String)
+
+    fun addVpnAppsRow(
+        container: LinearLayout,
+        tag: String,
+        titleRes: Int,
+        helpRes: Int,
+        read: () -> Set<String>,
+        write: (Set<String>) -> Unit
+    ) {
+        val row = rowContainer()
+        val btn = Button(activity, null, 0, R.style.Control)
+        btn.layoutParams = LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+        btn.gravity = Gravity.START or Gravity.CENTER_VERTICAL
+        btn.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+        btn.tag = tag
+        btn.setOnClickListener {
+            if (Link.provider != null) return@setOnClickListener
+            val pm = activity.packageManager
+            val initial = read()
+            val selected = LinkedHashSet(initial)
+            val discovered = LinkedHashMap<String, AppEntry>()
+            val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            for (info in pm.queryIntentActivities(query, 0)) {
+                val pkg = info.activityInfo?.packageName ?: continue
+                if (pkg == activity.packageName || pkg in discovered) continue
+                val label = runCatching { info.loadLabel(pm).toString() }.getOrNull()
+                    ?.takeIf { it.isNotBlank() } ?: pkg
+                discovered[pkg] = AppEntry(pkg, label)
+            }
+            for (pkg in initial) {
+                if (pkg == activity.packageName || pkg in discovered) continue
+                val label = runCatching {
+                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+                }.getOrNull()?.takeIf { it.isNotBlank() } ?: pkg
+                discovered[pkg] = AppEntry(pkg, label)
+            }
+            val apps = discovered.values.sortedWith(
+                compareByDescending<AppEntry> { it.packageName in initial }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+                    .thenBy { it.packageName }
+            )
+
+            val rootBox = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(12), dp(20), dp(4))
+            }
+            val search = EditText(activity, null, 0, R.style.Input).apply {
+                hint = activity.getString(R.string.tune_vpn_apps_search)
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER
+                this.tag = "vpn_apps_search"
+            }
+            val scroll = ScrollView(activity).apply {
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = dp(8)
+                }
+            }
+            val listBox = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                this.tag = "vpn_apps_list"
+            }
+            val emptyView = TextView(activity).apply {
+                text = activity.getString(R.string.tune_vpn_apps_empty)
+                textSize = 13f
+                setTextColor(activity.getColor(R.color.secondary))
+                setPadding(0, dp(10), 0, dp(10))
+                this.tag = "vpn_apps_empty"
+            }
+            val checkBoxes = mutableListOf<Pair<AppEntry, CheckBox>>()
+            for (entry in apps) {
+                val cb = CheckBox(activity, null, 0, R.style.Option).apply {
+                    isSaveEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                        topMargin = dp(6)
+                    }
+                    text = if (entry.label == entry.packageName) entry.packageName
+                    else "${entry.label}\n${entry.packageName}"
+                    isChecked = entry.packageName in selected
+                    this.tag = "vpn_app_${entry.packageName}"
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) selected.add(entry.packageName)
+                        else selected.remove(entry.packageName)
+                    }
+                }
+                checkBoxes.add(entry to cb)
+                listBox.addView(cb)
+            }
+            listBox.addView(emptyView)
+            fun applyFilter(raw: String) {
+                val q = raw.trim().lowercase(Locale.ROOT)
+                var visible = 0
+                for ((entry, cb) in checkBoxes) {
+                    val match = q.isEmpty() ||
+                        entry.label.lowercase(Locale.ROOT).contains(q) ||
+                        entry.packageName.lowercase(Locale.ROOT).contains(q)
+                    cb.visibility = if (match) View.VISIBLE else View.GONE
+                    if (match) visible++
+                }
+                emptyView.visibility = if (visible == 0) View.VISIBLE else View.GONE
+            }
+            applyFilter("")
+            search.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: Editable?) = applyFilter(s?.toString().orEmpty())
+            })
+            scroll.addView(listBox)
+            rootBox.addView(search)
+            rootBox.addView(scroll)
+
+            dismissEditors()
+            val shown = AlertDialog.Builder(activity)
+                .setTitle(R.string.tune_vpn_apps_dialog_title)
+                .setView(rootBox)
+                .setNeutralButton(R.string.tune_vpn_apps_all) { _, _ ->
+                    if (Link.provider == null) {
+                        write(emptySet())
+                        render(idle = true)
+                    }
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.save) { _, _ ->
+                    if (Link.provider == null) {
+                        write(LinkedHashSet(selected))
+                        render(idle = true)
+                    }
+                }
+                .create()
+            editDialog = shown
+            shown.setOnDismissListener { if (editDialog === shown) editDialog = null }
+            shown.show()
+        }
+        row.addView(btn)
+        row.addView(helpButton(titleRes, helpRes, tag))
+        container.addView(row)
+        valueControls.add(btn)
+        updaters.add {
+            val current = read()
+            val summary = if (current.isEmpty()) activity.getString(R.string.tune_vpn_apps_all_summary)
+            else activity.getString(R.string.tune_vpn_apps_count, current.size)
+            btn.text = "${activity.getString(titleRes)}\n$summary"
+        }
+    }
+
     fun confirmReset(titleRes: Int, messageRes: Int, action: () -> Unit) {
         if (Link.provider != null) return
         dismissEditors()
@@ -597,8 +744,19 @@ internal class TuningUi(
         attachGroup(
             R.id.group_b_network_header, R.id.group_b_network_title, R.id.group_b_network_summary,
             R.id.group_b_network_body, R.string.tune_group_b_network, R.string.tune_badge_b,
-            expandedInitially = true
+            expandedInitially = true,
+            modifiedCount = {
+                val t = b()
+                listOf(t.vpnAllowedApps.isNotEmpty(), t.blockQuic).count { it }
+            }
         )
+        val rowsBNetwork = activity.findViewById<LinearLayout>(R.id.rows_b_network)
+        addVpnAppsRow(rowsBNetwork, "b_vpn_apps",
+            R.string.tune_b_vpn_apps_title, R.string.tune_b_vpn_apps_help,
+            { b().vpnAllowedApps }, { v -> updateB { it.copy(vpnAllowedApps = v) } })
+        addToggleRow(rowsBNetwork, "b_block_quic",
+            R.string.tune_b_block_quic_title, R.string.tune_b_block_quic_help,
+            { b().blockQuic }, { v -> updateB { it.copy(blockQuic = v) } })
 
         // Group B2: VPN MTU
         val bodyBMtu = attachGroup(

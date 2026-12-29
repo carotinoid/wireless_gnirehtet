@@ -149,11 +149,23 @@
     <string name="tune_b_non_coded_split_title">下行 TCP 分片（Aware / 经典）</string>
     <string name="tune_b_non_coded_split_help">范围 · 自动同步至 A\n默认值 · 关闭（0 B；范围 · 0 或 512–1500 B）\n\n可选在 Wi-Fi Aware 和蓝牙经典上按固定大小拆分下行 TCP 包。当 VPN MTU &lt; 1500 时 A 也会自动遵循该 MTU。\n\n效果 · 适合在经典/Aware 上测试较小包尺寸；关闭保持原始中继包以获最高吞吐。</string>
 
-    <string name="tune_b_dns_cache_title">LE Coded DNS 缓存与合并</string>
-    <string name="tune_b_dns_cache_help">范围 · 仅 B\n默认值 · 开\n\n在 LE 长距离连接期间于 B 内存缓存正向 UDP/53 应答，并合并相同在途查询。\n\n效果 · 显著减少慢速链路上的重复 DNS 查询；关闭则直接转发所有查询。</string>
+    <string name="tune_b_dns_cache_title">DNS 缓存与合并（全部方式）</string>
+    <string name="tune_b_dns_cache_help">范围 · 仅 B\n默认值 · 开\n\n在 Wi-Fi Aware、蓝牙经典与 LE 长距离连接期间于 B 内存缓存正向 UDP/53 应答，并合并相同在途查询。\n\n效果 · 显著减少慢速或弱信号链路上的重复 DNS 查询；关闭则直接转发所有查询。</string>
 
     <string name="tune_b_dns_cache_entries_title">DNS 缓存最大条目数</string>
-    <string name="tune_b_dns_cache_entries_help">范围 · 仅 B\n默认值 · 512（范围 · 32–2048）\n\nLE 长距离连接期间内存中保留的 DNS 应答上限。\n\n效果 · 增大可提高多域名缓存命中率。</string>
+    <string name="tune_b_dns_cache_entries_help">范围 · 仅 B\n默认值 · 512（范围 · 32–2048）\n\n连接期间内存中保留的 DNS 应答上限。\n\n效果 · 增大可提高多域名缓存命中率。</string>
+
+    <string name="tune_b_vpn_apps_title">允许的应用（分应用 VPN）</string>
+    <string name="tune_b_vpn_apps_help">范围 · 仅 B\n默认值 · 全部应用\n\n仅让所选应用走 B 的 VPN 隧道（WGNI 自身会自动包含以便联网测试）。未勾选的后台应用不会占用隧道。\n\n效果 · 可彻底阻止 1 Mbps 限速或边缘无线链路上的后台流量突发。未选择任何应用时默认全部应用。</string>
+    <string name="tune_vpn_apps_dialog_title">选择使用 VPN 的应用</string>
+    <string name="tune_vpn_apps_search">按应用名称或包名搜索</string>
+    <string name="tune_vpn_apps_all">全部应用</string>
+    <string name="tune_vpn_apps_all_summary">全部应用（默认）</string>
+    <string name="tune_vpn_apps_count">已选 %1$d 个应用</string>
+    <string name="tune_vpn_apps_empty">没有匹配的应用</string>
+
+    <string name="tune_b_block_quic_title">拦截 QUIC (UDP/443)</string>
+    <string name="tune_b_block_quic_help">范围 · 仅 B\n默认值 · 关\n\n在进入无线隧道前丢弃 B 端发出的 UDP/443（HTTP/3 / QUIC）数据包，使浏览器和应用回退到受流量控制的 TCP HTTPS。\n\n效果 · 防止大体积 QUIC 突发挤爆慢速（1 Mbps）或边缘 Wi-Fi Aware 链路。若应用必须使用 UDP/443 请关闭。</string>
 
     <string name="tune_b_dns_cache_ttl_title">DNS 缓存最大 TTL</string>
     <string name="tune_b_dns_cache_ttl_help">范围 · 仅 B\n默认值 · 300 秒（范围 · 30–1800 秒）\n\n正向 DNS 应答在 B 上的最长缓存时间（不超过记录自身 TTL）。\n\n效果 · 增大减少重复查询；减小更快获取新 IP。</string>

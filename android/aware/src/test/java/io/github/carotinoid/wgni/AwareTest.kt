@@ -713,6 +713,74 @@ class AwareTest {
         }
     }
 
+    @Test fun vpnBuilderAppliesAllowedAppsAndIncludesSelfWhileIgnoringMissingPackages() {
+        enableReceiver()
+        val pm = shadowOf(app.packageManager)
+        val installed = android.content.pm.PackageInfo().apply {
+            packageName = "com.example.allowed"
+            applicationInfo = android.content.pm.ApplicationInfo().apply { packageName = "com.example.allowed" }
+        }
+        pm.installPackage(installed)
+        val network = requireNotNull(app.getSystemService(ConnectivityManager::class.java)?.activeNetwork)
+        val controller = startWithSavedCode(start.putExtra("host", false))
+        main.idle()
+        val service = controller.get()
+        val addresses = ReflectionHelpers.getField<List<InetAddress>>(service, "dnsServers")
+
+        val emptyBuilder = service.vpnBuilder(network, addresses)
+        val emptyConfig = ReflectionHelpers.getField<Any>(emptyBuilder, "mConfig")
+        assertNull(ReflectionHelpers.getField<List<String>?>(emptyConfig, "allowedApplications"))
+
+        val filteredBuilder = withPackageBinderService(app.packageManager) {
+            service.vpnBuilder(
+                network, addresses, allowedApps = setOf("com.example.allowed", "com.example.missing")
+            )
+        }
+        val filteredConfig = ReflectionHelpers.getField<Any>(filteredBuilder, "mConfig")
+        val allowed = ReflectionHelpers.getField<List<String>>(filteredConfig, "allowedApplications")
+        assertEquals(setOf("com.example.allowed", app.packageName), allowed.toSet())
+        controller.destroy()
+    }
+
+    private fun <T> withPackageBinderService(pm: android.content.pm.PackageManager, block: () -> T): T {
+        val ipmClass = Class.forName("android.content.pm.IPackageManager")
+        val proxy = java.lang.reflect.Proxy.newProxyInstance(
+            ipmClass.classLoader,
+            arrayOf(ipmClass)
+        ) { _, method, args ->
+            if (method.name == "getApplicationInfo") {
+                val pkg = args[0] as String
+                try {
+                    pm.getApplicationInfo(pkg, 0)
+                } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+                    null
+                }
+            } else null
+        } as android.os.IInterface
+        val binder = object : android.os.Binder() {
+            override fun queryLocalInterface(descriptor: String): android.os.IInterface? =
+                if (descriptor == "android.content.pm.IPackageManager") proxy else null
+        }
+        val ssmClass = org.robolectric.shadows.ShadowServiceManager::class.java
+        val map = ReflectionHelpers.getStaticField<MutableMap<String, Any>>(ssmClass, "binderServices")
+        val binderServiceClass = Class.forName("org.robolectric.shadows.ShadowServiceManager\$BinderService")
+        val proxyTypeClass = Class.forName("org.robolectric.shadows.ShadowServiceManager\$BinderProxyType")
+        @Suppress("UNCHECKED_CAST")
+        val proxyType = (proxyTypeClass.enumConstants as Array<Enum<*>>)
+            .first { it.name != "DELEGATING" }
+        val ctor = binderServiceClass.getDeclaredConstructor(
+            Class::class.java, String::class.java, proxyTypeClass, Any::class.java
+        ).apply { isAccessible = true }
+        val entry = ctor.newInstance(ipmClass, "android.content.pm.IPackageManager", proxyType, null)
+        ReflectionHelpers.setField(entry, "cachedBinder", binder)
+        val previous = map.put("package", entry)
+        return try {
+            block()
+        } finally {
+            if (previous == null) map.remove("package") else map["package"] = previous
+        }
+    }
+
     @Test fun invalidDnsStopsOnlyTheReceiverBeforeDiscovery() {
         app.getSharedPreferences("choices", 0).edit().putString("dns_preset", "CUSTOM")
             .putString("dns_primary", "10.0.2.2").apply()

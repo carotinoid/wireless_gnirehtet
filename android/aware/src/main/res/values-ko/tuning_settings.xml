@@ -149,11 +149,23 @@
     <string name="tune_b_non_coded_split_title">다운로드 TCP 분할 (Aware · 클래식)</string>
     <string name="tune_b_non_coded_split_help">적용 범위 · 연결 시 A에 자동 반영\n기본값 · 사용 안 함 (0 B; 범위 · 0 또는 512–1500 B)\n\nWi-Fi Aware와 블루투스 클래식에서도 다운로드 TCP 패킷을 고정 크기로 쪼개 보냅니다. VPN MTU가 1500 미만이면 A가 MTU 상한도 자동 적용합니다.\n\n효과 · 클래식·Aware에서 작은 패킷 크기를 실험할 때 유용합니다. 끄면 릴레이 패킷을 그대로 보내 최대 속도를 유지합니다.</string>
 
-    <string name="tune_b_dns_cache_title">LE Coded DNS 캐시 · 중복 합치기</string>
-    <string name="tune_b_dns_cache_help">적용 범위 · B 전용\n기본값 · 켬\n\n장거리 LE 연결 중 긍정 UDP/53 응답을 B 메모리에 임시 저장하고 진행 중인 동일 질의를 합칩니다.\n\n효과 · 느린 링크에서 반복 DNS 지연을 크게 줄입니다. 끄면 모든 질의를 A로 바로 보냅니다.</string>
+    <string name="tune_b_dns_cache_title">DNS 캐시 · 중복 합치기 (전체 방식)</string>
+    <string name="tune_b_dns_cache_help">적용 범위 · B 전용\n기본값 · 켬\n\nWi-Fi Aware, 블루투스 클래식, 장거리 LE 연결 중 긍정 UDP/53 응답을 B 메모리에 임시 저장하고 진행 중인 동일 질의를 합칩니다.\n\n효과 · 느리거나 불안정한 링크에서 반복 DNS 지연을 크게 줄입니다. 끄면 모든 질의를 A로 바로 보냅니다.</string>
 
     <string name="tune_b_dns_cache_entries_title">DNS 캐시 최대 항목 수</string>
-    <string name="tune_b_dns_cache_entries_help">적용 범위 · B 전용\n기본값 · 512개 (범위 · 32–2048개)\n\n장거리 LE 연결 중 메모리에 유지할 최대 DNS 응답 수입니다.\n\n효과 · 늘리면 많은 도메인에서 캐시 적중률이 올라갑니다.</string>
+    <string name="tune_b_dns_cache_entries_help">적용 범위 · B 전용\n기본값 · 512개 (범위 · 32–2048개)\n\n연결 중 메모리에 유지할 최대 DNS 응답 수입니다.\n\n효과 · 늘리면 많은 도메인에서 캐시 적중률이 올라갑니다.</string>
+
+    <string name="tune_b_vpn_apps_title">VPN 허용 앱 선택 (앱별 VPN)</string>
+    <string name="tune_b_vpn_apps_help">적용 범위 · B 전용\n기본값 · 모든 앱\n\n선택한 앱만 B의 VPN 터널을 사용하도록 제한합니다(연결 확인을 위해 WGNI 자체는 자동 포함됩니다). 선택되지 않은 백그라운드 앱은 터널로 데이터를 보낼 수 없습니다.\n\n효과 · 1 Mbps 저속 회선이나 경계 거리에서 백그라운드 폭주를 원천 차단합니다. 아무 앱도 선택하지 않으면 모든 앱에 적용됩니다.</string>
+    <string name="tune_vpn_apps_dialog_title">VPN을 사용할 앱 선택</string>
+    <string name="tune_vpn_apps_search">앱 이름 또는 패키지 검색</string>
+    <string name="tune_vpn_apps_all">모든 앱</string>
+    <string name="tune_vpn_apps_all_summary">모든 앱 (기본값)</string>
+    <string name="tune_vpn_apps_count">%1$d개 앱 선택됨</string>
+    <string name="tune_vpn_apps_empty">일치하는 앱이 없습니다</string>
+
+    <string name="tune_b_block_quic_title">QUIC 차단 (UDP/443)</string>
+    <string name="tune_b_block_quic_help">적용 범위 · B 전용\n기본값 · 끔\n\nB에서 나가는 UDP/443(HTTP/3 · QUIC) 패킷을 무선 터널 전송 전에 차단해 브라우저와 앱이 흐름제어가 되는 TCP HTTPS로 자동 전환되도록 합니다.\n\n효과 · 저속(1 Mbps) 또는 경계 거리 Wi-Fi Aware 링크가 대형 QUIC 버스트로 포화되는 것을 막습니다. UDP/443이 꼭 필요한 앱을 쓸 때는 끄세요.</string>
 
     <string name="tune_b_dns_cache_ttl_title">DNS 캐시 최대 TTL</string>
     <string name="tune_b_dns_cache_ttl_help">적용 범위 · B 전용\n기본값 · 300초 (범위 · 30–1800초)\n\n캐시된 DNS 응답을 유지할 최대 시간입니다(레코드 자체 TTL을 넘지 않음).\n\n효과 · 높이면 재질의가 줄어들고, 낮추면 IP 변경을 더 빨리 반영합니다.</string>
