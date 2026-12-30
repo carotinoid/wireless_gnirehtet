@@ -99,8 +99,10 @@ class AwareSenderTest {
             failure = { errors.add(it) },
             clock = now::get
         ).use { sender ->
-            for (p in packets) sender.enqueue(p, p.size)
-            for (p in packets) expect(p)
+            for (p in packets) {
+                sender.enqueue(p, p.size)
+                expect(p)
+            }
             assertEquals(0L, sender.udpDropped)
             assertEquals(0, sender.pending())
         }
