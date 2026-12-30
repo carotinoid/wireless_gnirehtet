@@ -53,6 +53,7 @@ class AwareSenderTest {
         udpStaleMs: Long = AwareSender.UDP_STALE_MS,
         action: AwareSender.() -> Unit
     ) {
+        resume.drainPermits()
         var writingFirst = true
         AwareSender(
             host = host,

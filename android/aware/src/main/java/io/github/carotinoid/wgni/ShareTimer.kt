@@ -10,6 +10,7 @@ import android.os.SystemClock
 import java.io.Closeable
 import java.io.DataInputStream
 import java.io.DataOutputStream
+import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -33,24 +34,41 @@ internal class ShareTimer(
     private fun deadline(duration: Int) =
         if (duration == 0) null else SystemClock.elapsedRealtime() + duration * 60_000L
 
+    var durationMinutes = minutes
+        private set
     var deadlineMs = deadline(minutes)
         private set
     val expired get() = deadlineMs?.let { SystemClock.elapsedRealtime() >= it } == true
     private var pending: Long? = null
+    private var pendingMinutes = 0
     val updating get() = pending != null
     private val alarms = requireNotNull(context.getSystemService(AlarmManager::class.java))
     private var alarm: PendingIntent? = null
     private val expire = Runnable { if (!closed && expired) onStop(R.string.timer_expired) }
     var failureInfo: ErrorInfo? = null
         private set
+    // A per-read timeout alone can be extended indefinitely by partial replies.
+    private val pairingTimeout = Runnable {
+        if (!closed) {
+            failureInfo = ErrorInfo(ErrorInfo.Type.TIMEOUT, null)
+            onStop(R.string.timer_relay_error)
+        }
+    }
     private val timeout = Runnable {
         if (!closed && updating) {
             failureInfo = ErrorInfo(ErrorInfo.Type.TIMEOUT, null)
             onStop(R.string.timer_relay_lost)
         }
     }
-    private val control = Socket()
-    private var closed = false
+    private val launchTimeout = Runnable {
+        if (!closed) {
+            failureInfo = ErrorInfo(ErrorInfo.Type.TIMEOUT, null)
+            onStop(R.string.termux_timeout)
+        }
+    }
+    private val wake = Object()
+    @Volatile private var control = Socket()
+    @Volatile private var closed = false
 
     fun matches(intent: Intent) = expired && intent.getLongExtra(DEADLINE, -1) == deadlineMs
 
@@ -99,17 +117,70 @@ internal class ShareTimer(
         check(input.readLong() == initial)
     }
 
-    fun connect(pin: String, onReady: () -> Unit) {
+    fun connect(pin: String, automatic: Boolean = false, onReady: () -> Unit) {
+        main.postDelayed(pairingTimeout, 15_000)
+        if (!automatic) return connectControl(pin, false, onReady)
+        thread(name = "WGNI relay setup", isDaemon = true) {
+            val free = TermuxRelay.portsFree()
+            main.post {
+                // Stop and dispatch are serialized. A delayed preflight from an
+                // old session may never launch a command for its replacement.
+                if (closed) return@post
+                if (expired) return@post onStop(R.string.timer_expired)
+                if (!free) return@post onStop(R.string.termux_busy)
+                val error = TermuxRelay.launch(context)
+                if (error != null) return@post onStop(error)
+                main.postDelayed(launchTimeout, 10_000)
+                connectControl(pin, true, onReady)
+            }
+        }
+    }
+
+    private fun connectControl(pin: String, automatic: Boolean, onReady: () -> Unit) {
         val initial = deadlineMs ?: 0L
         thread(name = "WGNI timer", isDaemon = true) {
             var ready = false
             var failure: ErrorInfo? = null
             try {
-                control.connect(InetSocketAddress("127.0.0.1", PORT), 1500)
+                val address = InetSocketAddress("127.0.0.1", PORT)
+                var delay = 50L
+                while (!closed) {
+                    try {
+                        control.connect(address, 1500)
+                        break
+                    } catch (error: ConnectException) {
+                        if (!automatic) throw error
+                        // Termux is starting. Retry just the local connection,
+                        // never the command or a failed authentication.
+                        runCatching { control.close() }
+                        val shouldStop = synchronized(wake) {
+                            if (closed) true else {
+                                wake.wait(delay)
+                                closed
+                            }
+                        }
+                        if (shouldStop) break
+                        delay = minOf(250L, delay * 2)
+                        val next = Socket()
+                        val aborted = synchronized(wake) {
+                            if (closed) true else {
+                                control = next
+                                false
+                            }
+                        }
+                        if (aborted) {
+                            runCatching { next.close() }
+                            break
+                        }
+                    }
+                }
+                if (closed) return@thread
+                main.removeCallbacks(launchTimeout)
                 control.soTimeout = 10_000
                 val input = DataInputStream(control.getInputStream())
                 authenticate(input, pin, initial)
                 ready = true
+                main.removeCallbacks(pairingTimeout)
                 main.post {
                     if (!closed) {
                         if (expired) onStop(R.string.timer_expired) else onReady()
@@ -143,6 +214,7 @@ internal class ShareTimer(
         if (closed || updating || minutes !in 0..MAX_MINUTES) return
         if (expired) return onStop(R.string.timer_expired)
         val requested = deadline(minutes) ?: 0L
+        pendingMinutes = minutes
         pending = requested
         onChanged()
         main.postDelayed(timeout, 5000)
@@ -162,6 +234,7 @@ internal class ShareTimer(
         if (confirmed != pending) return onStop(R.string.timer_relay_lost)
         main.removeCallbacks(timeout)
         pending = null
+        durationMinutes = pendingMinutes
         deadlineMs = confirmed.takeIf { it != 0L }
         if (expired) return onStop(R.string.timer_expired)
         if (!schedule()) return onStop(R.string.timer_alarm_error)
@@ -169,7 +242,12 @@ internal class ShareTimer(
     }
 
     override fun close() {
-        closed = true
+        synchronized(wake) {
+            closed = true
+            wake.notifyAll()
+        }
+        main.removeCallbacks(launchTimeout)
+        main.removeCallbacks(pairingTimeout)
         main.removeCallbacks(timeout)
         cancelAlarm()
         runCatching { control.close() }

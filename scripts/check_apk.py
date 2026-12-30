@@ -88,11 +88,17 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"WGAWR1",
         b"BluetoothCompanion;",
         b"setUnderlyingNetworks",
+        b"AwareSender;",
+        b"TermuxRelay;",
+        b"com.termux.app.RunCommandService",
+        b"com.termux.RUN_COMMAND_ARGUMENTS",
+        b"/data/data/com.termux/files/home/wgni-0.7.0/relay.sh",
+        b"--auto",
     ):
         if symbol not in code:
             sys.exit(f"Missing transport component · {symbol!r}")
 print(
     "Aware, saved Classic devices, RFCOMM, range-first LE Coded, WGB2, automatic switching, "
-    "diagnostics, logs and fixed codes present. "
+    "Termux auto-start, AwareSender, diagnostics, logs and fixed codes present. "
     "No known Shizuku, hotspot, Wi-Fi Direct, tethering or explicit bonding entry points."
 )
