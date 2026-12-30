@@ -32,16 +32,22 @@ class ConnectionLogActivity : WgniActivity() {
         } else text(R.id.log_info).text = getString(R.string.log_info, ConnectionLog.LIMIT)
         list.emptyView = findViewById(R.id.log_empty)
         list.adapter = rows
-        list.setOnItemClickListener { _, _, position, _ -> dialog = showLogDetails(format, rows.getItem(position)) }
+        list.setOnItemClickListener { _, _, position, _ -> showDialog(showLogDetails(format, rows.getItem(position))) }
         export.setOnClickListener { exportLog() }
         clear.setOnClickListener {
-            dialog = AlertDialog.Builder(this)
+            showDialog(AlertDialog.Builder(this)
                 .setTitle(R.string.log_clear_title)
                 .setMessage(R.string.log_clear_hint)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.log_clear) { _, _ -> history.clear() }
-                .show()
+                .show())
         }
+    }
+
+    private fun showDialog(shown: AlertDialog) {
+        dialog?.dismiss()
+        dialog = shown
+        shown.setOnDismissListener { if (dialog === shown) dialog = null }
     }
 
     private fun exportLog() {

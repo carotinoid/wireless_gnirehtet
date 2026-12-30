@@ -38,7 +38,13 @@ internal class AssistSearch(
     }
 
     fun stopBluetooth() {
-        for (method in methods) if (method.isBluetooth) pending.remove(method)?.close()
+        for (method in methods) {
+            if (method.isBluetooth) {
+                val probe = pending.remove(method) ?: continue
+                if (method == Transport.CLASSIC) completedClassic = probe.classicStats ?: completedClassic
+                probe.close()
+            }
+        }
     }
 
     private inner class Probe(private val method: Transport) : Closeable {

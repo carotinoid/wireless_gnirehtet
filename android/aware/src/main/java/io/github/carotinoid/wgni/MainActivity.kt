@@ -54,7 +54,25 @@ internal object Link {
     var reportProbe: ((ProbeResult, Long) -> Unit)? = null
     @Volatile var activeTuning: SyncTuning? = null
     @Volatile var tuningSynced: Boolean = false
-    var listener: (() -> Unit)? = null
+    private val listeners = linkedSetOf<() -> Unit>()
+    var listener: (() -> Unit)?
+        get() = if (listeners.isEmpty()) null else ({ notifyListeners() })
+        set(value) {
+            listeners.clear()
+            if (value != null) listeners.add(value)
+        }
+
+    fun addListener(callback: () -> Unit) {
+        listeners.add(callback)
+    }
+
+    fun removeListener(callback: () -> Unit) {
+        listeners.remove(callback)
+    }
+
+    private fun notifyListeners() {
+        listeners.toList().forEach { it() }
+    }
 
     fun updateFrequencies(values: List<Int>) {
         // Android may report the new channel before a recovering transfer is active.
@@ -320,7 +338,12 @@ class MainActivity : WgniActivity() {
             val consent = VpnService.prepare(this)
             if (consent != null) {
                 expect(VPN_CONSENT)
-                startActivityForResult(consent, VPN_CONSENT)
+                try {
+                    startActivityForResult(consent, VPN_CONSENT)
+                } catch (_: RuntimeException) {
+                    pending.prompt = null
+                    rejected(R.string.vpn_permission)
+                }
                 return
             }
         }
@@ -528,16 +551,18 @@ class MainActivity : WgniActivity() {
         }
     }
 
+    private val onLinkUpdate: () -> Unit = ::render
+
     override fun onResume() {
         super.onResume()
         Link.refreshVisibility?.invoke()
-        Link.listener = ::render
+        Link.addListener(onLinkUpdate)
         resumed = true
         render()
     }
 
     override fun onPause() {
-        if (Link.listener == ::render) Link.listener = null
+        Link.removeListener(onLinkUpdate)
         resumed = false
         timing.removeCallbacks(tick)
         chooser?.dismiss()

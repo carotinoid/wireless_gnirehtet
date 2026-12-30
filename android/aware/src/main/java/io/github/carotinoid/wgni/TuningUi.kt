@@ -29,6 +29,9 @@ internal class TuningUi(
     private val groups = mutableListOf<Group>()
     private val valueControls = mutableListOf<View>()
     private val updaters = mutableListOf<() -> Unit>()
+    private var cachedA: ProviderTuning? = null
+    private var cachedB: ReceiverTuning? = null
+    private var cachedS: SyncTuning? = null
     private var dialog: AlertDialog? = null
     private var editDialog: AlertDialog? = null
 
@@ -226,7 +229,8 @@ internal class TuningUi(
         read: () -> Int,
         write: (Int) -> Unit,
         extraValidator: ((Int) -> Boolean)? = null,
-        rangeText: String = "$min–$max"
+        maxProvider: () -> Int = { max },
+        rangeTextProvider: ((Int, Int) -> String)? = null
     ) {
         val row = rowContainer()
         val btn = Button(activity, null, 0, R.style.Control)
@@ -236,13 +240,15 @@ internal class TuningUi(
         btn.tag = tag
         btn.setOnClickListener {
             if (Link.provider != null) return@setOnClickListener
+            val effectiveMax = maxProvider().coerceIn(min, max)
+            val effectiveRange = rangeTextProvider?.invoke(min, effectiveMax) ?: "$min–$effectiveMax"
             val box = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(20), dp(12), dp(20), dp(4))
             }
             val hint = TextView(activity).apply {
                 text = "${activity.getString(R.string.tune_default_value, format(defaultValue))}\n" +
-                    activity.getString(R.string.tune_range_hint, rangeText)
+                    activity.getString(R.string.tune_range_hint, effectiveRange)
                 textSize = 13f
                 setTextColor(activity.getColor(R.color.secondary))
             }
@@ -272,9 +278,13 @@ internal class TuningUi(
             shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 if (Link.provider != null) return@setOnClickListener
                 val parsed = input.text.toString().trim().toIntOrNull()
-                val valid = parsed != null && parsed in min..max && (extraValidator?.invoke(parsed) != false)
+                val valid = parsed != null && parsed in min..effectiveMax && (extraValidator?.invoke(parsed) != false)
                 if (!valid) {
-                    input.error = activity.getString(R.string.tune_invalid_number, min, max)
+                    input.error = if (extraValidator != null) {
+                        activity.getString(R.string.tune_range_hint, effectiveRange)
+                    } else {
+                        activity.getString(R.string.tune_invalid_number, min, effectiveMax)
+                    }
                     return@setOnClickListener
                 }
                 write(parsed!!)
@@ -356,8 +366,10 @@ internal class TuningUi(
             shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 if (Link.provider != null) return@setOnClickListener
                 val raw = input.text.toString().trim().toDoubleOrNull()
-                val tenths = raw?.let { kotlin.math.round(it * 10.0).toInt() }
-                if (raw == null || tenths == null || tenths !in minTenths..maxTenths) {
+                val tenths = if (raw != null && raw.isFinite() && raw >= 0.0) {
+                    kotlin.math.round(raw * 10.0).toInt()
+                } else null
+                if (tenths == null || tenths !in minTenths..maxTenths) {
                     input.error = activity.getString(R.string.tune_invalid_decimal, minLabel, maxLabel)
                     return@setOnClickListener
                 }
@@ -468,7 +480,7 @@ internal class TuningUi(
         container.addView(row)
         valueControls.add(btn)
         updaters.add {
-            val matched = TuningPresets.match(transport, SyncTuning.load(choices))
+            val matched = TuningPresets.match(transport, cachedS ?: SyncTuning.load(choices))
             val label = matched?.titleRes?.let(activity::getString)
                 ?: activity.getString(R.string.tune_preset_custom)
             btn.text = "${activity.getString(titleRes)}\n$label"
@@ -528,7 +540,7 @@ internal class TuningUi(
                 this.tag = "vpn_apps_search"
             }
             val scroll = ScrollView(activity).apply {
-                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f).apply {
                     topMargin = dp(8)
                 }
             }
@@ -641,9 +653,18 @@ internal class TuningUi(
 
     fun render(idle: Boolean) {
         if (!idle) dismissEditors()
-        updaters.forEach { it() }
-        valueControls.forEach { it.isEnabled = idle }
-        groups.forEach(::renderGroup)
+        cachedA = ProviderTuning.load(choices)
+        cachedB = ReceiverTuning.load(choices)
+        cachedS = SyncTuning.load(choices)
+        try {
+            updaters.forEach { it() }
+            valueControls.forEach { it.isEnabled = idle }
+            groups.forEach(::renderGroup)
+        } finally {
+            cachedA = null
+            cachedB = null
+            cachedS = null
+        }
     }
 
     fun buildAll() {
@@ -654,12 +675,12 @@ internal class TuningUi(
         fun count(v: Int) = activity.getString(R.string.tune_unit_count, v)
         fun splitBytes(v: Int) = if (v <= 0) activity.getString(R.string.tune_split_off_bytes) else bytes(v)
 
-        fun a() = ProviderTuning.load(choices)
-        fun b() = ReceiverTuning.load(choices)
-        fun s() = SyncTuning.load(choices)
-        fun updateA(f: (ProviderTuning) -> ProviderTuning) = f(a()).sanitized().save(choices)
-        fun updateB(f: (ReceiverTuning) -> ReceiverTuning) = f(b()).sanitized().save(choices)
-        fun updateS(f: (SyncTuning) -> SyncTuning) = f(s()).sanitized().save(choices)
+        fun a() = cachedA ?: ProviderTuning.load(choices)
+        fun b() = cachedB ?: ReceiverTuning.load(choices)
+        fun s() = cachedS ?: SyncTuning.load(choices)
+        fun updateA(f: (ProviderTuning) -> ProviderTuning) = f(ProviderTuning.load(choices)).sanitized().save(choices)
+        fun updateB(f: (ReceiverTuning) -> ReceiverTuning) = f(ReceiverTuning.load(choices)).sanitized().save(choices)
+        fun updateS(f: (SyncTuning) -> SyncTuning) = f(SyncTuning.load(choices)).sanitized().save(choices)
 
         // Wire ? buttons on existing controls
         activity.findViewById<View>(R.id.help_bt_app_a).setOnClickListener {
@@ -865,7 +886,8 @@ internal class TuningUi(
         addIntRow(bodyBCoded, "b_coded_tcp_min",
             R.string.tune_b_coded_tcp_min_title, R.string.tune_b_coded_tcp_min_help,
             512, 1500, SyncTuning.DEFAULT.codedTcpMinBytes, ::bytes,
-            { s().codedTcpMinBytes }, { v -> updateS { it.copy(codedTcpMinBytes = v) } })
+            { s().codedTcpMinBytes }, { v -> updateS { it.copy(codedTcpMinBytes = v) } },
+            maxProvider = { s().codedTcpMaxBytes })
         addIntRow(bodyBCoded, "b_coded_tcp_trim",
             R.string.tune_b_coded_tcp_trim_title, R.string.tune_b_coded_tcp_trim_help,
             0, 64, SyncTuning.DEFAULT.codedTcpTrimBytes, ::bytes,
@@ -884,7 +906,8 @@ internal class TuningUi(
         addIntRow(bodyBCoded, "b_coded_queue_min_kb",
             R.string.tune_b_coded_q_min_kb_title, R.string.tune_b_coded_q_min_kb_help,
             2, 64, SyncTuning.DEFAULT.codedQueueMinKb, ::kb,
-            { s().codedQueueMinKb }, { v -> updateS { it.copy(codedQueueMinKb = v) } })
+            { s().codedQueueMinKb }, { v -> updateS { it.copy(codedQueueMinKb = v) } },
+            maxProvider = { minOf(64, s().codedQueueMaxKb) })
         addToggleRow(bodyBCoded, "b_coded_ack_priority",
             R.string.tune_b_coded_ack_priority_title, R.string.tune_b_coded_ack_priority_help,
             { s().codedAckPriority }, { v -> updateS { it.copy(codedAckPriority = v) } })
@@ -946,7 +969,7 @@ internal class TuningUi(
             0, 1500, SyncTuning.DEFAULT.nonCodedDownloadSplitBytes, ::splitBytes,
             { s().nonCodedDownloadSplitBytes }, { v -> updateS { it.copy(nonCodedDownloadSplitBytes = v) } },
             extraValidator = { it == 0 || it in 512..1500 },
-            rangeText = "0 (off) or 512–1500")
+            rangeTextProvider = { _, hi -> "${activity.getString(R.string.tune_split_off_bytes)}, 512–$hi" })
 
         // Group B7: Receiver Advanced (B only)
         val bodyBAdvanced = attachGroup(

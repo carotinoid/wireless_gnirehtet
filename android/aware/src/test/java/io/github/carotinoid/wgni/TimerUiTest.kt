@@ -154,7 +154,7 @@ class TimerUiTest {
         assertTrue(RelaySettings(app).autoStart)
         assertTrue(warning.isShown)
         assertTrue((warning as TextView).text.contains("allow-external-apps=true"))
-        assertEquals("bash ~/wgni-0.7.0/relay.sh --setup-auto", command.text.toString())
+        assertEquals("bash ~/wgni-0.7.1/relay.sh --setup-auto", command.text.toString())
         assertFalse(activity.findViewById<View>(R.id.timer_modes).isShown)
         assertNull(shadowOf(app).nextStartedService)
         val automatic = Intent()

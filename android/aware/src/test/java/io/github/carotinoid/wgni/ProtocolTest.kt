@@ -81,6 +81,16 @@ class ProtocolTest {
         assertNull(PairCode.parseFixed("ABCD0123EFGHIJK汉"))
     }
 
+    @Test fun fixedCodeParsingIsLocaleIndependent() {
+        val previous = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("tr", "TR"))
+            assertEquals("ABCD0123EFGHIJKL", PairCode.parseFixed("abcd 0123 efgh ijkl"))
+        } finally {
+            java.util.Locale.setDefault(previous)
+        }
+    }
+
     @Test fun dropsLocalAndMalformedPackets() {
         for (ip in listOf("10.0.2.2", "10.0.0.2", "127.0.0.1", "169.254.1.1", "224.0.0.1")) {
             assertFalse(Frames.allowed(datagram(ip), 28))

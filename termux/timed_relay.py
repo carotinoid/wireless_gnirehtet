@@ -26,7 +26,7 @@ CONTROL = ("127.0.0.1", 31418)
 RELAY = ("127.0.0.1", 31416)
 BINARY = Path(__file__).resolve().parent / "arm64" / "gnirehtet"
 BOOT_CLOCK = getattr(time, "CLOCK_BOOTTIME", 7)
-MIN_REMAINING_MS = 50_000
+MIN_REMAINING_MS = 30_000
 MAX_REMAINING_MS = 86_400_000
 PIN_FILE = Path.home() / ".config" / "wgni" / "relay.pin"
 
@@ -186,7 +186,10 @@ def manage(conn, wake, cutoff, deadline):
         readable = select.select(events, [], [])[0]
         if wake in readable or cutoff in readable:
             return
-        data = conn.recv(8 - len(frame))
+        try:
+            data = conn.recv(8 - len(frame))
+        except ConnectionResetError:
+            return
         if not data:
             return
         frame.extend(data)
@@ -209,7 +212,7 @@ def ready(child):
             with socket.create_connection(RELAY, timeout=0.5) as probe:
                 with probe.makefile("rb") as reply:
                     return len(reply.read(4)) == 4 and child.poll() is None
-        except ConnectionRefusedError:
+        except (ConnectionRefusedError, ConnectionResetError, TimeoutError):
             time.sleep(0.05)
     return False
 

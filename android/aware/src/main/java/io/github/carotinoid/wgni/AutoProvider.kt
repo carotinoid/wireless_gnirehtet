@@ -111,6 +111,7 @@ internal class AutoProvider(
         private var issued: StandbySession? = null
         private var channels = emptyList<Int>()
         private var methods = emptySet<Transport>()
+        @Volatile private var tuned: Pair<SyncTuning, Boolean>? = null
         private val timeout = Runnable { stop(R.string.fixed_timeout) }
 
         // Identity, not just method, distinguishes callbacks from a prior retry.
@@ -203,7 +204,7 @@ internal class AutoProvider(
                 onCompanion = { onWinner(companionRequested) },
                 offers = methods, admit = ::admit, standby = issued,
                 allowTuning = cleanTuning.allowPeerTuning,
-                onTuning = { tuning, synced -> onWinner { onTuning(tuning, synced) } },
+                onTuning = { tuning, synced -> tuned = tuning to synced },
                 active = { onWinner {
                     main.removeCallbacks(timeout)
                     connected()
@@ -237,7 +238,11 @@ internal class AutoProvider(
         private fun admit(): Boolean = synchronized(gate) {
             if (winner != null || candidates[method] !== this) return false
             winner = this
-            main.post { select() }
+            if (!main.post { select() }) {
+                winner = null
+                return false
+            }
+            true
         }
 
         private fun select() {
@@ -253,7 +258,10 @@ internal class AutoProvider(
             chosen = method
             offered = methods
             selected(method, checkNotNull(transfer), enhanced)
-            if (current() && channels.isNotEmpty()) frequencies(channels)
+            if (current()) {
+                tuned?.let { (tuning, synced) -> onTuning(tuning, synced) }
+                if (channels.isNotEmpty()) frequencies(channels)
+            }
         }
 
         private fun onWinner(action: () -> Unit) {

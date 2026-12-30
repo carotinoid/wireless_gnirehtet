@@ -1,6 +1,6 @@
 package io.github.carotinoid.wgni
 
-import android.util.Base64
+import java.util.Base64
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
@@ -16,6 +16,6 @@ internal class TransportSwitch(val from: Transport, val to: Transport, code: Str
         mac.init(SecretKeySpec(code.toByteArray(), mac.algorithm))
         val bytes = mac.doFinal("WG02/switch/${from.name}/${to.name}/$window".toByteArray())
         // 43 printable characters, suitable for a Wi-Fi Aware passphrase.
-        secret = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        secret = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 }

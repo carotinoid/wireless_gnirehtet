@@ -43,7 +43,11 @@ internal class DnsMonitor(
 
     private class Request(val start: Long, var warned: Boolean = false, var sentAt: Long? = null)
     private val addresses = servers.map { it.address }
+    private val serverIps = addresses.mapNotNull { it.takeIf { b -> b.size == 4 }?.let(DnsCache::packIp) }.toHashSet()
     private val requests = mutableMapOf<Long, Request>()
+
+    fun isQuery(packet: ByteArray, size: Int) = DnsCache.isQuery(packet, size, serverIps)
+    fun isReply(packet: ByteArray, size: Int) = DnsCache.isReply(packet, size, serverIps)
     private var slow = 0
     private var errors = 0
     private var lastMs: Long? = null

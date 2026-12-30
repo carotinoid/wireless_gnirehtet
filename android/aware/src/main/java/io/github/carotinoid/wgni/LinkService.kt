@@ -321,7 +321,10 @@ class LinkService : VpnService() {
         host = intent?.getBooleanExtra("host", false) == true
         running = true
         try {
-            transport = intent?.getStringExtra("transport")?.let(Transport::valueOf) ?: Transport.AWARE
+            val rawTransport = intent?.getStringExtra("transport")
+            val parsedTransport = if (rawTransport == null) Transport.AWARE
+                else Transport.entries.firstOrNull { it.name == rawTransport }
+            transport = parsedTransport ?: Transport.AWARE
             auto = host && transport == Transport.AUTO
             skipClassic = auto && intent?.getBooleanExtra("skipClassic", false) == true
             Link.transport = transport
@@ -334,6 +337,10 @@ class LinkService : VpnService() {
                 types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
             }
             startForeground(1, notification(), types)
+            if (parsedTransport == null) {
+                finish(R.string.failed)
+                return START_NOT_STICKY
+            }
             stage = Stage.PREPARE
             replyTimeouts = 0
             val choices = getSharedPreferences("choices", MODE_PRIVATE)
@@ -497,6 +504,7 @@ class LinkService : VpnService() {
             // Allow the peer to receive STOP before closing the relay and the link.
             stopping = true
             Link.changeTimer = null
+            timer?.cancelPending()
             clearDirect()
             Link.listener?.invoke()
             stopMessage = message
@@ -779,12 +787,16 @@ class LinkService : VpnService() {
         lateinit var provider: AutoProvider
         var task: Transfer? = null
         var channels = emptyList<Int>()
+        var pendingTuning: Pair<SyncTuning, Boolean>? = null
         fun live() = running && !stopping && link === provider
         fun pending() = running && !stopping && standbyProvider === provider
         provider = AutoProvider(this, main, requireNotNull(secret), requireNotNull(window), all,
             standby = session, direct = true,
             providerTuning = providerTuning,
-            onTuning = { tuning, synced -> if (live() || pending()) applyActiveTuning(tuning, synced) },
+            onTuning = { tuning, synced ->
+                if (live()) applyActiveTuning(tuning, synced)
+                else if (pending()) pendingTuning = tuning to synced
+            },
             assisted = { helper, target ->
                 if (pending()) {
                     record(LogEvent.ASSIST_FOUND, method = helper, snapshot = snapshot().copy(
@@ -824,6 +836,7 @@ class LinkService : VpnService() {
                     transport = requireNotNull(provider.chosen)
                     Link.transport = transport
                     Link.updateFrequencies(channels)
+                    pendingTuning?.let { (tuning, synced) -> applyActiveTuning(tuning, synced) }
                     autoEnhanced = true
                     connected(null, true, null, from)
                 }
@@ -1160,6 +1173,7 @@ class LinkService : VpnService() {
     private inner class ReceiverMove(val method: Transport, val session: StandbySession) : Closeable {
         private var channels = emptyList<Int>()
         private var offers = emptySet<Transport>()
+        private var pendingTuning: Pair<SyncTuning, Boolean>? = null
         private var task: Transfer? = null
         var claiming = false
             private set
@@ -1195,7 +1209,7 @@ class LinkService : VpnService() {
                 channels = it
                 if (live()) Link.updateFrequencies(it)
             },
-            open = ::open, failed = ::fail)
+            open = ::open, failed = ::fail, preferredCoding = syncTuning.codedPhy)
 
         fun start() {
             if (!active) stage = Stage.DISCOVERY
@@ -1306,7 +1320,10 @@ class LinkService : VpnService() {
                 localTuning = syncTuning.withVpnMtu(receiverTuning.vpnMtu),
                 onTuning = { tuning, synced ->
                     attemptSynced = synced
-                    main.post { if (pending() || live()) applyActiveTuning(tuning, synced) }
+                    main.post {
+                        if (live()) applyActiveTuning(tuning, synced)
+                        else if (pending()) pendingTuning = tuning to synced
+                    }
                 },
                 tunRetryEnabled = receiverTuning.codedTunRetryEnabled,
                 tunRetryBudgetMs = receiverTuning.codedTunRetryBudgetMs,
@@ -1325,6 +1342,7 @@ class LinkService : VpnService() {
                         transport = method
                         Link.transport = method
                         Link.updateFrequencies(channels)
+                        pendingTuning?.let { (tuning, synced) -> applyActiveTuning(tuning, synced) }
                         connected(network, true, window, from)
                     }
                 } }
@@ -1961,9 +1979,9 @@ class LinkService : VpnService() {
         waitingFor = 0
         recoveryReason = null
         lastIssue = null
-        if (monitoring) cm.unregisterNetworkCallback(monitor)
+        if (monitoring) runCatching { cm.unregisterNetworkCallback(monitor) }
         monitoring = false
-        if (watchingRadio) unregisterReceiver(availability)
+        if (watchingRadio) runCatching { unregisterReceiver(availability) }
         watchingRadio = false
         Link.show(message, diagnostic = fault?.diagnostic(host, error))
         stopForeground(STOP_FOREGROUND_REMOVE)

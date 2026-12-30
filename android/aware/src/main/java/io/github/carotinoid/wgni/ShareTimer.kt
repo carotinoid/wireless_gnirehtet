@@ -55,10 +55,15 @@ internal class ShareTimer(
         }
     }
     private val timeout = Runnable {
-        if (!closed && updating) {
+        if (!closed && updating && !expired) {
             failureInfo = ErrorInfo(ErrorInfo.Type.TIMEOUT, null)
             onStop(R.string.timer_relay_lost)
         }
+    }
+
+    fun cancelPending() {
+        pending = null
+        main.removeCallbacks(timeout)
     }
     private val launchTimeout = Runnable {
         if (!closed) {

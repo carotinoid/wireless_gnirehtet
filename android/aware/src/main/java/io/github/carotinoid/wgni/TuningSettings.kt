@@ -4,20 +4,20 @@ import android.bluetooth.le.AdvertisingSetParameters
 import android.content.SharedPreferences
 import java.nio.ByteBuffer
 
-internal enum class CodedAdvInterval(val wireCode: Int, val androidValue: Int) {
-    LOW(0, AdvertisingSetParameters.INTERVAL_LOW),
-    MEDIUM(1, AdvertisingSetParameters.INTERVAL_MEDIUM),
-    HIGH(2, AdvertisingSetParameters.INTERVAL_HIGH);
+internal enum class CodedAdvInterval(val androidValue: Int) {
+    LOW(AdvertisingSetParameters.INTERVAL_LOW),
+    MEDIUM(AdvertisingSetParameters.INTERVAL_MEDIUM),
+    HIGH(AdvertisingSetParameters.INTERVAL_HIGH);
 
     companion object {
         fun fromName(name: String?) = entries.firstOrNull { it.name == name } ?: LOW
     }
 }
 
-internal enum class CodedTxPower(val wireCode: Int, val androidValue: Int) {
-    HIGH(0, AdvertisingSetParameters.TX_POWER_HIGH),
-    MEDIUM(1, AdvertisingSetParameters.TX_POWER_MEDIUM),
-    LOW(2, AdvertisingSetParameters.TX_POWER_LOW);
+internal enum class CodedTxPower(val androidValue: Int) {
+    HIGH(AdvertisingSetParameters.TX_POWER_HIGH),
+    MEDIUM(AdvertisingSetParameters.TX_POWER_MEDIUM),
+    LOW(AdvertisingSetParameters.TX_POWER_LOW);
 
     companion object {
         fun fromName(name: String?) = entries.firstOrNull { it.name == name } ?: HIGH

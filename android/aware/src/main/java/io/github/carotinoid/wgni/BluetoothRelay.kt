@@ -42,7 +42,6 @@ internal class BluetoothRelay(
 
     companion object {
         const val ACK_SIZE = 40
-        const val CLASSIC_ACK_LIMIT = 8 * ACK_SIZE
 
         // Both packets are TCP or UDP over ordinary IPv4. Compare protocol,
         // addresses and both ports without hashing or allocation.

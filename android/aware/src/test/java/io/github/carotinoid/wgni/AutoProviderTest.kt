@@ -263,4 +263,73 @@ class AutoProviderTest {
             }
         }
     }
+
+    @Test fun wg03TuningSyncIsDeliveredAfterCandidateSelection() {
+        val tunings = mutableListOf<Pair<SyncTuning, Boolean>>()
+        val custom = SyncTuning(
+            heartbeatIdleSec = 35,
+            classicBatchBytes = 2048,
+            codedPhy = 2,
+            syncedVpnMtu = 1280
+        )
+        val tuned = AutoProvider(app, main, code, 23L,
+            offers = setOf(Transport.AWARE, Transport.CLASSIC),
+            listening = {}, progress = {},
+            selected = { method, _, enhanced -> selected.add(method to enhanced) },
+            frequencies = {}, connected = { connected++ }, checkQuality = {},
+            requestSwitch = {}, failed = { method, reason, _, _ -> failures.add(method to reason) },
+            issueSession = true,
+            providerTuning = ProviderTuning(allowPeerTuning = true),
+            onTuning = { tuning, synced -> tunings.add(tuning to synced) })
+        try {
+            relay().use { relay ->
+                tuned.start(setOf(Transport.AWARE))
+                val candidates = getField<Map<Transport, Any>>(tuned, "candidates")
+                val aware = getField<AwareLink>(candidates.getValue(Transport.AWARE), "link")
+                val cm = requireNotNull(app.getSystemService(ConnectivityManager::class.java))
+                val address = InetAddress.getByName("::1") as Inet6Address
+                setField(aware, "enhanced", true)
+                getField<() -> Unit>(aware, "progress")()
+                getField<(Network, Inet6Address, Inet6Address) -> Unit>(aware, "ready")(
+                    requireNotNull(cm.activeNetwork), address, address
+                )
+                var tcp: Socket? = null
+                repeat(150) {
+                    if (tcp == null) {
+                        try {
+                            tcp = Socket(address, DATA_PORT).apply { soTimeout = 3000 }
+                        } catch (_: ConnectException) {
+                            Thread.sleep(10)
+                        }
+                    }
+                }
+                requireNotNull(tcp).use { socket ->
+                    val peer = PeerStream(socket)
+                    assertEquals(0x57473033, peer.input.readInt())
+                    assertEquals(23L, peer.input.readLong())
+                    peer.input.readUnsignedByte() // offers mask
+                    val token = ByteArray(StandbySession.SIZE)
+                    peer.input.readFully(token)
+                    assertTrue(StandbySession(token).supportsTuning)
+                    val payload = custom.encode()
+                    peer.output.writeByte(3) // WINDOW_ACK_TUNING
+                    peer.output.writeShort(payload.size)
+                    peer.output.write(payload)
+                    peer.output.flush()
+                    assertEquals(1, peer.input.readUnsignedByte()) // TUNING_ACK
+                    relay.accept().use { client ->
+                        DataOutputStream(client.getOutputStream()).writeInt(55)
+                        assertEquals(55, peer.input.readInt())
+                        peer.output.writeByte(2) // WINDOW_READY
+                        peer.output.flush()
+                        await { connected == 1 }
+                        assertEquals(listOf(custom to true), tunings)
+                    }
+                }
+            }
+        } finally {
+            tuned.close()
+            loop.idle()
+        }
+    }
 }

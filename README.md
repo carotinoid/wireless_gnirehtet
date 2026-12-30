@@ -1,16 +1,16 @@
-# WGNI Aware 0.7.0
+# WGNI Aware 0.7.1
 
 Share internet access from device A with device B over Wi-Fi Aware, Bluetooth Classic or Bluetooth LE Long Range. By default B chooses the connection method. Save the same 16-character fixed code on both devices once. A can now start the Termux relay automatically on **Allow connections** (using the 8-digit relay PIN) and stop it automatically when sharing ends or the optional timer expires — keeping mobile data usage attributed to Termux.
 
-[**Download the 0.7.0 release**](https://github.com/carotinoid/wireless_gnirehtet/releases/tag/v0.7.0) · [Transport presets · 프리셋 가이드](docs/tuning-presets.md) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
+[**Download the 0.7.1 release**](https://github.com/carotinoid/wireless_gnirehtet/releases/tag/v0.7.1) · [Transport presets · 프리셋 가이드](docs/tuning-presets.md) · [Bluetooth test guide · 블루투스 실기기 테스트](docs/bluetooth-test.md)
 
-**New in 0.7.0.**
-- **Automatic Termux relay startup & shutdown (A)** via `com.termux.RUN_COMMAND` and the existing 8-digit relay PIN (`relay.sh --setup-auto`), ported from `gys0821/wireless_gnirehtet` v0.7.0. Separate **Sharing timer** and collapsible **Relay settings** controls; mobile data usage stays attributed to Termux.
-- **Receiver traffic controls (B):** optional **Per-App VPN allowlist** (`addAllowedApplication`), **Block QUIC (`UDP/443`)** toggle, and **DNS cache & coalescing across all transports** (Wi-Fi Aware, Bluetooth Classic, and LE Long Range).
-- **Wi-Fi Aware congestion-aware sender (`AwareSender`):** sheds non-DNS UDP under congestion/stalled writes, drops stale queued UDP, prioritizes ACK / DNS / SYN / SYN-ACK (including TCP options) while preserving per-flow ordering, and caps the outer TCP `SO_SNDBUF` at 128 KiB.
-- Keeps `io.github.carotinoid.wgni` package ID and 0.6.3/0.6.4 wire compatibility (`WG01`/`WG02`/`WG03`).
+**New in 0.7.1.**
+- **Reliability & tuning integrity fixes:** fixed `AutoProvider` dropping synced tuning on initial connect and standby handover tuning leaking into the active link; fixed LE Coded `S=2`/`S=8` preferred coding being ignored during handovers/recovery (`ReceiverMove`); preserved DNS priority, TUN retries, and delayed-DNS tracking when the DNS cache is disabled.
+- **LE Coded queue & TCP ceiling fixes:** fixed `CodedQueueBudget` clamping non-power-of-two ceilings (such as `12 KiB` in Extreme Range) to `8 KiB`, lowered the RTT sample threshold so 512 B–767 B segments are sampled properly, skipped ACK/priority traffic from congestion sampling, and fixed `CodedTcp` recovery when `maxCap == minCap + 1`.
+- **Stability, locale & Termux fixes:** fixed locale-sensitive fixed-code/address parsing (e.g. Turkish `i`), `LinkService` foreground crash on invalid transport, `MainActivity`/`SettingsActivity` listener collision and VPN consent crash guard, Classic reverse-inquiry/discovery/scan-failure edge cases, `TuningUi` `NaN`/dynamic-bound validation, and Termux 1-minute auto-start timer margin (`MIN_REMAINING_MS` 30 s) & clean TCP RST handling.
+- Keeps `io.github.carotinoid.wgni` package ID and 0.6.3/0.6.4/0.7.0 wire compatibility (`WG01`/`WG02`/`WG03`).
 
-**Upgrading from 0.6.x?** WGNI uses [fixed codes](#fixed-code) only. For automatic Termux startup, install the `wgni-0.7.0` relay bundle and run `bash ~/wgni-0.7.0/relay.sh --setup-auto` once in Termux on A. Existing manual relays continue to work.
+**Upgrading from 0.6.x or 0.7.0?** WGNI uses [fixed codes](#fixed-code) only. For automatic Termux startup, install the `wgni-0.7.1` relay bundle and run `bash ~/wgni-0.7.1/relay.sh --setup-auto` once in Termux on A. Existing manual relays continue to work.
 
 B can [manage saved Classic devices](#fixed-code) and [switch automatically after a disconnect](#switch-while-connected). Open **Diagnostics** directly from the main screen.
 
@@ -137,13 +137,13 @@ B encrypts up to 32 addresses and aliases and excludes them from backups. Each e
 
 ### Sharing timer & automatic Termux relay startup
 
-With the `wgni-0.7.0` relay installed on **A**, choose one startup mode in Termux and match it in WGNI's collapsible **Relay settings** panel. Both app-controlled modes require Python (`pkg install python`) and an 8-digit relay PIN, and keep mobile data usage attributed to Termux.
+With the `wgni-0.7.1` relay installed on **A**, choose one startup mode in Termux and match it in WGNI's collapsible **Relay settings** panel. Both app-controlled modes require Python (`pkg install python`) and an 8-digit relay PIN, and keep mobile data usage attributed to Termux.
 
 | Mode | Command in Termux on A | How it works |
 | --- | --- | --- |
-| Manual start and stop | `bash ~/wgni-0.7.0/relay.sh --regular` | Starts without a PIN. After **Stop allowing**, press **Ctrl+C** in Termux. |
-| Manual start, app control | `bash ~/wgni-0.7.0/relay.sh --managed` | Match the PIN in WGNI and tap **Allow connections**. No Termux command permission is needed. |
-| Automatic start and stop | `bash ~/wgni-0.7.0/relay.sh --setup-auto` | Run once to enable `allow-external-apps=true` and set the PIN, then enable **Relay settings → Start relay automatically**. Tapping **Allow connections** starts the relay automatically without opening Termux. |
+| Manual start and stop | `bash ~/wgni-0.7.1/relay.sh --regular` | Starts without a PIN. After **Stop allowing**, press **Ctrl+C** in Termux. |
+| Manual start, app control | `bash ~/wgni-0.7.1/relay.sh --managed` | Match the PIN in WGNI and tap **Allow connections**. No Termux command permission is needed. |
+| Automatic start and stop | `bash ~/wgni-0.7.1/relay.sh --setup-auto` | Run once to enable `allow-external-apps=true` and set the PIN, then enable **Relay settings → Start relay automatically**. Tapping **Allow connections** starts the relay automatically without opening Termux. |
 
 **Security note for automatic startup.** Enabling `allow-external-apps=true` lets any app granted `com.termux.permission.RUN_COMMAND` run commands in Termux and access its private files. Grant access only to trusted apps. Turning off automatic startup in WGNI leaves the Android permission in place.
 
@@ -162,7 +162,7 @@ If pairing times out after five minutes (15 s for automatic startup) or fails fi
 
 Make changes before expiry and wait for the updated status on A. Standby, screen-off time and reconnection attempts all count. If notifications are enabled, the countdown also appears in the notification. If B missed the stop signal while out of range, tap **Disconnect** on B.
 
-**Change or reset the PIN.** Stop sharing. In Termux run `bash "$HOME/wgni-0.7.0/relay.sh" --set-pin` and enter the new PIN twice. Enter the new PIN in the app to replace the saved one. **Forget PIN in app** clears only the app’s copy. It leaves the Termux PIN and the fixed code intact.
+**Change or reset the PIN.** Stop sharing. In Termux run `bash "$HOME/wgni-0.7.1/relay.sh" --set-pin` and enter the new PIN twice. Enter the new PIN in the app to replace the saved one. **Forget PIN in app** clears only the app’s copy. It leaves the Termux PIN and the fixed code intact.
 
 ### DNS settings
 

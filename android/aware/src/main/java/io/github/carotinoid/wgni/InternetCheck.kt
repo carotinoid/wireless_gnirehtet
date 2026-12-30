@@ -40,9 +40,10 @@ internal class InternetProbe {
     @Volatile private var cancelled = false
 
     fun run(open: () -> HttpsURLConnection?): ProbeResult {
+        var request: HttpsURLConnection? = null
         try {
             if (cancelled) return ProbeResult.UNAVAILABLE
-            val request = open() ?: return ProbeResult.UNAVAILABLE
+            request = open() ?: return ProbeResult.UNAVAILABLE
             connection.set(request)
             request.connectTimeout = 5_000
             request.readTimeout = 5_000
@@ -62,7 +63,8 @@ internal class InternetProbe {
         } catch (_: RuntimeException) {
             return ProbeResult.FAILED
         } finally {
-            connection.getAndSet(null)?.let { runCatching { it.disconnect() } }
+            connection.set(null)
+            request?.let { runCatching { it.disconnect() } }
         }
     }
 

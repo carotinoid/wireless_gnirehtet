@@ -59,9 +59,9 @@ internal class AwareLink(
         try {
             action()
         } catch (_: SecurityException) {
-            fail(R.string.permission)
+            if (!closed) fail(R.string.permission)
         } catch (_: RuntimeException) {
-            fail(R.string.failed)
+            if (!closed) fail(R.string.failed)
         }
     }
 
@@ -118,9 +118,10 @@ internal class AwareLink(
             if (!host && selected == null) {
                 selected = peer
                 waitingReply()
+                if (closed) return@guarded
                 main.postDelayed(replyTimeout, 5000)
                 enhanced = PeerProtocol.capability.contentEquals(info)
-                discovery!!.sendMessage(peer, 1, PeerProtocol.request(enhanced))
+                discovery?.sendMessage(peer, 1, PeerProtocol.request(enhanced))
             }
         }
 
@@ -135,7 +136,8 @@ internal class AwareLink(
                 selected = peer
                 // Install the responder's network request before allowing B to initiate.
                 request(peer)
-                discovery!!.sendMessage(peer, 2, PeerProtocol.reply(enhanced))
+                if (closed) return@guarded
+                discovery?.sendMessage(peer, 2, PeerProtocol.reply(enhanced))
             } else if (selected == peer && message.contentEquals(PeerProtocol.reply(enhanced))) {
                 request(peer)
             }

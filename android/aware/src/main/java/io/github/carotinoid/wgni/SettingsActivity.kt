@@ -70,14 +70,16 @@ class SettingsActivity : WgniActivity() {
         tuning.render(idle)
     }
 
+    private val onLinkUpdate: () -> Unit = ::render
+
     override fun onResume() {
         super.onResume()
-        Link.listener = ::render
+        Link.addListener(onLinkUpdate)
         render()
     }
 
     override fun onPause() {
-        if (Link.listener == ::render) Link.listener = null
+        Link.removeListener(onLinkUpdate)
         dns.dismiss()
         tuning.dismiss()
         super.onPause()

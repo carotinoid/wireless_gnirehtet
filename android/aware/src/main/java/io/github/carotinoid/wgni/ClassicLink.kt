@@ -137,6 +137,7 @@ internal class ClassicLink(
             if (!signals.listening || now < nextReverse || reverseId == null) return
             nextReverse = now + REVERSE_MS
             signals = signals.copy(reverseScans = signals.reverseScans + 1)
+            main.removeCallbacks(endReverse)
             main.postDelayed(endReverse, REVERSE_MS)
             search(device)
             return
@@ -204,7 +205,9 @@ internal class ClassicLink(
             dial(device)
         }, { fault, error ->
             stopSearch()
-            if (!host && reverseListener == null) {
+            if (host) {
+                if (outgoing == null) main.removeCallbacks(endReverse)
+            } else if (reverseListener == null) {
                 if (fault == Fault.BT_SCAN && helper != null && !signals.bleFailed && discoverable()) {
                     // A controller may reject inquiry and still allow accept.
                     listenReverse(requireNotNull(reverseId))
@@ -255,7 +258,11 @@ internal class ClassicLink(
 
     private fun dialFailed(device: BluetoothDevice?, issue: Fault, error: Exception?) {
         cancelDial()
-        if (host || closed) return
+        if (host) {
+            if (inquiry == null) main.removeCallbacks(endReverse)
+            return
+        }
+        if (closed) return
         provider = null
         if (knownOnly || issue != Fault.BT_CONNECT) return failed(issue, error)
         if (signals.dials >= MAX_DIALS) {

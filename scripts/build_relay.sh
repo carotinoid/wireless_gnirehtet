@@ -31,7 +31,7 @@ from pathlib import Path
 import sys
 
 with open(sys.argv[1], "w", encoding="utf-8") as notice:
-    for dep in json.loads(Path("deps.json").read_text())["packages"]:
+    for dep in json.loads(Path("deps.json").read_text(encoding="utf-8"))["packages"]:
         if dep["name"] == "gnirehtet":
             continue
         print(dep["name"], dep["version"], dep["license"], file=notice)
@@ -40,5 +40,5 @@ with open(sys.argv[1], "w", encoding="utf-8") as notice:
         if not licenses:
             sys.exit(f"Missing license · {dep['name']}")
         for path in licenses:
-            print(path.read_text(), file=notice)
+            print(path.read_text(encoding="utf-8"), file=notice)
 PY

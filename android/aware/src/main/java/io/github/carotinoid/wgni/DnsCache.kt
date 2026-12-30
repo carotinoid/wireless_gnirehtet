@@ -68,16 +68,11 @@ internal class DnsCache(
         private set
 
     // Scheduling can also help a query with EDNS options we must never coalesce.
-    fun isQuery(packet: ByteArray, size: Int) = queryEnd(packet, size) != null
+    fun isQuery(packet: ByteArray, size: Int) = Companion.isQuery(packet, size, addresses)
 
-    fun isReply(packet: ByteArray, size: Int) = isDnsUdp(packet, size, reply = true) &&
-        packet[30] < 0 && packIp(packet, 12) in addresses
+    fun isReply(packet: ByteArray, size: Int) = Companion.isReply(packet, size, addresses)
 
-    private fun queryEnd(packet: ByteArray, size: Int): Int? {
-        if (!isDnsUdp(packet, size, reply = false) || packIp(packet, 16) !in addresses ||
-            word(packet, 30) and 0xf800 != 0 || word(packet, 32) != 1) return null
-        return questionEnd(packet, size)
-    }
+    private fun queryEnd(packet: ByteArray, size: Int): Int? = Companion.queryEnd(packet, size, addresses)
 
     private fun cacheableQuery(packet: ByteArray, size: Int): Query? {
         val end = queryEnd(packet, size) ?: return null
@@ -280,16 +275,27 @@ internal class DnsCache(
         timings.clear()
     }
 
-    private companion object {
-        const val MAX_ENTRIES = 512
-        const val MAX_IN_FLIGHT = 128
-        const val MAX_WAITERS = 16
-        const val MIN_RETRY_MS = 3_000L
-        const val MAX_RETRY_MS = 6_000L
-        const val IN_FLIGHT_EXPIRE_MS = 30_000L
-        const val MAX_TTL_S = 300
-        const val CLASSIC_DNS_MAX = 512
-        const val MAX_CACHED_PACKET = 1500
+    internal companion object {
+        private const val MAX_ENTRIES = 512
+        private const val MAX_IN_FLIGHT = 128
+        private const val MAX_WAITERS = 16
+        private const val MIN_RETRY_MS = 3_000L
+        private const val MAX_RETRY_MS = 6_000L
+        private const val IN_FLIGHT_EXPIRE_MS = 30_000L
+        private const val MAX_TTL_S = 300
+        private const val CLASSIC_DNS_MAX = 512
+        private const val MAX_CACHED_PACKET = 1500
+
+        fun queryEnd(packet: ByteArray, size: Int, addresses: Set<Int>): Int? {
+            if (!isDnsUdp(packet, size, reply = false) || packIp(packet, 16) !in addresses ||
+                word(packet, 30) and 0xf800 != 0 || word(packet, 32) != 1) return null
+            return questionEnd(packet, size)
+        }
+
+        fun isQuery(packet: ByteArray, size: Int, addresses: Set<Int>) = queryEnd(packet, size, addresses) != null
+
+        fun isReply(packet: ByteArray, size: Int, addresses: Set<Int>) =
+            isDnsUdp(packet, size, reply = true) && packet[30] < 0 && packIp(packet, 12) in addresses
 
         fun isDnsUdp(packet: ByteArray, size: Int, reply: Boolean): Boolean {
             if (size !in 40..packet.size || packet[0] != 0x45.toByte() || packet[9] != 17.toByte()) return false
@@ -300,7 +306,7 @@ internal class DnsCache(
 
         // One byte per character keeps label boundaries, exact case (including
         // randomized case), QTYPE and QCLASS intact when the TUN buffer is reused.
-        fun keyFor(serverIp: Int, packet: ByteArray, end: Int, flags: Int) =
+        private fun keyFor(serverIp: Int, packet: ByteArray, end: Int, flags: Int) =
             DnsKey(serverIp, String(packet, 40, end - 40, Charsets.ISO_8859_1), (flags and 0x10) != 0)
 
         fun questionEnd(packet: ByteArray, size: Int): Int? {
@@ -324,7 +330,7 @@ internal class DnsCache(
         // Cache only complete positive answers. NODATA and NXDOMAIN would need
         // separate SOA-based negative caching. Include authority and additional
         // records when bounding the lifetime, and never age OPT's flag bytes.
-        fun cacheEntry(
+        private fun cacheEntry(
             packet: ByteArray, start: Int, end: Int, payload: ByteArray, ednsLimit: Int, now: Long,
             maxTtlSec: Int = MAX_TTL_S
         ): CacheEntry? {

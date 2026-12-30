@@ -20,7 +20,7 @@ internal fun installTermux(app: Application, grant: Boolean = true) {
 }
 
 internal fun assertRelayCommand(command: Intent) {
-    val dir = "/data/data/com.termux/files/home/wgni-0.7.0"
+    val dir = "/data/data/com.termux/files/home/wgni-0.7.1"
     assertEquals(termuxComponent, command.component)
     assertEquals("com.termux.RUN_COMMAND", command.action)
     assertNull(command.data)

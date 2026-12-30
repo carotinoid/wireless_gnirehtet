@@ -171,7 +171,11 @@ internal class ClassicBeacon(
     }
 
     private inner class Search(val radio: BluetoothLeScanner) : ScanCallback() {
-        override fun onScanFailed(errorCode: Int) = failed()
+        override fun onScanFailed(errorCode: Int) {
+            if (scan !== this) return
+            budget?.failed(SystemClock.elapsedRealtime(), errorCode)
+            failed()
+        }
 
         fun failed() {
             if (scan !== this) return

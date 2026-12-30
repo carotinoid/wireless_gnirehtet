@@ -577,6 +577,20 @@ class TimedRelayTest(unittest.TestCase):
                     busy.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)
                 )
 
+    def test_one_minute_timer_survives_startup_delay_and_rst_stops_cleanly(self):
+        import struct
+
+        self.start()
+        control = self.connect(now_ms() + 35_000)
+        try:
+            control.setsockopt(
+                socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0)
+            )
+        finally:
+            control.close()
+        self.assert_stopped()
+        self.assertEqual(self.process.returncode, 0)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

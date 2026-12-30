@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.util.AtomicFile
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 internal data class SavedClassicProvider(val address: String, val alias: String, val savedAt: Long) {
@@ -79,9 +80,9 @@ internal class ClassicMemory(
                 list.baseFile.isFile -> {
                     // First line is the selection. Subsequent lines are address, tab, alias.
                     val value = codes.decrypt(list, byteArrayOf(1, 4), 0..MAX_BYTES)
-                    val selected = value.substringBefore('\n').trim().uppercase()
+                    val selected = value.substringBefore('\n').trim().uppercase(Locale.ROOT)
                     value.lineSequence().drop(1).mapNotNull { line ->
-                        val address = line.substringBefore('\t').trim().uppercase()
+                        val address = line.substringBefore('\t').trim().uppercase(Locale.ROOT)
                         if (!BluetoothAdapter.checkBluetoothAddress(address)) return@mapNotNull null
                         val alias = cleanAlias(line.substringAfter('\t', ""))
                         SavedClassicProvider(address, alias, time)
@@ -89,7 +90,7 @@ internal class ClassicMemory(
                         .take(MAX_DEVICES).toList()
                 }
                 single.baseFile.isFile -> {
-                    val address = codes.decrypt(single, byteArrayOf(1, 3), ADDRESS_LENGTH..ADDRESS_LENGTH).uppercase()
+                    val address = codes.decrypt(single, byteArrayOf(1, 3), ADDRESS_LENGTH..ADDRESS_LENGTH).uppercase(Locale.ROOT)
                     if (!BluetoothAdapter.checkBluetoothAddress(address)) return emptyList()
                     listOf(SavedClassicProvider(address, "", time))
                 }
@@ -170,7 +171,7 @@ internal class ClassicMemory(
     private fun cleanAlias(alias: String) = alias.replace(controls, " ").trim().take(ALIAS_LENGTH)
 
     private fun remember(code: String?, address: String, alias: String?) {
-        val normalized = address.trim().uppercase()
+        val normalized = address.trim().uppercase(Locale.ROOT)
         require(BluetoothAdapter.checkBluetoothAddress(normalized))
         edit(code) { devices ->
             val old = devices.firstOrNull { it.address == normalized }
@@ -190,17 +191,17 @@ internal class ClassicMemory(
     fun add(address: String, alias: String) = remember(null, address, alias)
 
     fun select(address: String) = edit { devices ->
-        val normalized = address.trim().uppercase()
+        val normalized = address.trim().uppercase(Locale.ROOT)
         devices.sortedByDescending { it.address == normalized }
     }
 
     fun rename(address: String, alias: String) = edit { devices ->
-        val normalized = address.trim().uppercase()
+        val normalized = address.trim().uppercase(Locale.ROOT)
         devices.map { if (it.address == normalized) it.copy(alias = cleanAlias(alias)) else it }
     }
 
     fun remove(address: String) = edit { devices ->
-        val normalized = address.trim().uppercase()
+        val normalized = address.trim().uppercase(Locale.ROOT)
         devices.filterNot { it.address == normalized }
     }
 

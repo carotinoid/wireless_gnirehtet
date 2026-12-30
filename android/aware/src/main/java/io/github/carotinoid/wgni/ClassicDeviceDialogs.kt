@@ -150,7 +150,7 @@ internal class ClassicDeviceDialogs(
             if (device != null) {
                 update { rename(device.address, name) }
             } else {
-                val normalized = requireNotNull(address).text.toString().trim().uppercase()
+                val normalized = requireNotNull(address).text.toString().trim().uppercase(java.util.Locale.ROOT)
                 if (!BluetoothAdapter.checkBluetoothAddress(normalized)) {
                     address.error = activity.getString(R.string.bt_device_address_invalid)
                     return@setOnClickListener

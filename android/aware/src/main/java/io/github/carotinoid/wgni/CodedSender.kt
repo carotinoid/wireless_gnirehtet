@@ -63,7 +63,8 @@ internal class CodedSender(
     private val budget = CodedQueueBudget(
         maxBytes = cleanTuning.codedQueueMaxKb * 1024,
         minBytes = cleanTuning.codedQueueMinKb * 1024,
-        adaptive = cleanTuning.codedQueueAdaptive
+        adaptive = cleanTuning.codedQueueAdaptive,
+        minSampleBytes = minOf(768, cleanTuning.effectiveCodedTcpMin() + BluetoothProtocol.RECORD_OVERHEAD)
     )
     // Count regular admissions separately from the two overflow slots.
     private var queuedPackets = 0
@@ -215,7 +216,7 @@ internal class CodedSender(
         }
         if (next.kind == Kind.ACK) writeAcks(next, true)
         else {
-            write(next.bytes, next.bytes.size)
+            write(next.bytes, next.bytes.size, sample = false)
             val cost = next.bytes.size + BluetoothProtocol.RECORD_OVERHEAD
             credit -= cost
             synCredit = (synCredit - cost).coerceAtLeast(0)
@@ -233,18 +234,18 @@ internal class CodedSender(
 
     private fun writeAcks(packet: Packet, priority: Boolean) {
         val count = packet.bytes.size / BluetoothRelay.ACK_SIZE
-        write(packet.bytes, packet.bytes.size, (count - 1) * BluetoothProtocol.RECORD_OVERHEAD)
+        write(packet.bytes, packet.bytes.size, (count - 1) * BluetoothProtocol.RECORD_OVERHEAD, sample = false)
         delays.record((clock() - packet.ready).coerceAtLeast(0), count, priority)
     }
 
-    private fun write(packet: ByteArray, n: Int, saved: Int = 0) {
+    private fun write(packet: ByteArray, n: Int, saved: Int = 0, sample: Boolean = true) {
         val start = clock()
         if (closed || send(packet, n, saved) == 0) {
             // PeerWire returns zero when a stop races the sender.
             close()
             throw IOException("Closed")
         }
-        budget.wrote(n + BluetoothProtocol.RECORD_OVERHEAD, clock() - start)
+        if (sample) budget.wrote(n + BluetoothProtocol.RECORD_OVERHEAD, clock() - start)
     }
 
     override fun close() {

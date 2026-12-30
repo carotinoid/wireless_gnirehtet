@@ -10,7 +10,7 @@ import kotlin.concurrent.thread
 // lets pure TCP ACKs, DNS queries/replies, and SYN/SYN-ACK pass other flows
 // while strictly preserving per-flow packet order and FIFO barriers.
 internal class AwareSender(
-    private val host: Boolean,
+    host: Boolean,
     private val send: (packet: ByteArray, size: Int) -> Int,
     private val failure: (Exception) -> Unit,
     private val clock: () -> Long = { System.nanoTime() / 1_000_000L },

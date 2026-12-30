@@ -17,7 +17,7 @@ internal class BluetoothConnector(
     private val fail: (Fault, Exception?) -> Unit
 ) : Closeable {
     private var pending: Closeable? = null
-    private var closed = false
+    @Volatile private var closed = false
 
     fun listen(open: () -> BluetoothServerSocket, listening: ((Int) -> Unit)? = null) =
         accept(open) { server ->
@@ -64,8 +64,13 @@ internal class BluetoothConnector(
             try {
                 val socket = open()
                 deliver {
-                    pending = null
-                    ready(socket)
+                    val handoff = synchronized(this) {
+                        if (closed) false else {
+                            pending = null
+                            true
+                        }
+                    }
+                    if (handoff) ready(socket) else runCatching { socket.close() }
                 }
             } catch (e: Exception) {
                 deliver {

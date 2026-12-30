@@ -59,6 +59,8 @@ internal class ClassicInquiry(
     private var chosen: BluetoothDevice? = null
     private var ownInquiry = false
     private var sawStart = false
+    private var sawFound = false
+    private var pendingCancel = false
     private var requestedAt = 0L
     private var waiting = false
     private var rejected = 0
@@ -235,6 +237,7 @@ internal class ClassicInquiry(
         rejected = 0
         ownInquiry = true
         sawStart = false
+        sawFound = false
         requestedAt = SystemClock.uptimeMillis()
         // Some devices omit either broadcast, even when FOUND was delivered.
         main.postDelayed(inquiryTimeout, INQUIRY_MS)
@@ -243,8 +246,13 @@ internal class ClassicInquiry(
     private fun finishInquiry(cancel: Boolean) {
         main.removeCallbacks(inquiryTimeout)
         ownInquiry = false
-        if (cancel) adapter.cancelDiscovery()
-        else current = current.copy(finished = current.finished + 1)
+        if (cancel) {
+            pendingCancel = true
+            adapter.cancelDiscovery()
+        } else {
+            pendingCancel = false
+            current = current.copy(finished = current.finished + 1)
+        }
         // A combined LE and Classic inquiry can initially report LE and
         // upgrade device.type later, without another ACTION_FOUND.
         for (candidate in deferred.values) {
@@ -303,6 +311,8 @@ internal class ClassicInquiry(
             current = current.copy(filtered = current.filtered + 1)
             return
         }
+        sawFound = true
+        pendingCancel = false
         val category = when (intent.getParcelableExtra<BluetoothClass>(BluetoothDevice.EXTRA_CLASS)?.majorDeviceClass) {
             Major.PHONE, Major.COMPUTER -> 2
             null, Major.UNCATEGORIZED, Major.MISC -> 1
@@ -424,6 +434,7 @@ internal class ClassicInquiry(
             when (intent.action) {
                 BluetoothAdapter.ACTION_DISCOVERY_STARTED -> if (ownInquiry && !sawStart) {
                     sawStart = true
+                    pendingCancel = false
                     current = current.copy(started = current.started + 1)
                     // Queued inquiry can start late. Grant time for a full
                     // scan without letting repeated global events extend it.
@@ -433,6 +444,11 @@ internal class ClassicInquiry(
                 }
                 BluetoothDevice.ACTION_FOUND -> found(intent)
                 BluetoothAdapter.ACTION_DISCOVERY_FINISHED -> if (!adapter.isDiscovering) {
+                    if (pendingCancel && ownInquiry && !sawStart && !sawFound) {
+                        pendingCancel = false
+                        return@guarded
+                    }
+                    pendingCancel = false
                     if (ownInquiry) finishInquiry(cancel = false)
                     else if (waiting) {
                         main.removeCallbacks(step)
@@ -457,6 +473,8 @@ internal class ClassicInquiry(
         fallback = null
         if (ownInquiry) runCatching { adapter.cancelDiscovery() }
         ownInquiry = false
+        sawFound = false
+        pendingCancel = false
     }
 
     override fun close() {

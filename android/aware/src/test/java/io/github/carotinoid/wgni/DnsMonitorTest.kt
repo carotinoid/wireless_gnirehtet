@@ -239,4 +239,39 @@ class DnsMonitorTest {
         assertEquals(0, monitor.sample().slow)
         assertTrue(changes.isEmpty())
     }
+
+    @Test fun isQueryAndIsReplyMatchConfiguredServersWithoutCache() {
+        fun realQuery(server: InetAddress = servers.first()): ByteArray {
+            val question = byteArrayOf(7, 'e'.code.toByte(), 'x'.code.toByte(), 'a'.code.toByte(),
+                'm'.code.toByte(), 'p'.code.toByte(), 'l'.code.toByte(), 'e'.code.toByte(),
+                3, 'c'.code.toByte(), 'o'.code.toByte(), 'm'.code.toByte(), 0, 0, 1, 0, 1)
+            val total = 40 + question.size
+            return ByteArray(total).apply {
+                this[0] = 0x45
+                this[2] = (total shr 8).toByte()
+                this[3] = total.toByte()
+                this[9] = 17
+                server.address.copyInto(this, 16)
+                this[20] = (51000 shr 8).toByte()
+                this[21] = 51000.toByte()
+                this[23] = 53
+                val udpLen = total - 20
+                this[24] = (udpLen shr 8).toByte()
+                this[25] = udpLen.toByte()
+                this[29] = 9
+                this[33] = 1 // QDCOUNT = 1
+                question.copyInto(this, 40)
+            }
+        }
+        val query = realQuery()
+        val reply = packet(true, id = 9)
+        assertTrue(monitor.isQuery(query, query.size))
+        assertFalse(monitor.isReply(query, query.size))
+        assertTrue(monitor.isReply(reply, reply.size))
+        assertFalse(monitor.isQuery(reply, reply.size))
+        val other = realQuery(server = InetAddress.getByName("8.8.8.8"))
+        assertFalse(monitor.isQuery(other, other.size))
+        val otherReply = packet(true, server = InetAddress.getByName("8.8.8.8"), id = 9)
+        assertFalse(monitor.isReply(otherReply, otherReply.size))
+    }
 }

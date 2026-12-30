@@ -8,7 +8,7 @@
     <string name="timer_auto_status">Relay settings · Automatic start and stop</string>
     <string name="timer_auto_setup">Install the matching relay in Termux (com.termux) on A. Run <tt>pkg install python</tt> and the command below once. Enter the same PIN here or leave it blank to use your saved PIN. Tap Allow connections and grant WGNI command access when prompted.</string>
     <string name="timer_auto_warning">With <tt>allow-external-apps=true</tt>, apps granted command access can run any command in Termux. Grant access only to trusted apps. Turning off automatic start does not revoke access.</string>
-    <string name="timer_auto_command" translatable="false" tools:ignore="TypographyDashes">bash ~/wgni-0.7.0/relay.sh --setup-auto</string>
+    <string name="timer_auto_command" translatable="false" tools:ignore="TypographyDashes">bash ~/wgni-0.7.1/relay.sh --setup-auto</string>
     <string name="timer_regular">Use regular relay</string>
     <string name="timer_use_saved">Use saved PIN</string>
     <string name="timer_modes" tools:ignore="TypographyDashes">To switch modes, stop the relay and add --managed for app control or --regular for manual stop. Match the mode here.</string>
@@ -17,7 +17,7 @@
     <string name="timer_duration">Duration (minutes)</string>
     <string name="timer_range">1–1440 minutes</string>
     <string name="timer_setup">Install Python once with <tt>pkg install python</tt> in Termux on A. Run the command below before each session. The first time, press Enter to allow app control, set a PIN, then enter it here and tap Allow connections. The relay stops when sharing ends, even without a timer.</string>
-    <string name="timer_command" translatable="false">bash ~/wgni-0.7.0/relay.sh</string>
+    <string name="timer_command" translatable="false">bash ~/wgni-0.7.1/relay.sh</string>
     <string name="timer_pin_label">Relay PIN</string>
     <string name="timer_pin_hint">8 digits set in Termux</string>
     <string name="timer_pin_saved">Leave blank to use saved PIN</string>

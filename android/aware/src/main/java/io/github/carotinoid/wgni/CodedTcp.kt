@@ -67,7 +67,7 @@ internal class CodedTcp(
         else if (quickWrites++ == 0) quickSince = start
         limit = when {
             slowWrites.countOneBits() >= 2 -> if (limit == maxCap) midCap else minCap
-            quickWrites >= 8 && end - quickSince >= 2_000 -> if (limit == minCap) midCap else maxCap
+            quickWrites >= 8 && end - quickSince >= 2_000 -> if (limit == minCap && midCap > minCap) midCap else maxCap
             else -> return
         }
         slowWrites = 0

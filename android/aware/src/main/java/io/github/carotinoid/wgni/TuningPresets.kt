@@ -13,12 +13,14 @@ internal data class TuningPreset(
     val summaryRes: Int,
     val detailRes: Int,
     val isDefault: Boolean = false,
-    private val applyTransform: (SyncTuning) -> SyncTuning,
-    private val matcher: (SyncTuning) -> Boolean
+    private val applyTransform: (SyncTuning) -> SyncTuning
 ) {
     fun applyTo(current: SyncTuning): SyncTuning = applyTransform(current.sanitized()).sanitized()
 
-    fun matches(current: SyncTuning): Boolean = matcher(current.sanitized())
+    fun matches(current: SyncTuning): Boolean {
+        val clean = current.sanitized()
+        return applyTransform(clean).sanitized() == clean
+    }
 }
 
 // Presets derived from wgni-simulator multi-scenario regression and leave-one-out ablation.
@@ -37,10 +39,6 @@ internal object TuningPresets {
                 awareTcpNoDelay = SyncTuning.DEFAULT.awareTcpNoDelay,
                 nonCodedDownloadSplitBytes = SyncTuning.DEFAULT.nonCodedDownloadSplitBytes
             )
-        },
-        matcher = { s ->
-            s.awareTcpNoDelay == SyncTuning.DEFAULT.awareTcpNoDelay &&
-                s.nonCodedDownloadSplitBytes == SyncTuning.DEFAULT.nonCodedDownloadSplitBytes
         }
     )
 
@@ -55,9 +53,6 @@ internal object TuningPresets {
                 awareTcpNoDelay = false,
                 nonCodedDownloadSplitBytes = 0
             )
-        },
-        matcher = { s ->
-            !s.awareTcpNoDelay && s.nonCodedDownloadSplitBytes == 0
         }
     )
 
@@ -72,9 +67,6 @@ internal object TuningPresets {
                 awareTcpNoDelay = true,
                 nonCodedDownloadSplitBytes = 768
             )
-        },
-        matcher = { s ->
-            s.awareTcpNoDelay && s.nonCodedDownloadSplitBytes == 768
         }
     )
 
@@ -92,12 +84,6 @@ internal object TuningPresets {
                 classicAckGroupMax = SyncTuning.DEFAULT.classicAckGroupMax,
                 nonCodedDownloadSplitBytes = SyncTuning.DEFAULT.nonCodedDownloadSplitBytes
             )
-        },
-        matcher = { s ->
-            s.classicBatchBytes == SyncTuning.DEFAULT.classicBatchBytes &&
-                s.classicCoalesceTenthsMs == SyncTuning.DEFAULT.classicCoalesceTenthsMs &&
-                s.classicAckGroupMax == SyncTuning.DEFAULT.classicAckGroupMax &&
-                s.nonCodedDownloadSplitBytes == SyncTuning.DEFAULT.nonCodedDownloadSplitBytes
         }
     )
 
@@ -114,12 +100,6 @@ internal object TuningPresets {
                 classicAckGroupMax = 9,
                 nonCodedDownloadSplitBytes = 0
             )
-        },
-        matcher = { s ->
-            s.classicBatchBytes == 12288 &&
-                s.classicCoalesceTenthsMs == 0 &&
-                s.classicAckGroupMax == 9 &&
-                s.nonCodedDownloadSplitBytes == 0
         }
     )
 
@@ -136,12 +116,6 @@ internal object TuningPresets {
                 classicAckGroupMax = 4,
                 nonCodedDownloadSplitBytes = 0
             )
-        },
-        matcher = { s ->
-            s.classicBatchBytes == 8192 &&
-                s.classicCoalesceTenthsMs == 0 &&
-                s.classicAckGroupMax == 4 &&
-                s.nonCodedDownloadSplitBytes == 0
         }
     )
 
@@ -158,12 +132,6 @@ internal object TuningPresets {
                 classicAckGroupMax = SyncTuning.DEFAULT.classicAckGroupMax,
                 nonCodedDownloadSplitBytes = 768
             )
-        },
-        matcher = { s ->
-            s.classicBatchBytes == SyncTuning.DEFAULT.classicBatchBytes &&
-                s.classicCoalesceTenthsMs == SyncTuning.DEFAULT.classicCoalesceTenthsMs &&
-                s.classicAckGroupMax == SyncTuning.DEFAULT.classicAckGroupMax &&
-                s.nonCodedDownloadSplitBytes == 768
         }
     )
 
@@ -184,15 +152,6 @@ internal object TuningPresets {
                 codedQueueMaxKb = SyncTuning.DEFAULT.codedQueueMaxKb,
                 codedAckGroupMax = SyncTuning.DEFAULT.codedAckGroupMax
             )
-        },
-        matcher = { s ->
-            s.codedPhy == SyncTuning.DEFAULT.codedPhy &&
-                s.codedTcpSplitMode == SyncTuning.DEFAULT.codedTcpSplitMode &&
-                s.codedTcpMaxBytes == SyncTuning.DEFAULT.codedTcpMaxBytes &&
-                s.codedTcpMinBytes == SyncTuning.DEFAULT.codedTcpMinBytes &&
-                s.codedQueueAdaptive == SyncTuning.DEFAULT.codedQueueAdaptive &&
-                s.codedQueueMaxKb == SyncTuning.DEFAULT.codedQueueMaxKb &&
-                s.codedAckGroupMax == SyncTuning.DEFAULT.codedAckGroupMax
         }
     )
 
@@ -212,15 +171,6 @@ internal object TuningPresets {
                 codedQueueMaxKb = SyncTuning.DEFAULT.codedQueueMaxKb,
                 codedAckGroupMax = SyncTuning.DEFAULT.codedAckGroupMax
             )
-        },
-        matcher = { s ->
-            s.codedPhy == 2 &&
-                s.codedTcpSplitMode == SyncTuning.DEFAULT.codedTcpSplitMode &&
-                s.codedTcpMaxBytes == SyncTuning.DEFAULT.codedTcpMaxBytes &&
-                s.codedTcpMinBytes == SyncTuning.DEFAULT.codedTcpMinBytes &&
-                s.codedQueueAdaptive == SyncTuning.DEFAULT.codedQueueAdaptive &&
-                s.codedQueueMaxKb == SyncTuning.DEFAULT.codedQueueMaxKb &&
-                s.codedAckGroupMax == SyncTuning.DEFAULT.codedAckGroupMax
         }
     )
 
@@ -240,15 +190,6 @@ internal object TuningPresets {
                 codedQueueMaxKb = 16,
                 codedAckGroupMax = 9
             )
-        },
-        matcher = { s ->
-            s.codedPhy == 8 &&
-                s.codedTcpSplitMode == TcpSplitMode.ADAPTIVE &&
-                s.codedTcpMaxBytes == 1500 &&
-                s.codedTcpMinBytes == 512 &&
-                s.codedQueueAdaptive &&
-                s.codedQueueMaxKb == 16 &&
-                s.codedAckGroupMax == 9
         }
     )
 
@@ -268,15 +209,6 @@ internal object TuningPresets {
                 codedQueueMaxKb = 12,
                 codedAckGroupMax = 9
             )
-        },
-        matcher = { s ->
-            s.codedPhy == 8 &&
-                s.codedTcpSplitMode == TcpSplitMode.ADAPTIVE &&
-                s.codedTcpMaxBytes == 768 &&
-                s.codedTcpMinBytes == 512 &&
-                s.codedQueueAdaptive &&
-                s.codedQueueMaxKb == 12 &&
-                s.codedAckGroupMax == 9
         }
     )
 

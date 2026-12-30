@@ -92,7 +92,7 @@ with zipfile.ZipFile(Path(sys.argv[1])) as apk:
         b"TermuxRelay;",
         b"com.termux.app.RunCommandService",
         b"com.termux.RUN_COMMAND_ARGUMENTS",
-        b"/data/data/com.termux/files/home/wgni-0.7.0/relay.sh",
+        b"/data/data/com.termux/files/home/wgni-0.7.1/relay.sh",
         b"--auto",
     ):
         if symbol not in code:

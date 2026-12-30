@@ -6,15 +6,18 @@ package io.github.carotinoid.wgni
 internal class CodedQueueBudget(
     maxBytes: Int = MAX,
     minBytes: Int = MIN,
-    private val adaptive: Boolean = true
+    private val adaptive: Boolean = true,
+    minSampleBytes: Int = MIN_SAMPLE
 ) {
     private companion object {
         const val MAX = 32 * 1024
         const val MIN = 4 * 1024
+        const val MIN_SAMPLE = 768
     }
 
     private val maxLimit = maxBytes.coerceIn(2 * 1024, 128 * 1024)
     private val minLimit = minBytes.coerceIn(2 * 1024, maxLimit)
+    private val sampleFloor = minSampleBytes.coerceIn(512, MIN_SAMPLE)
 
     @Volatile var limit = maxLimit
         private set
@@ -26,7 +29,7 @@ internal class CodedQueueBudget(
     fun wrote(bytes: Int, elapsedMs: Long) {
         if (!adaptive || minLimit == maxLimit) return
         // Short, infrequent ACKs and DNS packets are poor bulk-rate samples.
-        if (bytes < 768) return
+        if (bytes < sampleFloor) return
         volume += bytes
         busyMs += elapsedMs.coerceIn(0L, 60_000L)
         writes++
@@ -35,11 +38,10 @@ internal class CodedQueueBudget(
         if (writes < 2 || (busyMs < 1_000 && volume < maxLimit)) return
 
         // About two seconds of pending plaintext, rounded up to a power
-        // of two. The sender still admits a whole datagram when empty.
+        // of two (capped at maxLimit so non-power-of-two budgets stay reachable).
         val target = (volume * 2_000 / maxOf(busyMs, 1L)).coerceIn(minLimit.toLong(), maxLimit.toLong())
         var next = minLimit
-        while (next < target && next * 2 <= maxLimit) next *= 2
-        next = next.coerceIn(minLimit, maxLimit)
+        while (next < target) next = minOf(maxLimit, next * 2)
         // Grow slowly: a brief flush into controller buffers is not recovery.
         fastWindows = if (next > limit) fastWindows + 1 else 0
         if (next < limit) limit = next

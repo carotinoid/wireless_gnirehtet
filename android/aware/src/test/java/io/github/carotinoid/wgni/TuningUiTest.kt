@@ -302,6 +302,40 @@ class TuningUiTest {
         controller.pause().stop().destroy()
     }
 
+    @Test fun tuningDialogsRejectNonFiniteTenthsAndRespectDynamicBounds() {
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup()
+        val screen = controller.get()
+        val root = screen.findViewById<View>(R.id.root)
+
+        val coalesce = root.findViewWithTag<View>("b_classic_coalesce")
+        for (invalid in listOf("NaN", "Infinity", "-0.1")) {
+            coalesce.performClick()
+            main.idle()
+            val dialog = ShadowAlertDialog.getLatestAlertDialog()
+            val input = findEditText(dialog.window!!.decorView)!!
+            input.setText(invalid)
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            main.idle()
+            assertEquals(SyncTuning.DEFAULT.classicCoalesceTenthsMs, SyncTuning.load(options).classicCoalesceTenthsMs)
+            dialog.dismiss()
+        }
+
+        // Lower codedTcpMaxBytes to 1024 and verify b_coded_tcp_min rejects 1100.
+        SyncTuning(codedTcpMaxBytes = 1024, codedTcpMinBytes = 768).save(options)
+        controller.recreate()
+        val reloaded = controller.get().findViewById<View>(R.id.root)
+        reloaded.findViewWithTag<View>("b_coded_tcp_min").performClick()
+        main.idle()
+        val minDialog = ShadowAlertDialog.getLatestAlertDialog()
+        val minInput = findEditText(minDialog.window!!.decorView)!!
+        minInput.setText("1100")
+        minDialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        main.idle()
+        assertEquals(768, SyncTuning.load(options).codedTcpMinBytes)
+        minDialog.dismiss()
+        controller.pause().stop().destroy()
+    }
+
     private fun findEditText(view: View): EditText? {
         if (view is EditText) return view
         if (view is android.view.ViewGroup) {

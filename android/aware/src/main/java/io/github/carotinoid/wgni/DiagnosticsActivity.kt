@@ -58,7 +58,14 @@ class DiagnosticsActivity : WgniActivity() {
         })
         findViewById<Button>(R.id.show_issue).apply {
             visibility = if (issue == null) View.GONE else View.VISIBLE
-            setOnClickListener { issue?.let { dialog = showLogDetails(format, it) } }
+            setOnClickListener {
+                issue?.let {
+                    dialog?.dismiss()
+                    val shown = showLogDetails(format, it)
+                    dialog = shown
+                    shown.setOnDismissListener { if (dialog === shown) dialog = null }
+                }
+            }
         }
         // A result from a previous connection does not describe the current one.
         val probe = items.asSequence().takeWhile {

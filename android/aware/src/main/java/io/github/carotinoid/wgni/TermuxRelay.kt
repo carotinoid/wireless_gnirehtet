@@ -13,7 +13,7 @@ internal object TermuxRelay {
     const val AUTO = "startTermuxRelay"
     const val PERMISSION = "com.termux.permission.RUN_COMMAND"
     private val service = ComponentName("com.termux", "com.termux.app.RunCommandService")
-    private const val DIRECTORY = "/data/data/com.termux/files/home/wgni-0.7.0"
+    private const val DIRECTORY = "/data/data/com.termux/files/home/wgni-${BuildConfig.VERSION_NAME}"
 
     fun available(context: Context): Boolean = try {
         val info = context.packageManager.getServiceInfo(service, 0)

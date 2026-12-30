@@ -289,4 +289,13 @@ class CodedTcpTest {
         assertSame(error, caught)
         assertEquals(2, calls)
     }
+
+    @Test fun recoversToMaxCapWhenMidCapEqualsMinCap() {
+        val narrow = CodedTcp(maxLimit = 769, minLimit = 768) { now }
+        val frame = relayTcpPacket(768)
+        repeat(2) { narrow.forward(frame, frame.size) { _, _ -> now += 1_000 } }
+        assertEquals(768, narrow.limit)
+        repeat(8) { narrow.forward(frame, frame.size) { _, _ -> now += 300 } }
+        assertEquals(769, narrow.limit)
+    }
 }

@@ -370,7 +370,8 @@ internal class Transfer(
     private fun PeerStream.write(packet: ByteArray, size: Int, relay: BluetoothRelay? = null) {
         batcher?.let { return it.enqueue(packet, size, relay) }
         codedSender?.let {
-            return it.enqueue(packet, size, relay, dnsQuery = dnsCache?.isQuery(packet, size) == true)
+            val dnsQuery = (dnsCache?.isQuery(packet, size) ?: dnsMonitor?.isQuery(packet, size)) == true
+            return it.enqueue(packet, size, relay, dnsQuery = dnsQuery)
         }
         awareSender?.let { return it.enqueue(packet, size) }
         writingSince = nowMs()
@@ -725,7 +726,7 @@ internal class Transfer(
         // same TUN attempt and retry budget. Only real replies update latency.
         fun deliver(packet: ByteArray, size: Int, synthetic: Boolean = false) {
             if (!attempt.write(packet, size)) {
-                val dns = dnsCache?.isReply(packet, size) == true
+                val dns = (dnsCache?.isReply(packet, size) ?: dnsMonitor?.isReply(packet, size)) == true
                 if (tunRetry?.retry(attempt, packet, size, dns = dns) != true) {
                     if (!ended) {
                         if (dns) dnsMonitor?.deliveryFailed(packet, size)

@@ -171,7 +171,7 @@ internal class CodedLink(
     private val adapter = requireNotNull(context.getSystemService(BluetoothManager::class.java)?.adapter)
     private val service = ParcelUuid(serviceId)
     private var closed = false
-    private val advertising = CodedAdvertiser(main, fail, advInterval, txPower)
+    private val advertising = CodedAdvertiser(main, { fault, error -> report(fault, error) }, advInterval, txPower)
     private var scanner: BluetoothLeScanner? = null
     private var scanStartedAt = 0L
     private val scans = Executors.newSingleThreadExecutor()
@@ -517,9 +517,12 @@ internal class CodedLink(
                 limited()
                 if (confirmed) runCatching { link.readPhy() }.onFailure { policy.cancelPreference() }
             } else if (confirmed && !coded) report(Fault.BT_PHY)
-            else if (coded && phyReads == 0 && main.hasCallbacks(readPhy)) {
-                main.removeCallbacks(readPhy)
-                readPhy.run()
+            else {
+                if (coded && details.failed) details = details.copy(failed = false)
+                if (coded && phyReads == 0 && main.hasCallbacks(readPhy)) {
+                    main.removeCallbacks(readPhy)
+                    readPhy.run()
+                }
             }
         }
 
